@@ -1,0 +1,21 @@
+prototype-archive/
+build*/
+bin/
+bin-*/
+dist/
+qa/
+team/
+Meridian Team.html
+Meridian-*-win64.zip
+*.part
+*.pdb
+*.ilk
+*.obj
+*.userprefs
+__pycache__/
+.env
+.env.*
+*.log
+*.user
+.vs/
+imgui.ini

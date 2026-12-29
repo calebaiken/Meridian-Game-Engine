@@ -1,0 +1,14 @@
+* text=auto
+*.cpp text eol=lf
+*.h text eol=lf
+*.hpp text eol=lf
+*.md text eol=lf
+*.meridian text eol=lf
+*.ps1 text eol=crlf
+*.rc text eol=crlf
+*.ico binary
+*.png binary
+*.glb binary
+*.jpg binary
+*.wav binary
+*.mp4 binary
