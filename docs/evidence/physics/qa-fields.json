@@ -1,0 +1,210 @@
+{
+  "scope": "Windows x64 Release. SHA-256 values identify measured artifacts. The benchmark contains six alternating pairs with no authored fields.",
+  "isolated": {
+    "scope": "Direct sampling using a private provisional scene declaration. Excluded scene validation and solver integration.",
+    "output": "0 disabled sources, ns/call median and p95 for 1 body 8.1665 9.63135, for 8192 bodies 8.82568 11.0962\n64 disabled sources, ns/call median and p95 for 1 body 1488.28 1901.56, for 8192 bodies 1496.09 1815.62\n299 pre-integration checks and 0 failures\n"
+  },
+  "initial": {
+    "hashes": {
+      "engine/physics.cpp": "1e2a8455c01b89cbf04962c2ec48832bc8458a91232415012999715e8e7ce3ef",
+      "engine/physics.hpp": "a8e80d4f8923e3fefb634ad201f1df64f9960ba02eebd557d8654ef47986ba57",
+      "engine/fields.cpp": "14944231cfb2bc7605892b00190c6b0ee14a40e2e119887ca7129a714dc53344",
+      "engine/runtime.cpp": "114976b89431e979ebb5e6c2da4b870051f4bd544e0888fdc9abb41b41bc02d7",
+      "engine/scene.hpp": "dfb11e8016ed6f5433a969ab5e3bb1a1fe37306d2aa00ef050d03acec403b01a",
+      "tests/qa-fields.cpp": "61f9651166643d585f3632a783307ed1c668deacf9405e226c6d14299136aebe",
+      "build/out/Release/test-qa-fields.exe": "b34c1f759d5fff8955ed8a8c90cc781068bc2e58713b0c8bfcd31a275a9c9483"
+    },
+    "output": "FAIL 2D one kick before a substep-limited sweep\nFAIL 2.5D one kick before a substep-limited sweep\n2D discrete orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2D discrete orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.81359e-07\n2D discrete orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2D discrete orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2D discrete radial sign -1 at 160 Hz error 0.00565544\n2D discrete radial sign 1 at 160 Hz error 0.00142371\n2D continuous orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2D continuous orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.88255e-07\n2D continuous orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2D continuous orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2D continuous radial sign -1 at 160 Hz error 0.00565544\n2D continuous radial sign 1 at 160 Hz error 0.0014237\n2.5D discrete orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2.5D discrete orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.81359e-07\n2.5D discrete orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2.5D discrete orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2.5D discrete radial sign -1 at 160 Hz error 0.00565544\n2.5D discrete radial sign 1 at 160 Hz error 0.00142371\n2.5D continuous orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2.5D continuous orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.88255e-07\n2.5D continuous orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2.5D continuous orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2.5D continuous radial sign -1 at 160 Hz error 0.00565544\n2.5D continuous radial sign 1 at 160 Hz error 0.0014237\nFAIL 3D one kick before a substep-limited sweep\n3D discrete orbit Hz 20 peak position 0.135817 energy 0.00418829 angular momentum 7.49817e-07\n3D discrete orbit Hz 40 peak position 0.0685375 energy 0.00101216 angular momentum 4.15945e-07\n3D discrete orbit Hz 80 peak position 0.0344157 energy 0.000248278 angular momentum 1.37342e-06\n3D discrete orbit Hz 160 peak position 0.0172433 energy 6.35856e-05 angular momentum 2.44219e-06\n3D discrete radial sign -1 at 160 Hz error 0.00565544\n3D discrete radial sign 1 at 160 Hz error 0.00142371\n3D continuous orbit Hz 20 peak position 0.135817 energy 0.00418873 angular momentum 1.19634e-06\n3D continuous orbit Hz 40 peak position 0.0685375 energy 0.00101216 angular momentum 4.15945e-07\n3D continuous orbit Hz 80 peak position 0.0344162 energy 0.000248627 angular momentum 1.46988e-06\n3D continuous orbit Hz 160 peak position 0.0172433 energy 6.35856e-05 angular momentum 2.44219e-06\n3D continuous radial sign -1 at 160 Hz error 0.00565544\n3D continuous radial sign 1 at 160 Hz error 0.0014237\n678 field QA checks and 3 failures\n",
+    "exit": 1,
+    "diagnosis": "The initial check incorrectly required a substep limit for pure translation under continuous collision."
+  },
+  "diagnostic": {
+    "library_sha256": "8d13b411d441b6878dd07cdc9b18f0bf246ac6de4f2deab860cef11f31d529a1",
+    "mode_codes": {
+      "0": "2D",
+      "1": "2.5D",
+      "2": "3D"
+    },
+    "output": "0 angular 0 allowed 1 bodies 1 pairs 1 increments 1 substepLimit 0 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n0 angular 1 allowed 1 bodies 1 pairs 1 increments 1 substepLimit 1 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n0 angular 1 allowed 4 bodies 1 pairs 1 increments 3 substepLimit 0 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n1 angular 0 allowed 1 bodies 1 pairs 1 increments 1 substepLimit 0 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n1 angular 1 allowed 1 bodies 1 pairs 1 increments 1 substepLimit 1 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n1 angular 1 allowed 4 bodies 1 pairs 1 increments 3 substepLimit 0 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n2 angular 0 allowed 1 bodies 1 pairs 1 increments 1 substepLimit 0 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n2 angular 1 allowed 1 bodies 1 pairs 1 increments 1 substepLimit 1 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n2 angular 1 allowed 4 bodies 1 pairs 1 increments 3 substepLimit 0 sweepLimit 0 events 1 x -0.1 vx 0 contacts 2 id 20 N_s 0 id 21 N_s 30\n"
+  },
+  "accepted": {
+    "utc": "2026-12-29T08:29:48Z",
+    "hashes": {
+      "engine/physics.cpp": "1e2a8455c01b89cbf04962c2ec48832bc8458a91232415012999715e8e7ce3ef",
+      "engine/physics.hpp": "a8e80d4f8923e3fefb634ad201f1df64f9960ba02eebd557d8654ef47986ba57",
+      "engine/runtime.cpp": "114976b89431e979ebb5e6c2da4b870051f4bd544e0888fdc9abb41b41bc02d7",
+      "engine/runtime.hpp": "a4c08777dd93252247791b7cc34d25ffe42477027cfaf6fec305729c1f5e632f",
+      "engine/fields.cpp": "14944231cfb2bc7605892b00190c6b0ee14a40e2e119887ca7129a714dc53344",
+      "engine/fields.hpp": "aa46cb380b5da1c924bac421dffcb5843d05d5a9f5002c25e31a93e3dbd00e83",
+      "engine/scene.cpp": "0d131a4216ad24b060702aed8dcc6522e8b24c2a3ce1073dc9546d1e67f37af0",
+      "engine/scene.hpp": "dfb11e8016ed6f5433a969ab5e3bb1a1fe37306d2aa00ef050d03acec403b01a",
+      "engine/dynamics.cpp": "f04cef2cae04a75f3dc5ffe0207f7ba7764606b1945ea02e957384e071b83afd",
+      "engine/collision.hpp": "dd9b32a322665d81be4c482c0e6c8dea1cc390d00dfacbdb9cdbe596103f504f",
+      "engine/rigid_body.hpp": "9da5f1e7f48870d72d145c559b0c15dd20315b85f56dfee855eee9c4e0662a45",
+      "tests/physics.cpp": "ab859782551a0a5ae9d21a507f337975eeb59721f2d17ec93bd8f2cba9525db5",
+      "tests/qa-fields.cpp": "442a57797933e084f9a2dd5819f1f67aa53ad6694631f4216a64bcb394df898a",
+      "build/out/Release/test-physics.exe": "c4306dab3f347b0b005c3c7eb225788e871a2bd1b2080769d5be0371db461980",
+      "build/out/Release/test-qa-fields.exe": "315ee1ddb8255a4205e460d148e9ef0246facc43fef6d5643be44def3314d3db",
+      "prior/test-physics.exe": "b4a51fab47f2ad13c1576412b8f82691c21b1512c62a140a0079a7e8c6900222"
+    },
+    "executions": [
+      {
+        "binary": "test-qa-fields.exe",
+        "args": [],
+        "exit": 0,
+        "stdout": "2D discrete orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2D discrete orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.81359e-07\n2D discrete orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2D discrete orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2D discrete radial sign -1 at 160 Hz error 0.00565544\n2D discrete radial sign 1 at 160 Hz error 0.00142371\n2D continuous orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2D continuous orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.88255e-07\n2D continuous orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2D continuous orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2D continuous radial sign -1 at 160 Hz error 0.00565544\n2D continuous radial sign 1 at 160 Hz error 0.0014237\n2.5D discrete orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2.5D discrete orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.81359e-07\n2.5D discrete orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2.5D discrete orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2.5D discrete radial sign -1 at 160 Hz error 0.00565544\n2.5D discrete radial sign 1 at 160 Hz error 0.00142371\n2.5D continuous orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2.5D continuous orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.88255e-07\n2.5D continuous orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2.5D continuous orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2.5D continuous radial sign -1 at 160 Hz error 0.00565544\n2.5D continuous radial sign 1 at 160 Hz error 0.0014237\n3D discrete orbit Hz 20 peak position 0.135817 energy 0.00418829 angular momentum 7.49817e-07\n3D discrete orbit Hz 40 peak position 0.0685375 energy 0.00101216 angular momentum 4.15945e-07\n3D discrete orbit Hz 80 peak position 0.0344157 energy 0.000248278 angular momentum 1.37342e-06\n3D discrete orbit Hz 160 peak position 0.0172433 energy 6.35856e-05 angular momentum 2.44219e-06\n3D discrete radial sign -1 at 160 Hz error 0.00565544\n3D discrete radial sign 1 at 160 Hz error 0.00142371\n3D continuous orbit Hz 20 peak position 0.135817 energy 0.00418873 angular momentum 1.19634e-06\n3D continuous orbit Hz 40 peak position 0.0685375 energy 0.00101216 angular momentum 4.15945e-07\n3D continuous orbit Hz 80 peak position 0.0344162 energy 0.000248627 angular momentum 1.46988e-06\n3D continuous orbit Hz 160 peak position 0.0172433 energy 6.35856e-05 angular momentum 2.44219e-06\n3D continuous radial sign -1 at 160 Hz error 0.00565544\n3D continuous radial sign 1 at 160 Hz error 0.0014237\n747 field QA checks and 0 failures\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-qa-fields.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "2D discrete orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2D discrete orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.81359e-07\n2D discrete orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2D discrete orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2D discrete radial sign -1 at 160 Hz error 0.00565544\n2D discrete radial sign 1 at 160 Hz error 0.00142371\n2D continuous orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2D continuous orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.88255e-07\n2D continuous orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2D continuous orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2D continuous radial sign -1 at 160 Hz error 0.00565544\n2D continuous radial sign 1 at 160 Hz error 0.0014237\n2.5D discrete orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2.5D discrete orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.81359e-07\n2.5D discrete orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2.5D discrete orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2.5D discrete radial sign -1 at 160 Hz error 0.00565544\n2.5D discrete radial sign 1 at 160 Hz error 0.00142371\n2.5D continuous orbit Hz 20 peak position 0.135818 energy 0.00418663 angular momentum 1.16234e-06\n2.5D continuous orbit Hz 40 peak position 0.0685379 energy 0.00101232 angular momentum 5.88255e-07\n2.5D continuous orbit Hz 80 peak position 0.0344161 energy 0.000249971 angular momentum 1.81202e-06\n2.5D continuous orbit Hz 160 peak position 0.0172456 energy 6.1705e-05 angular momentum 1.46776e-06\n2.5D continuous radial sign -1 at 160 Hz error 0.00565544\n2.5D continuous radial sign 1 at 160 Hz error 0.0014237\n3D discrete orbit Hz 20 peak position 0.135817 energy 0.00418829 angular momentum 7.49817e-07\n3D discrete orbit Hz 40 peak position 0.0685375 energy 0.00101216 angular momentum 4.15945e-07\n3D discrete orbit Hz 80 peak position 0.0344157 energy 0.000248278 angular momentum 1.37342e-06\n3D discrete orbit Hz 160 peak position 0.0172433 energy 6.35856e-05 angular momentum 2.44219e-06\n3D discrete radial sign -1 at 160 Hz error 0.00565544\n3D discrete radial sign 1 at 160 Hz error 0.00142371\n3D continuous orbit Hz 20 peak position 0.135817 energy 0.00418873 angular momentum 1.19634e-06\n3D continuous orbit Hz 40 peak position 0.0685375 energy 0.00101216 angular momentum 4.15945e-07\n3D continuous orbit Hz 80 peak position 0.0344162 energy 0.000248627 angular momentum 1.46988e-06\n3D continuous orbit Hz 160 peak position 0.0172433 energy 6.35856e-05 angular momentum 2.44219e-06\n3D continuous radial sign -1 at 160 Hz error 0.00565544\n3D continuous radial sign 1 at 160 Hz error 0.0014237\n0 disabled sources, ns/call median and p95 for 1 body 6.35986 6.70166, for 8192 bodies 6.21338 6.28662\n64 disabled sources, ns/call median and p95 for 1 body 1588.28 1643.75, for 8192 bodies 1589.06 1625.78\n749 field QA checks and 0 failures\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics-prefields-b4a51fab.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.77435 ms, p95 0.9841 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.48805 ms, p95 0.7107 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.33025 ms, p95 0.3667 ms per tick\n582 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.58075 ms, p95 1.309 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.39665 ms, p95 0.426 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.3731 ms, p95 0.4009 ms per tick\n681 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.5898 ms, p95 0.6599 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.2874 ms, p95 0.3041 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.29965 ms, p95 0.323 ms per tick\n681 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics-prefields-b4a51fab.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.6373 ms, p95 0.7322 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.3611 ms, p95 0.4192 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.507 ms, p95 0.7773 ms per tick\n582 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics-prefields-b4a51fab.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.6442 ms, p95 0.7088 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.30295 ms, p95 0.3217 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.28815 ms, p95 0.3027 ms per tick\n582 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.55665 ms, p95 0.6009 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.2917 ms, p95 0.308 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.2745 ms, p95 0.2945 ms per tick\n681 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.5656 ms, p95 0.6369 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.2827 ms, p95 0.2966 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.2978 ms, p95 0.3086 ms per tick\n681 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics-prefields-b4a51fab.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.52965 ms, p95 0.5554 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.2874 ms, p95 0.3071 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.2955 ms, p95 0.3134 ms per tick\n582 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics-prefields-b4a51fab.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.56175 ms, p95 0.6474 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.32325 ms, p95 0.3374 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.28165 ms, p95 0.2946 ms per tick\n582 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.5267 ms, p95 0.5639 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.2899 ms, p95 0.3027 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.3211 ms, p95 0.368 ms per tick\n681 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.5764 ms, p95 0.6691 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.28035 ms, p95 0.3342 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.2805 ms, p95 0.3256 ms per tick\n681 physics checks passed\n",
+        "stderr": ""
+      },
+      {
+        "binary": "test-physics-prefields-b4a51fab.exe",
+        "args": [
+          "--benchmark"
+        ],
+        "exit": 0,
+        "stdout": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n128 resting boxes and 2048 tiles, 1200 ticks. Median 0.54265 ms, p95 0.6171 ms per tick\n128 oriented boxes on one floor, 600 ticks. Median 0.2895 ms, p95 0.3089 ms per tick\n128 rotating sensors crossing spheres, 600 ticks. Median 0.48455 ms, p95 0.7066 ms per tick\n582 physics checks passed\n",
+        "stderr": ""
+      }
+    ],
+    "medians": {
+      "128 resting boxes and 2048 tiles": {
+        "base_ms": 0.599525,
+        "candidate_ms": 0.571,
+        "paired_ratio": 0.9315362548010211,
+        "base_p95_ms": 0.6780999999999999,
+        "candidate_p95_ms": 0.6484000000000001,
+        "paired_p95_ratio": 0.9927607991508157
+      },
+      "128 oriented boxes on one floor": {
+        "base_ms": 0.3131,
+        "candidate_ms": 0.28864999999999996,
+        "paired_ratio": 0.929847119463456,
+        "base_p95_ms": 0.32955,
+        "candidate_p95_ms": 0.30605,
+        "paired_p95_ratio": 0.9272842260081344
+      },
+      "128 rotating sensors crossing spheres": {
+        "base_ms": 0.312875,
+        "candidate_ms": 0.298725,
+        "paired_ratio": 0.9802061285409902,
+        "base_p95_ms": 0.34005,
+        "candidate_p95_ms": 0.32430000000000003,
+        "paired_p95_ratio": 0.978797291089406
+      }
+    },
+    "hashes_unchanged": true
+  },
+  "workloads_sha256": {
+    "benchmark": "3ce5540d1ca80ea4b74eabac4963626225fa518521347bbff218c2be21917efb",
+    "rigidBenchmark": "fccf5673300fefa27c32cc257cc9f519230b0fd6ca39aca9c31cb93cc5e0bd57",
+    "angularBenchmark": "490da1b7223760f2159270f7b7c04bf3854fb0529ae3791dc8166e065165659b"
+  },
+  "workload_definition": "Each digest covers the matching benchmark function in tests/physics.cpp from void through its closing brace with LF line endings."
+}

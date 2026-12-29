@@ -46,6 +46,18 @@ struct Animation {
     float speed = 1, offset = 0;
     bool loop = true;
 };
+enum class FieldKind { InverseSquare, Radial, Directional, Vortex };
+struct ForceField {
+    bool operator==(const ForceField&) const = default;
+    uint32_t id = 0;
+    FieldKind kind = FieldKind::InverseSquare;
+    bool enabled = true;
+    Vec3 center{}, direction{0, -1, 0};
+    float radius = 10, feather = 1, strength = 10, softening = .5f;
+    float accelerationLimit = 100, response = 2, speedLimit = 25;
+    float start = 0, propagationSpeed = 0, rise = 0;
+    uint32_t mask = 0x7fffffffu;
+};
 struct Entity {
     uint32_t id = 0;
     std::string name = "Entity", path;
@@ -114,6 +126,7 @@ struct Scene {
     std::vector<AudioClip> audio;
     float renderScale = 1;
     std::vector<SurfaceMaterial> materials;
+    std::vector<ForceField> fields;
     double sampleTime = 0; // Transient playback clock in seconds. Never saved.
 };
 Camera defaultCamera(Dimension);

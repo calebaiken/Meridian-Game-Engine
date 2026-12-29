@@ -6,6 +6,7 @@ using namespace controls;
 using namespace DirectX;
 namespace {
 constexpr float rad = std::numbers::pi_v<float> / 180;
+constexpr int moveField = 5;
 XMVECTOR as(Vec3 p) {
     return XMVectorSet(p.x, p.y, p.z, 0);
 }
@@ -109,6 +110,13 @@ void Studio::beginTransform(int mode, int axis, ImVec2 mouse) {
     drag.mode = mode;
     drag.axis = axis;
     drag.start = mouse;
+    if (mode == moveField) {
+        if (auto* source = selectedField())
+            drag.pivot = source->center;
+        else
+            drag = {};
+        return;
+    }
     if (mode == 4)
         return;
     drag.targets.reserve(chosen.size());
@@ -173,7 +181,9 @@ void Studio::applyTransform(Vec3 offset, float angle, Vec3 resize) {
 }
 void Studio::endTransform() {
     if (drag.changed)
-        commit(drag.targets.size() > 1 ? "Selection transformed" : "Transform edited");
+        commit(drag.mode == moveField    ? "Field moved"
+               : drag.targets.size() > 1 ? "Selection transformed"
+                                         : "Transform edited");
     drag = {};
 }
 void Studio::cancelGesture() {
@@ -183,6 +193,9 @@ void Studio::cancelGesture() {
         viewMoved = false;
     }
     if (drag.mode) {
+        if (drag.mode == moveField)
+            if (auto* source = selectedField())
+                source->center = drag.pivot;
         for (auto& t : drag.targets)
             if (t.index < scene.entities.size()) {
                 auto& e = scene.entities[t.index];
@@ -421,6 +434,87 @@ void Studio::screen() {
         Vec3 pivot{};
         size_t editable = 0;
         dl->PushClipRect({origin.x, origin.y + shelf}, end, true);
+        // Field guides live entirely in the editor. Their IDs never enter the
+        // entity picking buffer and may numerically coincide with an object.
+        uint32_t fieldHit = 0;
+        if (workspace == 1) {
+            const bool spatial = scene.dimension == Dimension::Space;
+            float best = 12;
+            for (const auto& source : scene.fields) {
+                const auto tint = source.enabled && source.mask ? success : muted;
+                const bool selected = source.id == fieldSelection;
+                // Planar fields span every layer. Draw and pick their XY cross-section
+                // at the camera target even when the stored 3D source is behind us.
+                auto center = source.center;
+                if (!spatial)
+                    center.z = c.target.z;
+                auto drawRing = [&](int a, int b, float radius, float opacity) {
+                    if (radius <= 0)
+                        return;
+                    ImVec2 last{};
+                    bool prev = false;
+                    for (int i = 0; i <= 80; ++i) {
+                        const float angle = i * (XM_2PI / 80);
+                        auto q = center;
+                        q[a] += radius * std::cos(angle);
+                        q[b] += radius * std::sin(angle);
+                        ImVec2 pixel{};
+                        const bool visible =
+                            project(q, pixel) && std::abs(pixel.x) < 1e6f && std::abs(pixel.y) < 1e6f;
+                        if (visible && prev)
+                            dl->AddLine(last, pixel, ink(tint, opacity), 1.5f);
+                        prev = visible;
+                        last = pixel;
+                    }
+                };
+                if (selected) {
+                    for (int i = 0; i < (spatial ? 3 : 1); ++i) {
+                        drawRing(i, (i + 1) % 3, source.radius, .91f);
+                        if (source.feather > 0)
+                            drawRing(i, (i + 1) % 3, source.radius - source.feather, .4f);
+                    }
+                }
+                ImVec2 p{};
+                if (!project(center, p) || p.x < origin.x - 12 || p.x > end.x + 12 ||
+                    p.y < origin.y + shelf - 12 || p.y > end.y + 12)
+                    continue;
+                const float d = dist(p, mouse);
+                if (hover && d < 12 && (d < best || (d == best && selected))) {
+                    best = d;
+                    fieldHit = source.id;
+                }
+                if (selected && source.kind == FieldKind::Directional && source.strength != 0) {
+                    auto dir = source.direction;
+                    if (!spatial)
+                        dir.z = 0;
+                    const auto mag = std::hypot(double(dir.x), double(dir.y), double(dir.z));
+                    Vec3 q = center;
+                    if (mag > 0)
+                        for (int i = 0; i < 3; ++i)
+                            q[i] +=
+                                float(dir[i] / mag * std::copysign(.75f * source.radius, source.strength));
+                    ImVec2 tip{};
+                    if (project(q, tip) && dist(p, tip) > 20) {
+                        const auto len = dist(p, tip);
+                        const float dx = (tip.x - p.x) / len, dy = (tip.y - p.y) / len;
+                        dl->AddLine(p, tip, ink(tint), 2);
+                        dl->AddTriangleFilled(tip, {tip.x - 10 * dx + 5 * dy, tip.y - 10 * dy - 5 * dx},
+                                              {tip.x - 10 * dx - 5 * dy, tip.y - 10 * dy + 5 * dx},
+                                              ink(tint));
+                    }
+                }
+                dl->AddCircleFilled(p, 12, ink(bg, .9f), 24);
+                dl->AddCircle(p, 10, ink(selected || d < 12 ? gold : tint), 24, 1.6f);
+                dl->AddCircle(p, 5, ink(tint), 16, 1.4f);
+                if (!source.enabled || !source.mask)
+                    dl->AddLine({p.x - 8, p.y + 8}, {p.x + 8, p.y - 8}, ink(muted), 1.5f);
+                if (hover && fieldHit == source.id && !drag.mode) {
+                    I::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+                    I::SetTooltip("Field #%u   /   %.5g m radius\nDrag the center to move", source.id,
+                                  source.radius);
+                }
+            }
+        }
         // Light-only entities have no ID-buffer geometry. Draw editor-only
         // pick targets, with a projected cone for the selected spot axis.
         uint32_t lightHit = 0;
@@ -589,7 +683,13 @@ void Studio::screen() {
             if (hit >= 0)
                 I::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
         }
-        if (hover && I::IsMouseClicked(0) && !film && !drag.mode) {
+        if (hover && I::IsMouseClicked(0) && !drag.mode && fieldHit && hit < 0 && !io.KeyCtrl &&
+            !io.KeyShift) {
+            selectField(fieldHit);
+            beginTransform(moveField, -1, mouse);
+            if (scene.dimension == Dimension::Space)
+                drag.units = span / rh * dot(as(drag.pivot) - as(c.position), forward) / distance;
+        } else if (hover && I::IsMouseClicked(0) && !film && !drag.mode) {
             uint32_t picked = hit < 0 ? lightHit : selection;
             if (hit < 0 && !lightHit) {
                 try {
@@ -684,6 +784,7 @@ void Studio::screen() {
                     dl->AddRectFilled(a, b, ink(rose, .1f), 2);
                     dl->AddRect(a, b, ink(rose), 2);
                     if (closing) {
+                        fieldSelection = 0;
                         if (!drag.append)
                             select(0);
                         for (const auto& e : scene.entities) {
@@ -709,7 +810,50 @@ void Studio::screen() {
                 Vec3 move{}, resize{1, 1, 1};
                 float degrees = 0;
                 char info[128]{};
-                if (drag.mode == 1) {
+                if (drag.mode == moveField) {
+                    I::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+                    const bool spatial = scene.dimension == Dimension::Space;
+                    bool valid = true;
+                    if (spatial)
+                        move = v3((side * dx - up * dy) * drag.units);
+                    else {
+                        // Intersect both pixel rays with z = camera.target.z. Working
+                        // relative to the target keeps precision near world limits.
+                        auto onPlane = [&](ImVec2 pixel, Vec3& point) {
+                            const auto offset = (side * (pixel.x - origin.x - .5f * rw) -
+                                                 up * (pixel.y - origin.y - .5f * rh)) *
+                                                (span / rh);
+                            const auto ray = flat ? forward : forward + offset / distance;
+                            const float z = XMVectorGetZ(ray);
+                            if (std::abs(z) < 1e-5f)
+                                return false;
+                            const float t = -XMVectorGetZ(offset) / z;
+                            if (distance + t < .025f || distance + t > 4000)
+                                return false;
+                            point = v3(offset + ray * t);
+                            return std::isfinite(point.x) && std::isfinite(point.y);
+                        };
+                        Vec3 start, now;
+                        valid = onPlane(drag.start, start) && onPlane(mouse, now);
+                        if (valid)
+                            move = {now.x - start.x, now.y - start.y, 0};
+                    }
+                    if (auto* source = selectedField(); source && valid) {
+                        auto pos = drag.pivot;
+                        for (int i = 0; i < (spatial ? 3 : 2); ++i)
+                            if (move[i] != 0)
+                                pos[i] = std::clamp(snapped(pos[i] + move[i], translationSnap), -1e6f, 1e6f);
+                        source->center = pos;
+                        drag.changed = pos != drag.pivot;
+                        dirty = drag.wasDirty || drag.changed;
+                        if (spatial)
+                            std::snprintf(info, sizeof(info), "Center   %.4g   %.4g   %.4g m", pos.x, pos.y,
+                                          pos.z);
+                        else
+                            std::snprintf(info, sizeof(info), "Center   %.4g   %.4g m", pos.x, pos.y);
+                    } else
+                        std::snprintf(info, sizeof(info), "Move inside the visible XY plane");
+                } else if (drag.mode == 1) {
                     if (axis >= 0)
                         move[axis] = along * drag.units;
                     else if (!flat && io.KeyShift)
@@ -741,7 +885,8 @@ void Studio::screen() {
                         resize = {factor, factor, flat ? 1.f : factor};
                     std::snprintf(info, sizeof(info), "Scale   %.3f ×", factor);
                 }
-                applyTransform(move, degrees, resize);
+                if (drag.mode != moveField)
+                    applyTransform(move, degrees, resize);
                 overlay({origin.x + 15, end.y - 55}, gold, info);
             }
             if (closing)

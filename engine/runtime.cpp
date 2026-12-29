@@ -77,6 +77,12 @@ void PhysicsTotals::record(const PhysicsStats& stats, std::uint64_t completedTic
     spinTicks += stats.spinLimit;
     angularSweepTicks += stats.angularSweepLimit;
     angularSweeps += stats.angularSweeps;
+    fieldBodies += stats.fields.bodies;
+    fieldContributions += stats.fields.contributions;
+    fieldLimited += stats.fields.limited;
+    fieldAggregateLimits += stats.fields.aggregateLimits;
+    if (!firstFieldLimitTick && (stats.fields.limited || stats.fields.aggregateLimits))
+        firstFieldLimitTick = completedTick;
     if (!firstTick && (stats.substepLimit || stats.sweepLimit || stats.spinLimit || stats.angularSweepLimit))
         firstTick = completedTick;
 }
@@ -86,10 +92,10 @@ void Runtime::reset() {
     physics.reset();
     previous_.clear();
     input.actions_.clear();
-    ticks_ = rateTicks_ = 0;
+    ticks_ = 0;
     totals_ = {};
-    clockHz_ = 0;
-    time_ = remainder_ = rateStart_ = clockError_ = 0;
+    clock_ = {};
+    remainder_ = 0;
 }
 
 int Runtime::advance(Scene& scene, double seconds) {
@@ -118,33 +124,16 @@ std::size_t Runtime::sensorCount() const {
                          [](const Contact& c) { return c.sensor; });
 }
 
-void Runtime::advanceClock(int hz) {
-    hz = std::clamp(hz, 1, 1000);
-    // Derive elapsed time from a count of ticks at the current rate. At
-    // rate changes carry the lost low bits into the next segment so even
-    // frequent switches avoid accumulating a full rounding error per tick.
-    if (clockHz_ != hz) {
-        if (clockHz_) {
-            const double elapsed = double(rateTicks_) / clockHz_ - clockError_;
-            clockError_ = (time_ - rateStart_) - elapsed;
-        }
-        rateStart_ = time_;
-        rateTicks_ = 0;
-        clockHz_ = hz;
-    }
-    ++ticks_;
-    ++rateTicks_;
-    time_ = rateStart_ + (double(rateTicks_) / clockHz_ - clockError_);
-}
-
 void Runtime::runTick(Scene& scene, double dt) {
     input.beginTick();
-    const Tick tick{ticks_, dt, time_, input};
+    const Tick tick{ticks_, dt, time(), input};
     const int rate = scene.physics.hz;
+    bool swapped = false;
     try {
         if (beforeStep)
             beforeStep(scene, tick);
         previous_.swap(physics.contacts);
+        swapped = true;
         {
             // A rate change requested by beforeStep takes effect next tick.
             struct RestoreRate {
@@ -155,14 +144,20 @@ void Runtime::runTick(Scene& scene, double dt) {
             scene.physics.hz = rate;
             physics.step(scene);
         }
-        advanceClock(rate);
+        swapped = false;
+        ++ticks_;
+        clock_.advance(rate);
         totals_.record(physics.stats, ticks_);
-        scene.sampleTime = time_;
+        scene.sampleTime = time();
         if (onContact)
             dispatch(scene, tick.index);
         if (afterStep)
             afterStep(scene, tick);
     } catch (...) {
+        // Preserve the last completed contact list when a bad field supplied
+        // by a callback aborts the step before any velocity update.
+        if (swapped)
+            previous_.swap(physics.contacts);
         input.ticking_ = false;
         throw;
     }

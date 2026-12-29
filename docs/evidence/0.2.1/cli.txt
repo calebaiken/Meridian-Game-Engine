@@ -1,0 +1,18 @@
+Meridian 0.2.1 | Windows x64 staged portable install | Windows PowerShell 5.1
+
+SHA256 launcher and editor 5E93544E628F3BDB6DAF3E37884082810C9CF7695A28D7CC2B4BB96AE1B440C5 21DEA8D9870B2AEB17DE45AA02F5D80B8A23840BBF607DF8917772687D447920
+Checked bridge, schema and default scene
+Checked Unicode paths, nonoverwrite and large redirected JSON
+Checked omitted fields, guarded patch, relative asset rebasing
+Checked errors, guarded edits and invalid tick counts
+Checked fixed ticks and a transient motion limit
+Checked field count boundary, strict input and atomic rejection
+Checked planar force laws, sensor eligibility and category masks
+Checked delayed field, smooth rise, feather and clock reset
+Checked late aggregate field limit survives a clean final tick
+Checked impact limits count affected ticks
+Checked support reaction with and without a distant rotated collider
+Checked WARP frame pixels and PNG nonoverwrite
+Checked WARP movie, PCM fixture and MP4 sample tables
+Checked missing asset mid-export leaves no files
+301 checks across 56 process invocations

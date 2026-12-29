@@ -94,6 +94,59 @@ void clockTests() {
     require(p.advance(s, 1.0 / 240) == 1, "fractional accumulation");
 }
 
+void fieldClock() {
+    for (auto mode : {Dimension::Flat, Dimension::Layered, Dimension::Space})
+        for (int solver = 0; solver < 3; ++solver) {
+            Scene s = scene({body(1, Body::Dynamic, {})});
+            s.dimension = mode;
+            s.physics.hz = 8;
+            s.physics.continuous = solver == 1;
+            s.entities[0].rotateBody = solver == 2;
+            Physics p;
+            require(p.advance(s, .1875) == 1 && p.time() == .125 && !p.stats.fields.bodies,
+                    "field clock did not advance through an empty scene");
+            auto& f = s.fields.emplace_back();
+            f.id = 1;
+            f.kind = FieldKind::Directional;
+            f.start = .1875f;
+            f.strength = 8;
+            // Half a tick remains accumulated. The field turns on halfway
+            // through the next full simulation tick.
+            Physics copy = p;
+            Physics assigned;
+            assigned = p;
+            auto c = s, a = s;
+            require(p.advance(s, .0625) == 1 && copy.advance(c, .0625) == 1 &&
+                        assigned.advance(a, .0625) == 1,
+                    "physics copy lost the fractional clock");
+            const auto& e = s.entities[0];
+            near(e.velocity.y, -.5f, "field activation during copied tick");
+            near(e.position.y, -.0625f, "field applied before drift");
+            require(p.time() == .25 && p.time() == copy.time() && p.time() == assigned.time() &&
+                        e.velocity == c.entities[0].velocity && e.velocity == a.entities[0].velocity,
+                    "copied elapsed times disagree");
+            s.physics.hz = 4;
+            s.physics.gravity.y = 2;
+            s.physics.damping = 1;
+            s.entities[0].size.y = .05f;
+            p.step(s);
+            near(e.velocity.y, -2 * std::exp(-.25f), "fields must precede gravity and world drag");
+            require(p.time() == .5 && p.stats.fields.bodies == 1 && p.stats.fields.contributions == 1,
+                    "substeps repeated the field");
+            require(copy.time() == .25 && assigned.time() == .25, "clock state shared across copies");
+            s.fields.clear();
+            p.step(s);
+            require(p.time() == .75 && !p.stats.fields.bodies && !p.stats.fields.contributions,
+                    "inactive tick retained field telemetry");
+            copy.reset();
+            require(!copy.time() && !copy.stats.fields.bodies && !copy.stats.fields.limited,
+                    "physics reset lost elapsed time origin");
+            copy.step(c);
+            require(copy.time() == .125 && !copy.stats.fields.contributions,
+                    "physics reset did not rearm delayed field");
+        }
+}
+
 void planes() {
     for (auto mode : {Dimension::Flat, Dimension::Layered, Dimension::Space}) {
         Scene s = scene(
@@ -1119,6 +1172,7 @@ int main(int argc, char** argv) {
     try {
         freeFall();
         clockTests();
+        fieldClock();
         planes();
         wallsAndContacts();
         sphereGeometry();

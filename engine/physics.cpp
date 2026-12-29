@@ -282,6 +282,7 @@ void Physics::reset() {
     stats = {};
     proxies_.clear();
     remainder_ = 0;
+    clock_ = {};
 }
 
 int Physics::advance(Scene& scene, double seconds) {
@@ -297,8 +298,12 @@ int Physics::advance(Scene& scene, double seconds) {
 }
 
 void Physics::step(Scene& scene) {
+    // One field kick for both solvers. The time base advances even while
+    // there are no fields, independently of the contact substep count.
+    const auto fields = scene.fields.empty() ? FieldStats{} : applyFields(scene, time(), period(scene));
     contacts.clear();
     stats = {};
+    stats.fields = fields;
     proxies_.clear();
     const int dim = dimensions(scene);
     if (scene.physics.continuous ||
@@ -306,6 +311,7 @@ void Physics::step(Scene& scene) {
                     [](const Entity& e) { return e.rotateBody && !e.sensor && active(e); })) {
         rigidStep(scene, dim, period(scene));
         finishContacts();
+        clock_.advance(scene.physics.hz);
         return;
     }
     proxies_.reserve(scene.entities.size());
@@ -369,6 +375,7 @@ void Physics::step(Scene& scene) {
     }
     proxies_.clear();
     finishContacts();
+    clock_.advance(scene.physics.hz);
 }
 
 void Physics::finishContacts() {

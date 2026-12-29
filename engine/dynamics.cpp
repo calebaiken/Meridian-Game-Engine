@@ -487,13 +487,15 @@ Physics::Physics() = default;
 Physics::~Physics() = default;
 Physics::Physics(Physics&&) noexcept = default;
 Physics& Physics::operator=(Physics&&) noexcept = default;
-Physics::Physics(const Physics& p) : contacts(p.contacts), stats(p.stats), remainder_(p.remainder_) {
+Physics::Physics(const Physics& p)
+    : contacts(p.contacts), stats(p.stats), remainder_(p.remainder_), clock_(p.clock_) {
 }
 Physics& Physics::operator=(const Physics& p) {
     if (this != &p) {
         contacts = p.contacts;
         stats = p.stats;
         remainder_ = p.remainder_;
+        clock_ = p.clock_;
         proxies_.clear();
         workspace_.reset();
     }

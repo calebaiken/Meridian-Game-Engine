@@ -246,6 +246,110 @@ void timing() {
     require(r.advance(s, 9.0) == 15, "catch-up limit");
 }
 
+void fieldTiming() {
+    Scene s = empty();
+    s.physics.hz = 8;
+    s.entities.push_back(make(1, Body::Dynamic, 0));
+    Runtime r;
+    r.beforeStep = [](Scene& scene, const Tick& tick) {
+        if (!tick.index) {
+            scene.physics.hz = 16;
+            auto& f = scene.fields.emplace_back();
+            f.id = 1;
+            f.kind = FieldKind::Directional;
+            f.strength = 8;
+        }
+    };
+    r.afterStep = [&](Scene& scene, const Tick& tick) {
+        require(r.time() == r.physics.time() && r.time() == tick.time + tick.dt &&
+                    scene.sampleTime == r.time(),
+                "physics, runtime and sample clocks disagree");
+        require(scene.entities[0].velocity.y == -8 * r.time(), "field used the requested rate too early");
+        require(r.physicsTotals().fieldBodies == tick.index + 1, "late field diagnostics");
+    };
+    require(r.advance(s, .25) == 3 && r.ticks() == 3 && r.time() == .25, "rate change in a catch-up frame");
+    r.beforeStep = {};
+    r.afterStep = {};
+    r.physics.reset();
+    require(!r.physics.time() && r.time() == .25, "standalone physics reset changed the host clock");
+    r.reset();
+    require(!r.time() && !r.physics.time() && !r.physicsTotals().fieldBodies, "shared clock reset");
+
+    // Switch rates every tick. The exact elapsed time per two ticks is 1/40 s.
+    s.fields.clear();
+    s.entities.clear();
+    for (int i = 0; i < 8000; ++i) {
+        s.physics.hz = i % 2 ? 120 : 60;
+        r.step(s);
+    }
+    require(std::abs(r.time() - 100.) < 2e-14 && r.time() == r.physics.time(),
+            "rate changes accumulated elapsed time error");
+}
+
+void fieldTelemetry() {
+    Scene s = empty();
+    s.entities.push_back(make(1, Body::Dynamic, 0));
+    // A moving sensor cannot exhaust the contact substep budget.
+    s.entities[0].sensor = true;
+    s.physics.hz = 16;
+    ForceField f;
+    f.kind = FieldKind::Directional;
+    f.id = 1;
+    f.start = .0625f;
+    f.radius = 1000;
+    f.strength = 12000;
+    f.accelerationLimit = 8000;
+    s.fields = {f, f};
+    s.fields[1].id = 2;
+    Runtime r;
+    require(r.advance(s, .25) == 4, "field catch-up count");
+    const auto& t = r.physicsTotals();
+    require(t.fieldBodies == 3 && t.fieldContributions == 6 && t.fieldLimited == 6 &&
+                t.fieldAggregateLimits == 3 && t.firstFieldLimitTick == 2 && !t.firstTick,
+            "field limits conflated with solver budgets");
+    s.fields.clear();
+    r.step(s);
+    require(!r.physics.stats.fields.bodies && t.fieldBodies == 3 && t.firstFieldLimitTick == 2,
+            "later inactive tick erased field totals");
+    r.reset();
+    require(!t.fieldBodies && !t.fieldContributions && !t.fieldLimited && !t.fieldAggregateLimits &&
+                !t.firstFieldLimitTick,
+            "field totals survived reset");
+    PhysicsTotals totals;
+    PhysicsStats stats;
+    stats.fields.aggregateLimits = 1;
+    totals.record(stats, 9);
+    require(totals.firstFieldLimitTick == 9 && !totals.firstTick, "aggregate limit lost first tick");
+    totals = {};
+    stats.fields.aggregateLimits = 0;
+    stats.fields.limited = 1;
+    totals.record(stats, 3);
+    require(totals.firstFieldLimitTick == 3 && !totals.firstTick, "source limit lost first tick");
+}
+
+void failedFieldUpdate() {
+    auto s = empty();
+    s.entities = {make(1, Body::Static, 0), make(2, Body::Dynamic, 1)};
+    Runtime r;
+    ContactPhase phase = ContactPhase::Exit;
+    r.onContact = [&](Scene&, const ContactEvent& event) { phase = event.phase; };
+    r.step(s);
+    require(phase == ContactPhase::Enter && r.contactCount() == 1, "initial contact for invalid field");
+    s.fields.emplace_back(); // ID zero is invalid.
+    bool rejected = false;
+    try {
+        r.step(s);
+    } catch (const std::invalid_argument&) {
+        rejected = true;
+    }
+    require(rejected && r.ticks() == 1 && r.time() == 1. / 120 && r.physics.time() == r.time() &&
+                r.contactCount() == 1 && !r.physicsTotals().fieldBodies,
+            "failed field preflight changed history");
+    s.fields.clear();
+    r.step(s);
+    require(phase == ContactPhase::Stay && r.ticks() == 2, "failed field preflight dropped a pair");
+}
+
 void physicsTelemetry() {
     auto s = empty();
     s.physics.continuous = true;
@@ -333,6 +437,9 @@ int main() {
         transientSensor();
         resetAndRecovery();
         timing();
+        fieldTiming();
+        fieldTelemetry();
+        failedFieldUpdate();
         physicsTelemetry();
         require(replay(30) == replay(144), "frame rate changed the replay");
         std::cout << checks << " runtime checks passed\n";

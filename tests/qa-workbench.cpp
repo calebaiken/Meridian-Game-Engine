@@ -873,6 +873,168 @@ struct StudioChecks {
         check(Dimension::Space, Style::Pixel32, false);
         check(Dimension::Space, Style::Realistic, true);
     }
+    void fieldEditing() {
+        Files files;
+        const auto path = utf8(files.scene.wstring());
+        Scene scene;
+        scene.style = Style::Clean;
+        scene.environment.shadows = false;
+        scene.entities.emplace_back().id = 1;
+        saveScene(scene, path, false);
+        app.loaded(loadScene(path), path);
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        frame();
+        frame();
+        click(390, 80); // Physics
+        expect(app.workspace == 1, "Reach Physics through the workspace bar");
+        click(1360, 85); // + Field
+        expect(app.scene.fields.size() == 1 && app.selectedField() && app.fieldSelection == 1 &&
+                   !app.selection && app.chosen.empty() && app.history.size() == 1,
+               "Adding a field with the object's ID must select only the field");
+        const auto original = *app.selectedField();
+        expect(original.enabled && original.kind == FieldKind::InverseSquare &&
+                   original.center == scene.camera.target,
+               "New field starts as an active well at the camera target");
+        typeNumber(1270, 240, "-125");
+        auto repulsor = original;
+        repulsor.strength = -125;
+        expect(app.scene.fields.at(0) == repulsor && !app.liveEdit && app.history.size() == 2,
+               "One signed strength edit must make one undo record and leave other parameters alone");
+        expect(app.path == path, "Field editing retains the original save target");
+        control(ImGuiKey_S);
+        const auto saved = serializeScene(app.scene);
+        expect(!app.dirty && serializeScene(loadScene(path)) == saved,
+               "Ctrl+S must save the repulsor and the same-ID object together");
+        control(ImGuiKey_Z);
+        expect(app.dirty && app.scene.fields.at(0) == original, "Undo restores the original well");
+        control(ImGuiKey_Y);
+        expect(!app.dirty && serializeScene(app.scene) == saved, "Redo reaches the saved field revision");
+        key(ImGuiKey_H);
+        expect(!app.scene.fields.at(0).enabled && app.scene.entities.at(0).enabled && app.dirty,
+               "H disables the selected field without hiding its same-ID object");
+        control(ImGuiKey_Z);
+        typeNumber(1270, 277, "0.25");
+        expect(app.scene.fields.at(0).radius == .25f && app.scene.fields.at(0).feather == .25f &&
+                   app.history.size() == 3 && !app.liveEdit,
+               "Shrinking the radius must clamp its feather within one edit");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == saved, "Undo restores both radius and feather");
+        control(ImGuiKey_D);
+        expect(app.scene.fields.size() == 2 && app.selectedField() && app.fieldSelection != original.id &&
+                   app.selectedField()->strength == -125 && app.scene.entities.size() == 1,
+               "Ctrl+D must target the field and select a distinct source");
+        const auto pair = serializeScene(app.scene);
+        key(ImGuiKey_Delete);
+        expect(!app.fieldSelection && serializeScene(app.scene) == saved && app.dirty,
+               "Delete removes only the duplicate and keeps the new revision dirty");
+        control(ImGuiKey_Z);
+        expect(serializeScene(app.scene) == pair, "Undo restores the deleted field with its identity");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == saved,
+               "Undoing both field actions returns to the saved document");
+        auto search = [&](const char* query) {
+            app.loaded(loadScene(path), path);
+            frame();
+            frame();
+            control(ImGuiKey_F);
+            io.AddInputCharactersUTF8(query);
+            frame();
+            frame();
+            key(ImGuiKey_Enter);
+            frame();
+        };
+        search("#1");
+        expect(app.selection == 1 && !app.fieldSelection && app.chosen.size() == 1,
+               "An exact ID shared with a field keeps the object search shortcut");
+        search("InVeRsE");
+        expect(app.fieldSelection == 1 && !app.selection && app.workspace == 1 && !app.dirty,
+               "Enter selects the matching field by kind regardless of capitalization");
+    }
+    void fieldSimulation() {
+        Scene scene;
+        scene.style = Style::Clean;
+        scene.environment.shadows = false;
+        scene.dimension = Dimension::Layered;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.physics.gravity = {};
+        scene.physics.damping = 0;
+        scene.physics.hz = 120;
+        for (uint32_t id : {1u, 2u}) {
+            auto& body = scene.entities.emplace_back();
+            body.id = body.category = id;
+            body.mask = 0; // Body collision masks do not gate the field.
+            body.body = Body::Dynamic;
+            body.position = {id == 1 ? -1.f : 1.f, 0, 12};
+            body.velocity.z = 3;
+        }
+        auto& field = scene.fields.emplace_back();
+        field.id = 1;
+        field.kind = FieldKind::Directional;
+        field.direction = {3, 4, 12};
+        field.radius = 5;
+        field.mask = 1;
+        app.loaded(scene, {});
+        app.select(1);
+        frame();
+        frame();
+        click(66, 190); // Field row below Scene camera
+        expect(app.workspace == 1 && app.fieldSelection == 1 && !app.selection && app.chosen.empty(),
+               "Selecting a field in the hierarchy must leave object selection and enter Physics");
+        click(1140, 166); // Enabled
+        expect(!app.scene.fields.at(0).enabled, "The field checkbox is live before preview");
+        control(ImGuiKey_Z);
+        typeNumber(1270, 240, "-15");
+        expect(app.scene.fields.at(0).strength == -15 && app.history.size() == 1,
+               "Edit directional acceleration before starting a preview");
+        const auto authored = serializeScene(app.scene);
+        const auto revision = app.revision;
+        // Two input frames give exactly one physics tick before Space pauses the copy.
+        const auto priorStep = io.DeltaTime;
+        io.DeltaTime = 1.f / 240;
+        key(ImGuiKey_F5);
+        key(ImGuiKey_Space);
+        io.DeltaTime = priorStep;
+        expect(app.simulating && app.paused && app.runtime.ticks() == 1 && app.preview.entities.size() == 2,
+               "F5 and Space run one tick of the authored field on a copy");
+        // The projected axis is (3/5, 4/5). One tick at -15 m/s² adds (-9, -12)/120 m/s.
+        const auto& moved = app.preview.entities[0];
+        expect(std::abs(moved.velocity.x + .075f) < 1e-6f && std::abs(moved.velocity.y + .1f) < 1e-6f &&
+                   moved.velocity.z == 3 && moved.position.z == 12,
+               "A layered field ignores depth and preserves depth motion");
+        expect(app.preview.entities[1].velocity == scene.entities[1].velocity &&
+                   app.preview.entities[1].position == scene.entities[1].position &&
+                   app.runtime.physicsTotals().fieldContributions == 1,
+               "Only the matching body category receives a field contribution");
+        click(1140, 166); // Retry the same checkbox while paused.
+        key(ImGuiKey_H);
+        key(ImGuiKey_Delete);
+        control(ImGuiKey_D);
+        control(ImGuiKey_Z);
+        expect(app.runtime.ticks() == 1 && app.preview.fields == app.scene.fields &&
+                   serializeScene(app.scene) == authored && app.revision == revision &&
+                   app.fieldSelection == 1,
+               "Paused simulation blocks inspector, field shortcuts and undo");
+        key(ImGuiKey_Escape);
+        expect(!app.simulating && app.preview.fields.empty() && app.dirty && app.history.size() == 1 &&
+                   serializeScene(app.scene) == authored,
+               "Escape discards all simulated motion and preserves the authored edit");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == serializeScene(scene),
+               "The field edit remains undoable after preview");
+
+        scene.dimension = Dimension::Space;
+        scene.camera = defaultCamera(scene.dimension);
+        field.direction = {0, 0, 1};
+        app.loaded(scene, {});
+        app.selectField(field.id);
+        const auto before = serializeScene(app.scene);
+        app.changeDimension(Dimension::Flat);
+        expect(!app.error.empty() && app.history.empty() && !app.dirty && app.fieldSelection == field.id &&
+                   serializeScene(app.scene) == before,
+               "Rejecting a depth-only direction must preserve camera, field, selection and history");
+        app.error.clear();
+    }
     void run(ID3D11Device* device, ID3D11DeviceContext* context) {
         app.init(nullptr, device, context);
         io.DisplaySize = {1422, 853};
@@ -892,6 +1054,8 @@ struct StudioChecks {
         stillPreview(probe);
         lightInspector(probe);
         bloomControls();
+        fieldEditing();
+        fieldSimulation();
     }
 };
 } // namespace meridian

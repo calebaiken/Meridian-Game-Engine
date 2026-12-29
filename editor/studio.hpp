@@ -96,6 +96,8 @@ class Studio {
     int workspace = 0, tool = 0, viewWidth = 0, viewHeight = 0, clipIndex = -1;
     uint32_t selection = 0;
     uint32_t anchor = 0, inspectedLight = 0;
+    uint32_t fieldSelection = 0;
+    bool revealField = false;
     struct {
         uint32_t viewport = 0, hierarchy = 0;
     } firstPick;
@@ -132,6 +134,13 @@ class Studio {
     void cacheImportedModel(const std::string& file, const Model& decoded);
     void primitive(Shape);
     void addLight(LightKind);
+    ForceField* selectedField();
+    void selectField(uint32_t id);
+    void addField(FieldKind kind, const ForceField* copy = nullptr);
+    bool fieldRows(bool accept);
+    void fieldControls(ForceField&);
+    void clearFields();
+    void toggleField();
     void remove();
     void duplicate();
     static bool placeCamera(Camera&, Vec3 target, Vec3 offset, bool frame = false);

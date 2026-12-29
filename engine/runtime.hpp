@@ -47,6 +47,10 @@ struct ContactEvent {
 struct PhysicsTotals {
     std::uint64_t substepTicks = 0, sweepTicks = 0, spinTicks = 0;
     std::uint64_t angularSweepTicks = 0, angularSweeps = 0, firstTick = 0;
+    // Field clipping is intentional acceleration control. It does not count
+    // as exhausting a collision budget or change firstTick.
+    std::uint64_t fieldBodies = 0, fieldContributions = 0, fieldLimited = 0;
+    std::uint64_t fieldAggregateLimits = 0, firstFieldLimitTick = 0;
     void record(const PhysicsStats&, std::uint64_t completedTick);
 };
 
@@ -63,7 +67,7 @@ class Runtime {
     void step(Scene& scene);
     void reset();
     [[nodiscard]] std::uint64_t ticks() const { return ticks_; }
-    [[nodiscard]] double time() const { return time_; }
+    [[nodiscard]] double time() const { return clock_.time(); }
     [[nodiscard]] std::size_t contactCount() const { return physics.contacts.size(); }
     [[nodiscard]] std::size_t sensorCount() const;
     [[nodiscard]] const PhysicsTotals& physicsTotals() const { return totals_; }
@@ -71,13 +75,10 @@ class Runtime {
   private:
     PhysicsTotals totals_;
     std::uint64_t ticks_ = 0;
-    double time_ = 0, remainder_ = 0;
-    std::uint64_t rateTicks_ = 0;
-    int clockHz_ = 0;
-    double rateStart_ = 0, clockError_ = 0;
+    double remainder_ = 0;
+    detail::TickClock clock_;
     std::vector<Contact> previous_;
     void ensureIdle() const;
-    void advanceClock(int hz);
     void runTick(Scene& scene, double dt);
     void dispatch(Scene& scene, std::uint64_t index);
 };

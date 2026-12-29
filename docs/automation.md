@@ -15,11 +15,11 @@
 
 Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
 
-Scene files omit properties of entities and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
+Scene files omit properties of entities, force fields and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
 
 Use local drive paths. The Windows entry point accepts Unicode arguments. Inputs are UTF-8 JSON files. Successful commands write one JSON document to stdout and exit with code 0. Failures write JSON with `ok: false` and an `error` string to stderr and exit with code 1.
 
-`new`, `patch` and `step` emit a complete loadable scene on stdout. Append `--out PATH` to write the scene and receive a short report instead. The destination must be a new file in an existing folder. Existing files are never replaced. Save reports include `output`, `entityCount`, `cameraKeys` and `audioClips`. A saved physics run also reports ticks, seconds and unique contacts from the last tick.
+`new`, `patch` and `step` emit a complete loadable scene on stdout. Append `--out PATH` to write the scene and receive a short report instead. The destination must be a new file in an existing folder. Existing files are never replaced. Save reports include `output`, `entityCount`, `fieldCount`, `cameraKeys` and `audioClips`. A saved physics run also reports ticks, seconds and unique contacts from the last tick.
 
 ## PowerShell workflow
 
@@ -66,3 +66,11 @@ New relative asset references resolve from the input scene's directory. Inspecti
 The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, frame count, output dimensions and byte count. The `lastFrame` object describes the last submitted scene. It does not average frame duration. A software device can be forced with `--warp`. The [rendering reference](lighting.md) defines the memory, geometry, shadow and lighting counters.
 
 When `step` writes a file, the report separates counts of affected ticks under `limits` from the final solver state under `lastTick`. Check `angularSweepTicks`, `sweepTicks`, `spinTicks` and `substepTicks` before assuming a complete sweep. The final contact list identifies non-impulsive `sensor` events. The [CLI evidence](evidence/cli.txt) includes both successful and intentionally invalid commands.
+
+## Local field sources
+
+`schema` exposes `fieldKinds`, `fieldDefaults`, `fieldStrengthUnits`, `maxFields` and `maxFieldAcceleration`. Assign each source a positive integer `id` unique in the `fields` array. `fieldCount` includes disabled sources. Empty arrays are omitted by the file writer and restored during inspection. The [field equations and example](fields.md) describe delayed activation, softening, masks and numerical limits.
+
+`step FILE TICKS --out PATH` returns `fieldTotals` over every simulated tick and `lastTick.fields` for the most recent tick. `bodies` counts affected dynamic bodies once per tick. `contributions` counts source-body pairs. `limited` counts per-source acceleration clamps. `aggregateLimits` counts bodies that reached the combined acceleration cap. `fieldTotals.firstLimitTick` is the first one-based tick with either clamp, or null when neither occurred. These counters are separate from contact limits. The same body can contribute to these totals on multiple ticks.
+
+A saved scene contains authored fields, positions and velocities. Each new invocation starts its field clock at zero. A sequence of short invocations can therefore yield a different result from a single long run if activation times or fronts are present. To carry time and contact history across frames, keep one C++ `Runtime` alive.

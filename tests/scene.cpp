@@ -18,6 +18,37 @@ static void reject(const std::string& text) {
     }
     throw std::runtime_error("Accepted bad scene: " + text);
 }
+static void fieldDocuments() {
+    expect(parseScene(R"({"version":1,"entities":[]})").fields.empty(), "Legacy scenes start without fields");
+    auto s = parseScene(R"({"version":1,"entities":[{"id":3}],"fields":[
+        {"id":3},{"id":1,"kind":"radial","strength":-2.25,"center":[1,2,3],"radius":5,"feather":0.2},
+        {"id":2,"kind":"directional","mask":0,"start":3.125,"propagationSpeed":5,"rise":0.25},
+        {"id":2147483647,"kind":"vortex","direction":[1,-2,3],"enabled":false,
+         "speedLimit":0.03,"response":0.5,"accelerationLimit":250,"softening":0.3}]})");
+    expect(s.fields.size() == 4 && s.fields[0] == ForceField{3} && s.fields[1].kind == FieldKind::Radial &&
+               s.fields[2].kind == FieldKind::Directional && s.fields[3].kind == FieldKind::Vortex,
+           "Field kinds, defaults and independent IDs");
+    auto canonical = serializeScene(s);
+    expect(canonical.find("\"fields\"") != std::string::npos && parseScene(canonical).fields == s.fields &&
+               !s.fields[3].enabled && s.fields[1].strength == -2.25f && s.fields[2].start == 3.125f,
+           "Force field round trip");
+    for (const auto* invalid :
+         {R"(null)", R"({})", R"([false])", R"([{}])", R"([{"id":1,"idTypo":4}])", R"([{"id":1.0}])",
+          R"([{"id":1,"mask":-1}])", R"([{"id":2147483648}])", R"([{"id":1,"mask":0.5}])",
+          R"([{"id":1},{"id":1,"enabled":false}])", R"([{"id":1,"kind":"warp"}])",
+          R"([{"id":1,"enabled":0}])", R"([{"id":1,"center":[0,false,1]}])", R"([{"id":1,"strength":"3"}])",
+          R"([{"id":1,"direction":[1,2]}])", R"([{"id":1,"radius":1e60}])", R"([{"id":1,"feather":11}])",
+          R"([{"id":1,"mask":18446744073709551615}])"})
+        reject(std::string(R"({"version":1,"entities":[],"fields":)") + invalid + "}");
+    reject(R"({"version":1,"dimension":"2.5D","entities":[],"fields":[
+               {"id":1,"kind":"directional","direction":[0,0,1]}]})");
+    std::string boundary = R"({"version":1,"entities":[],"fields":[{"id":1})";
+    for (int id = 2; id <= 64; ++id)
+        boundary += ",{\"id\":" + std::to_string(id) + "}";
+    expect(parseScene(boundary + "]}").fields.size() == 64, "64 authored field sources allowed");
+    reject(boundary + ",{\"id\":65}]}");
+}
+
 static void transformTracks() {
     Entity moving;
     moving.id = 1;
@@ -113,6 +144,7 @@ int main() {
                 expect(serializeScene(parseScene(data)) == data, "Round trip");
             }
         }
+        fieldDocuments();
         reject("{}");
         auto sparse = parseScene(R"({"version":1,"entities":[{"id":2147483647},{"id":1}]})");
         expect(nextId(sparse) == 2, "Recover a free ID at the integer limit");
@@ -178,10 +210,13 @@ int main() {
         crowded.entities[42].category = 8;
         crowded.entities[42].mask = 15;
         crowded.entities[42].sensor = true;
+        crowded.fields.push_back({71, FieldKind::Directional});
+        crowded.fields.back().rise = 0.125f;
         saveScene(crowded, filename);
         const auto bytes = fs::file_size(scene);
         expect(bytes < 3u * 1024 * 1024, "Default entities should stay compact");
         const auto restored = loadScene(filename);
+        expect(restored.fields == crowded.fields, "Compact file restores omitted field defaults");
         expect(restored.entities[42].category == 8 && restored.entities[42].mask == 15 &&
                    restored.entities[42].sensor,
                "Collision filters survived serialization");

@@ -1,6 +1,7 @@
 #include "editor/controls.hpp"
 #include "engine/files.hpp"
 #include "engine/assets.hpp"
+#include "engine/fields.hpp"
 #include "rig-fixtures.hpp"
 #include <algorithm>
 #include <DirectXMath.h>
@@ -614,6 +615,166 @@ struct StudioChecks {
         io.DisplaySize = display;
         s.loaded({}, {});
     }
+    void fieldChecks() {
+        Scene scene;
+        scene.dimension = Dimension::Flat;
+        scene.style = Style::Clean;
+        scene.camera = defaultCamera(scene.dimension);
+        auto& receiver = scene.entities.emplace_back();
+        receiver.id = 1;
+        receiver.name = "Dynamic body";
+        receiver.body = Body::Dynamic;
+        receiver.position = {1, .65f, 0};
+        s.loaded(scene, {});
+        frame();
+        frame();
+        const auto original = s.renderer.pixels();
+        click(390, 80);
+        click(1360, 86);
+        frame();
+        require(s.workspace == 1 && s.fieldSelection == 1 && !s.selection && s.chosen.empty() &&
+                    s.selectedField() && s.selectedField()->kind == FieldKind::InverseSquare &&
+                    s.history.size() == 1,
+                "Add a force field independently of object IDs");
+        require(original == s.renderer.pixels(), "Field guides never contaminate the renderer output");
+        drag(1270, 277, 1225, 277);
+        require(s.selectedField()->radius < 2.5f && s.selectedField()->feather <= s.selectedField()->radius &&
+                    s.history.size() == 2,
+                "A radius change clamps the feather and commits once");
+        s.undo(false);
+        frame();
+        click(1230, 524);
+        click(1330, 559);
+        require(!s.selectedField()->mask, "An empty field mask targets no layers");
+        click(1145, 592);
+        require(s.selectedField()->mask == 1, "Enable only the default body layer");
+        ImGui::GetIO().AddMousePosEvent(710, 630);
+        frame();
+        frame();
+        capture(L"fields.png");
+        s.select(1);
+        frame();
+        click(681, 464);
+        require(s.fieldSelection == 1 && s.chosen.empty(), "Pick the center of a field in Physics");
+        s.duplicate();
+        require(s.fieldSelection == 2 && s.scene.entities.size() == 1 &&
+                    s.scene.fields[0].center.x != s.scene.fields[1].center.x,
+                "Duplicating a field keeps a separate ID and position");
+        s.addField(FieldKind::Directional);
+        const auto active = serializeScene(s.scene);
+        require(serializeScene(parseScene(active)) == active, "Round trip all field controls");
+        auto& io = ImGui::GetIO();
+        auto previous = io.DisplaySize;
+        io.DisplaySize = {904, 572};
+        frame();
+        frame();
+        capture(L"fields-compact.png");
+        s.clearFields();
+        require(s.scene.fields.empty() && !s.fieldSelection, "Clear all fields");
+        s.undo(false);
+        require(serializeScene(s.scene) == active, "One undo restores all cleared fields");
+        io.DisplaySize = previous;
+        scene.dimension = Dimension::Space;
+        auto& source = scene.fields.emplace_back();
+        source.id = 7;
+        source.kind = FieldKind::Directional;
+        source.direction = {0, 0, 1};
+        source.enabled = false;
+        s.loaded(scene, {});
+        s.changeDimension(Dimension::Layered);
+        require(!s.error.empty() && !s.dirty && s.history.empty() &&
+                    serializeScene(scene) == serializeScene(s.scene),
+                "Reject a planar transition even for a disabled axial source");
+        s.error.clear();
+        source.enabled = true;
+        source.center = {.25f, -.125f, 1.2345678f};
+        source.direction = {.5f, -1, -4.567891f};
+        s.loaded(scene, {});
+        s.selectField(source.id);
+        for (auto mode : {Dimension::Flat, Dimension::Layered}) {
+            s.changeDimension(mode);
+            const auto before = *s.selectedField();
+            const auto priorEdits = s.history.size();
+            frame();
+            frame();
+            // The rightmost part of both rows edits Y in planar modes and Z in 3D.
+            drag(1360, 376, 1384, 376);
+            drag(1360, 438, 1384, 438);
+            const auto edited = *s.selectedField();
+            require(edited.center.y > before.center.y && edited.direction.y > before.direction.y &&
+                        edited.center.z == before.center.z && edited.direction.z == before.direction.z &&
+                        s.history.size() == priorEdits + 2 && !s.liveEdit,
+                    "Planar center and direction edit Y while keeping the full stored Z values");
+            s.changeDimension(Dimension::Space);
+            frame();
+            frame();
+            require(*s.selectedField() == edited, "Returning to 3D restores both retained coordinates");
+            drag(1342, 438, 1366, 438);
+            require(s.selectedField()->direction.z > edited.direction.z &&
+                        s.selectedField()->direction.y == edited.direction.y,
+                    "The third component becomes editable again in 3D");
+            s.undo(false);
+            require(*s.selectedField() == edited, "Undo restores the exact 3D field vector");
+        }
+        for (auto mode : {Dimension::Flat, Dimension::Layered}) {
+            Scene guide;
+            guide.dimension = mode;
+            guide.camera = defaultCamera(mode);
+            guide.camera.position.z += 97.5f;
+            guide.camera.target.z += 97.5f;
+            if (mode == Dimension::Layered)
+                guide.camera.position.x = 2.1f;
+            auto& field = guide.fields.emplace_back();
+            field.id = 42;
+            field.kind = FieldKind::Directional;
+            field.radius = 2.5f;
+            field.center.z = mode == Dimension::Flat ? -250000.f : 250000.f;
+            s.loaded(guide, {});
+            s.switchWorkspace(1);
+            frame();
+            frame();
+            click(681, 464);
+            require(s.selectedField() && *s.selectedField() == field && s.history.empty(),
+                    "The planar guide remains selectable with a 3D center behind or beyond the camera");
+            drag(681, 464, 727, 409, true);
+            require(*s.selectedField() == field && !s.dirty && s.history.empty(),
+                    "Escape restores a planar field drag without an undo step");
+            drag(681, 464, 727, 409);
+            const auto moved = s.selectedField()->center;
+            require(moved.x > 0 && moved.y > 0 && moved.z == field.center.z && s.history.size() == 1,
+                    "A planar drag moves only X and Y with one undo step");
+            s.select(0);
+            frame();
+            click(727, 409);
+            require(s.fieldSelection == field.id, "The pointer and moved guide agree after projection");
+            key(ImGuiKey_F);
+            const auto target = s.scene.camera.target;
+            require(std::abs(target.x - moved.x) < 1e-5f && std::abs(target.y - moved.y) < 1e-5f &&
+                        target.z == guide.camera.target.z && s.selectedField()->center == moved,
+                    "Framing centers the planar guide at the camera target depth");
+            s.select(0);
+            frame();
+            click(681, 464);
+            require(s.fieldSelection == field.id, "The framed guide is pickable at viewport center");
+            s.undo(false);
+            s.undo(false);
+            require(!s.dirty && serializeScene(s.scene) == serializeScene(guide),
+                    "Undo restores the original planar camera and field");
+            s.changeDimension(Dimension::Space);
+            s.focus();
+            require(s.scene.camera.target == field.center,
+                    "Framing in 3D uses the original stored source depth");
+        }
+        scene.fields.clear();
+        for (uint32_t i = 0; i < maxFields; ++i)
+            scene.fields.emplace_back().id = i + 1;
+        s.loaded(scene, {});
+        s.addField(FieldKind::Vortex);
+        require(!s.error.empty() && s.scene.fields.size() == maxFields && !s.dirty,
+                "Respect the field count limit");
+        s.error.clear();
+        s.loaded({}, {});
+    }
     void environmentChecks() {
         auto root = fs::current_path() / (L"editor-hdr-" + std::to_wstring(GetCurrentProcessId()));
         require(fs::create_directory(root), "Fresh environment test folder");
@@ -1134,6 +1295,7 @@ struct StudioChecks {
         controlChecks();
         lightChecks();
         lightingWorkflowChecks();
+        fieldChecks();
         spatialChecks();
         fileChecks();
         largeSelection();

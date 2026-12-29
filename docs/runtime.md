@@ -4,7 +4,7 @@
 
 ## Attach a host
 
-Include [runtime.hpp](../engine/runtime.hpp) and link the `meridian` target. A standalone C++20 host using only the CPU update loop can compile `engine/runtime.cpp`, `engine/scene.cpp`, `engine/physics.cpp` and `engine/dynamics.cpp` with the repository root on the include path.
+Include [runtime.hpp](../engine/runtime.hpp) and link the `meridian` target. A standalone C++20 host using only the CPU update loop can compile `engine/runtime.cpp`, `engine/scene.cpp`, `engine/physics.cpp`, `engine/fields.cpp` and `engine/dynamics.cpp` with the repository root on the include path.
 
 This host records when a named action fires, when contact pairs first touch and how far simulation has advanced. Replace each log operation with the appropriate application logic.
 
@@ -44,7 +44,7 @@ All three callbacks are optional. Set them once before entering the host loop. K
 ## One fixed tick
 
 1. The runtime snapshots all action states and calls `beforeStep`. Here `runtime.physics.contacts` is still the prior tick's contact list.
-2. `Physics::step` advances the scene once. The runtime records the completed tick and simulated time.
+2. `Physics::step` samples optional [local force fields](fields.md) after the callback, applies gravity and damping, and resolves motion and contacts. The runtime records the completed tick and simulated time.
 3. `onContact` receives each changed or sustained contact pair in ascending ID-pair order.
 4. `afterStep` sees the updated scene and current contacts.
 
@@ -52,13 +52,17 @@ All three callbacks are optional. Set them once before entering the host loop. K
 
 `runtime.advance(scene, seconds)` returns the number of ticks run. It retains fractional time and accepts up to 0.25 seconds per frame. A long stall drops excess wall time. For headless execution or replay, use `runtime.step(scene)` once per desired tick. A manual tick leaves accumulated frame time untouched.
 
+The runtime and its physics solver each keep an elapsed clock. Both count completed ticks at the current rate and carry rounding error across rate changes. Advancing through the runtime keeps them aligned. Reset the runtime to restart both together. Resetting `runtime.physics` alone restarts field timing and clears contact state while leaving host time unchanged. The elapsed clocks are transient and loading a scene starts a new run.
+
 ## Solver diagnostics
 
 `runtime.physics.stats` describes one tick. `runtime.physicsTotals()` retains cumulative diagnostics since the most recent `reset()`, including earlier ticks inside a single catch-up call. The runtime records them before contact and after-step callbacks. A frame that completes no ticks leaves them unchanged.
 
 * `substepTicks`, `sweepTicks`, `spinTicks` and `angularSweepTicks` count ticks affected by the corresponding [solver limits](native-physics.md#work-limits-and-diagnostics). Several limits may occur during one tick.
 * `angularSweeps` totals rotating pair searches, including sensor checks and rejected candidates.
-* `firstTick` is the one-based number of the first completed tick with any limit. Zero means no limit. Callbacks use zero-based `tick.index`, so the same tick has index `firstTick - 1`.
+* `firstTick` is the one-based number of the first completed tick with a solver limit. Zero means no limit. Callbacks use zero-based `tick.index`, so the same tick has index `firstTick - 1`.
+* `fieldBodies` sums the number of affected targets on each tick. A body reached on two ticks counts twice. `fieldContributions` totals participating source and target pairs.
+* `fieldLimited` counts individual contributions clipped by a source's acceleration limit. `fieldAggregateLimits` counts target updates clipped by the global field bound. `firstFieldLimitTick` records the first tick with either type of clipping, starting at 1. Zero means none. Authored acceleration clipping leaves `firstTick` unchanged.
 
 Hosts driving `Physics::step` directly can create `meridian::PhysicsTotals totals` and call `totals.record(solver.stats, completedTick)` once per completed tick, starting at 1. The CLI step report with `--out` exposes these totals under `limits`, using JSON null for an absent first tick.
 

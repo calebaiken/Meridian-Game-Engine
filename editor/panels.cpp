@@ -213,6 +213,8 @@ void Studio::sidebar(float w) {
             addLight(LightKind::Point);
         if (I::MenuItem("Spot light"))
             addLight(LightKind::Spot);
+        if (I::MenuItem("Force field"))
+            addField(FieldKind::InverseSquare);
         I::Separator();
         if (I::MenuItem("Import..."))
             import(choose(false, assetFilter));
@@ -239,20 +241,22 @@ void Studio::sidebar(float w) {
     I::SameLine();
     I::PushFont(ui, 19);
     I::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, {0, .5f});
-    if (I::Selectable("Scene camera", selection == 0, 0, {0, 24})) {
+    if (I::Selectable("Scene camera", selection == 0 && !fieldSelection, 0, {0, 24})) {
         select(0);
         if (workspace != 2)
             switchWorkspace(0);
     }
     I::PopStyleVar();
-    if (scene.entities.empty()) {
+    const bool hasField =
+        workspace != 2 && !scene.fields.empty() && fieldRows(accepted && !filter.empty() && matches.empty());
+    if (scene.entities.empty() && !hasField) {
         pad(11);
         I::PushFont(ui, 17);
         note("No objects yet. Add a primitive below, or drop in a model or sprite.");
         I::PopFont();
     }
     refreshFilter();
-    if (!filter.empty() && matches.empty())
+    if (!filter.empty() && matches.empty() && !hasField)
         note("No matches");
     auto stateButton = [&](const char* key, bool on, bool lock) {
         bool result = I::InvisibleButton(key, {22, 24}, ImGuiButtonFlags_EnableNav);
@@ -602,12 +606,29 @@ void Studio::inspector() {
     if (source && source != inspectedLight)
         I::SetScrollY(0);
     inspectedLight = source;
-    if (e && workspace != 2) {
+    if (workspace == 1) {
+        I::SameLine(width() + I::GetCursorPosX() - (e || fieldSelection ? 140 : 70));
+        if (button("+ Field", 70, 1, 29)) {
+            addField(FieldKind::InverseSquare);
+            e = find(scene, selection);
+        }
+        hint("Add a local force field at the camera target");
+    }
+    if ((e || fieldSelection) && workspace != 2) {
         I::SameLine(width() + I::GetCursorPosX() - 63);
         if (button("World", 63, 0, 29)) {
             select(0);
             e = nullptr;
+            I::SetScrollY(0);
         }
+    }
+    if (auto* sourceField = selectedField()) {
+        if (revealField) {
+            I::SetScrollY(0);
+            revealField = false;
+        }
+        fieldControls(*sourceField);
+        return;
     }
     if (!e || workspace != 0)
         settings();

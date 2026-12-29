@@ -52,6 +52,29 @@ Right-drag to orbit in perspective. Middle-drag to pan. Either drag pans in 2D. 
 
 Each coordinate of the camera and its target stays within ±1,000,000 scene units during navigation. At an outer face, panning can still move along the face and zooming may shift the point under the cursor. Framing an object on the boundary may change the viewing direction to keep the object centered.
 
+## Local force fields
+
+Choose **Physics > + Field** or **Hierarchy > + > Force field**. The editor adds an inverse-square field at the camera target with a 2.5 m radius. Choose a **Type** in the inspector or use **Ctrl + P** and search for a field type to create one directly.
+
+| Type | Strength | Effect |
+| --- | --- | --- |
+| Inverse square | m³/s² | Positive attracts, negative repels. Softening rounds off the central peak. |
+| Radial | m/s² | Constant inward acceleration outside the core. Use a negative value to push outward. |
+| Directional | m/s² | Applies acceleration along the normalized direction. Negative values reverse it. |
+| Vortex | rad/s | Drives a rotating flow with adjustable response, acceleration and flow speed limits. Zero strength still damps motion. |
+
+Select a field by type and ID in the hierarchy, or click its center ring in **Physics**. **Ctrl + F** searches types and IDs. When an object and field share an ID, the object takes priority on Enter. Search for `field #1` to target the field specifically. **F** frames its region. **H** toggles it, **Ctrl + D** copies it and **Delete** removes it. **Clear all fields** asks before removing multiple sources. Undo restores the complete set.
+
+Drag the center ring to move the field. **X** toggles snapping and **Esc** cancels a drag. In 2D and 2.5D the guide lies on the XY plane through the camera target. Framing and dragging use this plane even when the stored 3D center lies behind the camera. In 3D the ring moves parallel to the screen at the source depth.
+
+The solid boundary shows the radius. The fainter ring marks the start of the feathered edge. Decreasing the radius also bounds the feather width. The field acts on the center of each enabled dynamic body inside the boundary. Expand **Body layers** to choose which body memberships qualify. **None** targets no bodies. The collision mask is independent. Expand **Activation** to set the start, rise time and front speed.
+
+In 2D and 2.5D, **Center** and **Direction** show X and Y. Hover over either row to see the stored Z value. Planar physics ignores visual depth. Returning to 3D makes Z editable again with its original precision and restores the spherical region.
+
+Planar vortices spin around +Z. Expand **Activation > Stored 3D axis** to edit all three components for the next switch to 3D. A dimension change that would leave a direction or axis undefined keeps the original scene and camera. Give directional sources an X or Y component before switching to planar physics. These checks include disabled sources.
+
+Editing guides are hidden during simulation, cinematic playback and clean export. The [field reference](fields.md) explains units, the 64-source limit, acceleration caps and timing assumptions.
+
 ## Light sources
 
 Choose **Hierarchy > + > Point light** or **Spot light**. A light starts two scene units above the camera target. Its small source mesh is hidden. Click the wire icon to edit intensity and color, or move the light with the standard tools. **Range** sets its reach. **Radius** limits brightness near the source. Turn off **Hide source mesh** to edit its geometry and surface. If the hidden light has a physics body, **Collider size** remains available.
@@ -148,6 +171,7 @@ Review the PNGs at their saved sizes. Use the [independent editor suite](qa-work
 | Keyboard | In `commands.png`, check search and shortcut text. Use Ctrl + P, type a command, move with the arrow keys, press Enter, then undo. Ctrl + F with an exact ID and Enter must select the matching row. |
 | Lighting | Compare `lights.png` and `lighting-compact.png`. After scrolling a mesh inspector, select a spot and check that intensity, cone and orientation remain in reach. Compare `lighting-preview.png` and `lighting-budget.png` for four visible lights, 13 local shadow faces and one skipped request. Verify that Esc and Back to 2D preserve the camera and redo. |
 | Bloom and sky | Check strength and threshold in `bloom.png`. Undo both and verify that 2D and pixel styles retain saved values. In `environment.png`, verify the Unicode filename, gain, degree units and visibility checkbox. Check the failed replacement, same-file reload and undo cases in the editor test. |
+| Force fields | In `fields.png`, check the layer grid, field radius and feather guides. In `fields-compact.png`, verify the direction and center controls at 904 × 572. Confirm that picking, copying and removing a field leave an object with the same ID untouched. |
 | Animation | In `sequence.png`, the timeline shows the final pose of a generated two-joint clip. The editor test compares every pixel of a PNG at the playhead with the clean viewport, then checks endpoint rewind, the playback clock and return to the rest pose. |
 | Recovery and export | In `recovery.png`, verify that the message and Retry fit without covering the hierarchy. Compare `export.png` and `export-portrait.png` for the same shot at different aspects. A saved PNG should match the working pose without overlays. |
 | Model import | The editor test removes its temporary GLB before first draw, then checks the rendered mesh, cached clip names and any unexpected asset loads. It covers rejected and successful replacements and one-step undo and redo. |

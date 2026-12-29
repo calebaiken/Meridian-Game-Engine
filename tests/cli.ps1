@@ -135,6 +135,14 @@ function Assert-Preserved([string]$Path, [string[]]$Words) {
     Assert-Meridian ($before -ceq (Get-MeridianDigest $Path)) "$($Words[0]) changed an existing output"
 }
 
+function Assert-FieldCounts($Stats, [int]$Bodies, [int]$Contributions, [int]$Limited, [int]$AggregateLimits) {
+    $expected = @{ bodies=$Bodies; contributions=$Contributions; limited=$Limited; aggregateLimits=$AggregateLimits }
+    foreach ($key in $expected.Keys) {
+        $value = $Stats.$key
+        Assert-Meridian (($value -is [int] -or $value -is [long]) -and $value -eq $expected[$key]) "Field $key expected $($expected[$key]), got $value"
+    }
+}
+
 function Write-SilentWave([string]$Path) {
     # 0.25 s of 48 kHz, mono PCM16.
     $writer = [IO.BinaryWriter]::new([IO.File]::Open($Path, [IO.FileMode]::CreateNew))
@@ -222,8 +230,15 @@ try {
         Assert-Meridian ($schema.PSObject.Properties.Name -contains 'materialDefaults' -and
             !$schema.materialDefaults.PSObject.Properties['id'] -and $schema.materialDefaults.alpha -eq 'opaque' -and
             ($schema.lightKinds -join ',') -eq 'off,point,spot' -and ($schema.alphaModes -join ',') -eq 'opaque,mask,blend') 'Missing or incorrect material and light schema'
+        Assert-Meridian ($schema.maxFields -eq 64 -and $schema.maxFieldAcceleration -eq 10000 -and
+            $schema.fieldKinds -is [array] -and ($schema.fieldKinds -join ',') -ceq 'inverseSquare,radial,directional,vortex' -and
+            $new.fields -is [array] -and $new.fields.Count -eq 0) 'Missing or incorrect field schema'
+        $defaults = $schema.fieldDefaults
+        Assert-Meridian (!$defaults.PSObject.Properties['id'] -and $defaults.kind -ceq 'inverseSquare' -and
+            $defaults.enabled -and $defaults.mask -eq 2147483647 -and $defaults.accelerationLimit -eq 100 -and
+            $defaults.strength -eq 10 -and $defaults.softening -eq 0.5) 'Unexpected field defaults'
         $lit = New-FixtureFile 'lit.meridian' @'
-{"version":1,"materials":[{"id":8}],"entities":[{"id":1,"material":8,"light":{"kind":"spot"}},
+{"version":1,"fields":[{"id":1},{"id":2,"enabled":false}],"materials":[{"id":8}],"entities":[{"id":1,"material":8,"light":{"kind":"spot"}},
  {"id":2,"enabled":false,"light":{"kind":"point"}}]}
 '@
         $report = Invoke-MeridianCommand @('inspect',$lit)
@@ -231,6 +246,10 @@ try {
         $material = $report.scene.materials[0]
         $material.PSObject.Properties.Remove('id')
         Assert-Meridian ((ConvertTo-Json $material -Compress) -ceq (ConvertTo-Json $schema.materialDefaults -Compress)) 'schema.materialDefaults differs from inspect'
+        Assert-Meridian ($report.fieldCount -eq 2 -and !$report.scene.fields[1].enabled) 'Inspect dropped a disabled field'
+        $field = $report.scene.fields[0]
+        $field.PSObject.Properties.Remove('id')
+        Assert-Meridian ((ConvertTo-Json $field -Compress) -ceq (ConvertTo-Json $defaults -Compress)) 'schema.fieldDefaults differs from inspect'
     }
 
     Test-InterfaceCase 'Unicode paths, nonoverwrite and large redirected JSON' {
@@ -249,21 +268,26 @@ try {
     Test-InterfaceCase 'omitted fields, guarded patch, relative asset rebasing' {
         $valid = Invoke-MeridianCommand @('validate',$seed)
         Assert-Meridian ($valid.name -ceq $tag -and $valid.entityCount -eq 1) 'UTF-8 source name not preserved'
+        Assert-Meridian ($valid.fieldCount -eq 0) 'Legacy scene gained a force field'
         $edits = New-FixtureFile 'edits.json' @'
 [{"op":"test","path":"/entities/0/id","value":42},
  {"op":"replace","path":"/entities/0/friction","value":0.25},
  {"op":"replace","path":"/entities/0/animation/speed","value":2},
+ {"op":"add","path":"/fields/-","value":{"id":42}},
  {"op":"add","path":"/audio/-","value":{"path":"silent.wav","duration":0.25}}]
 '@
         $patched = New-FixtureFile 'patched.meridian'
         $report = Invoke-MeridianCommand @('patch',$seed,$edits,'--out',$patched)
         Assert-Meridian ($report.audioClips -eq 1) 'Added audio missing from patch result'
         $after = (Invoke-MeridianCommand @('inspect',$patched)).scene
+        Assert-Meridian ($after.fields.Count -eq 1 -and $after.fields[0].id -eq 42 -and
+            $after.fields[0].kind -ceq 'inverseSquare') 'Cannot add a source to a legacy scene'
         Assert-Meridian ($after.entities[0].friction -eq 0.25 -and $after.entities[0].animation.speed -eq 2) 'Default fields not patched'
         Assert-Meridian ($after.audio[0].path -ceq (Join-Path $inputs 'silent.wav')) 'Relative audio resolved against the wrong folder'
-        $merge = New-FixtureFile 'merge.json' '{"physics":{"hz":60},"name":null}'
+        $merge = New-FixtureFile 'merge.json' '{"physics":{"hz":60},"name":null,"fields":null}'
         $merged = Invoke-MeridianCommand @('patch',$patched,$merge)
         Assert-Meridian ($merged.name -eq 'Untitled' -and $merged.physics.hz -eq 60 -and $merged.entities[0].id -eq 42) 'Merge patch did not restore default and preserve other fields'
+        Assert-Meridian ($merged.fields -is [array] -and !$merged.fields.Count) 'Removing fields did not restore the empty list'
         Assert-Preserved $seed @('patch',$seed,$edits)
     }
 
@@ -297,8 +321,126 @@ try {
         Assert-Meridian ((Invoke-MeridianCommand @('inspect',$state)).scene.entities[1].position[1] -eq 0.5) 'Saved physics pose incorrect'
         Assert-Meridian ($run.PSObject.Properties.Name -contains 'limits' -and $run.limits.firstTick -eq 2 -and
             $run.limits.substepTicks -eq 1 -and $run.limits.sweepTicks -eq 0 -and $run.limits.spinTicks -eq 0) 'Earlier substep limit missing from step report'
+        Assert-FieldCounts $run.fieldTotals 0 0 0 0
+        Assert-FieldCounts $run.lastTick.fields 0 0 0 0
+        Assert-Meridian ($run.fieldCount -eq 0 -and $null -eq $run.fieldTotals.firstLimitTick) 'Solver limits leaked into field diagnostics'
         $clean = Invoke-MeridianCommand @('step',$drop,'1','--out',(New-FixtureFile 'clean.meridian'))
         Assert-Meridian ($null -eq $clean.limits.firstTick -and $clean.limits.substepTicks -eq 0) 'Clean run reported a limit'
+    }
+
+    Test-InterfaceCase 'field count boundary, strict input and atomic rejection' {
+        $items = (1..64 | ForEach-Object { '{"id":' + $_ + '}' }) -join ','
+        $prefix = '{"version":1,"dimension":"2D","entities":[],"fields":'
+        $full = New-FixtureFile 'full-fields.meridian' ($prefix + '[' + $items + ']}')
+        $zero = Invoke-MeridianCommand @('step',$full,'0','--out',(New-FixtureFile 'full-copy.meridian'))
+        Assert-Meridian ($zero.fieldCount -eq 64 -and $null -eq $zero.fieldTotals.firstLimitTick) '64 fields or zero ticks mishandled'
+        Assert-FieldCounts $zero.fieldTotals 0 0 0 0
+        Assert-FieldCounts $zero.lastTick.fields 0 0 0 0
+        $invalid = [ordered]@{
+            overflow = '[' + $items + ',{"id":65}]'
+            duplicate = '[{"id":1},{"id":1,"enabled":false}]'
+            missingId = '[{"kind":"radial"}]'
+            wrongType = '{"id":1}'
+            unknownKind = '[{"id":1,"kind":"gravity"}]'
+            unknownKey = '[{"id":1,"strenght":2}]'
+            fractionalMask = '[{"id":1,"mask":1.5}]'
+            overwideMask = '[{"id":1,"mask":2147483648}]'
+            shortVector = '[{"id":1,"center":[0,0]}]'
+            outOfPlane = '[{"id":1,"kind":"directional","direction":[0,0,1]}]'
+            oversizedFeather = '[{"id":1,"radius":1,"feather":2}]'
+        }
+        $blocked = New-FixtureFile 'rejected-field.meridian'
+        foreach ($key in $invalid.Keys) {
+            $bad = New-FixtureFile "$key.meridian" ($prefix + $invalid[$key] + '}')
+            try { $null = Invoke-MeridianCommand @('step',$bad,'1','--out',$blocked) -Reject }
+            catch { throw "$key - $($_.Exception.Message)" }
+        }
+        $edits = New-FixtureFile 'invalid-fields.json' @'
+[{"op":"replace","path":"/name","value":"must not persist"},
+ {"op":"add","path":"/fields/-","value":{"id":1,"enabled":false,"accelerationLimit":10001}}]
+'@
+        $original = Get-MeridianDigest $seed
+        $null = Invoke-MeridianCommand @('patch',$seed,$edits,'--out',$blocked) -Reject
+        Assert-Meridian ($original -ceq (Get-MeridianDigest $seed) -and ![IO.File]::Exists($blocked)) 'Invalid source partially committed a patch'
+    }
+
+    Test-InterfaceCase 'planar force laws, sensor eligibility and category masks' {
+        # Co-located targets have collisions disabled. Fields select by category.
+        $scene = New-FixtureFile 'layered-fields.meridian' @'
+{"version":1,"dimension":"2.5D","physics":{"hz":8,"gravity":[0,0,0],"damping":0},"fields":[
+ {"id":1,"mask":2,"strength":125,"softening":3},
+ {"id":2,"mask":4,"kind":"radial","strength":-8,"softening":8},
+ {"id":3,"mask":8,"kind":"vortex","direction":[0,0,0],"strength":4,"speedLimit":8,"response":2},
+ {"id":4,"enabled":false,"kind":"directional"},
+ {"id":5,"mask":0,"kind":"directional"}],"entities":[
+ {"id":1,"body":"dynamic","category":3,"mask":0,"sensor":true,"mass":20,"position":[4,0,90],"velocity":[0,0,7]},
+ {"id":2,"body":"dynamic","category":4,"mask":0,"position":[4,0,-40]},
+ {"id":3,"body":"dynamic","category":8,"mask":0,"position":[4,0,0]},
+ {"id":4,"body":"dynamic","category":16,"mask":0,"position":[4,0,0]},
+ {"id":5,"body":"kinematic","category":2,"mask":0,"position":[4,0,0]},
+ {"id":6,"body":"dynamic","category":2,"mask":0,"position":[4,0,0],"enabled":false}]}
+'@
+        $valid = Invoke-MeridianCommand @('validate',$scene)
+        Assert-Meridian ($valid.fieldCount -eq 5) 'Validate must include disabled and empty-mask fields'
+        $state = Invoke-MeridianCommand @('step',$scene,'1')
+        Assert-Meridian ($state.version -eq 1 -and $state.fields.Count -eq 5 -and
+            !$state.PSObject.Properties['fieldTotals'] -and !$state.PSObject.Properties['ok']) 'Step stdout must remain a scene'
+        $bodies = $state.entities
+        # At r=4 the softened well gives -125*4/5^3 and the radial core gives +8*4/8.
+        Assert-Meridian ($bodies[0].velocity[0] -eq -0.5 -and $bodies[0].position[2] -eq 90 -and
+            $bodies[0].velocity[2] -eq 7 -and $bodies[1].velocity[0] -eq 0.5) 'Wrong central kick or changed Z layer'
+        $flow = 8 * (1 - [math]::Exp(-2.0/8))
+        Assert-Meridian ([math]::Abs($bodies[2].velocity[1] - $flow) -lt 1e-6) 'Vortex did not relax toward the capped flow'
+        foreach ($body in $bodies[3..5]) {
+            $v = $body.velocity
+            Assert-Meridian ($v[0] -eq 0 -and $v[1] -eq 0 -and $v[2] -eq 0) "Unexpected acceleration on body $($body.id)"
+        }
+        $run = Invoke-MeridianCommand @('step',$scene,'1','--out',(New-FixtureFile 'layers-out.meridian'))
+        Assert-FieldCounts $run.fieldTotals 3 3 0 0
+        Assert-FieldCounts $run.lastTick.fields 3 3 0 0
+        Assert-Meridian ($null -eq $run.fieldTotals.firstLimitTick) 'A speed-limited vortex target is not an acceleration clip'
+    }
+
+    Test-InterfaceCase 'delayed field, smooth rise, feather and clock reset' {
+        # At 2 m onset is 3/8 s. The 1/8 s smooth rise ends with tick two.
+        # Mean rise 1/2 and spatial weight 1/2 give 16 * (1/8) / 4 = 0.5 m/s.
+        $scene = New-FixtureFile 'delayed.meridian' @'
+{"version":1,"physics":{"hz":4,"gravity":[0,0,0],"damping":0},
+ "fields":[{"id":1,"kind":"directional","direction":[0,4,0],"strength":40,"accelerationLimit":16,
+            "radius":3,"feather":2,"start":0.125,"propagationSpeed":8,"rise":0.125}],
+ "entities":[{"id":1,"body":"dynamic","position":[2,0,0]}]}
+'@
+        $saved = New-FixtureFile 'delayed-out.meridian'
+        $run = Invoke-MeridianCommand @('step',$scene,'2','--out',$saved)
+        Assert-FieldCounts $run.fieldTotals 1 1 1 0
+        Assert-FieldCounts $run.lastTick.fields 1 1 1 0
+        Assert-Meridian ($run.fieldCount -eq 1 -and $run.fieldTotals.firstLimitTick -eq 2 -and
+            !$run.lastTick.fields.PSObject.Properties['firstLimitTick'] -and $null -eq $run.limits.firstTick) 'Source limit attributed to the wrong tick or solver'
+        $end = (Invoke-MeridianCommand @('inspect',$saved)).scene
+        Assert-Meridian ($end.entities[0].velocity[1] -eq 0.5 -and $end.entities[0].position[1] -eq 0.125 -and
+            $end.fields[0].propagationSpeed -eq 8 -and $end.fields[0].rise -eq 0.125) 'Delayed kick or source did not survive saving'
+        $reset = Invoke-MeridianCommand @('step',$saved,'1')
+        Assert-Meridian ($reset.entities[0].velocity[1] -eq 0.5 -and $reset.entities[0].position[1] -eq 0.25) 'Reload did not restart field time at zero'
+        Assert-Preserved $scene @('step',$scene,'2')
+    }
+
+    Test-InterfaceCase 'late aggregate field limit survives a clean final tick' {
+        # Two aligned drives clip to (6000,8000,0) on tick two. The body leaves
+        # both regions. A second body at a radial center counts on every tick.
+        $scene = New-FixtureFile 'aggregate.meridian' @'
+{"version":1,"physics":{"hz":128,"gravity":[0,0,0],"damping":0},"fields":[
+ {"id":1,"kind":"directional","direction":[3,4,0],"radius":0.25,"feather":0,"strength":8000,"accelerationLimit":10000,"start":0.0078125},
+ {"id":2,"kind":"directional","direction":[6,8,0],"radius":0.25,"feather":0,"strength":8000,"accelerationLimit":10000,"start":0.0078125},
+ {"id":3,"kind":"radial","center":[100,0,0]}],"entities":[
+ {"id":1,"body":"dynamic","size":[2,2,2]},{"id":2,"body":"dynamic","position":[100,0,0]}]}
+'@
+        $saved = New-FixtureFile 'aggregate-out.meridian'
+        $run = Invoke-MeridianCommand @('step',$scene,'3','--out',$saved)
+        Assert-FieldCounts $run.fieldTotals 4 5 0 1
+        Assert-FieldCounts $run.lastTick.fields 1 1 0 0
+        Assert-Meridian ($run.fieldTotals.firstLimitTick -eq 2 -and $null -eq $run.limits.firstTick) 'Earlier aggregate clipping lost or counted as a solver limit'
+        $end = ConvertFrom-Json -InputObject ([IO.File]::ReadAllText($saved,$utf8))
+        Assert-Meridian ($end.entities[0].velocity[0] -eq 46.875 -and $end.entities[0].velocity[1] -eq 62.5) 'Combined kick must preserve direction and cap vector magnitude'
     }
 
     Test-InterfaceCase 'impact limits count affected ticks' {

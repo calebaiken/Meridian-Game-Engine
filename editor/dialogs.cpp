@@ -40,6 +40,10 @@ void Studio::palette() {
         Plane,
         PointLight,
         SpotLight,
+        Well,
+        Radial,
+        Directional,
+        Vortex,
         Key,
         Cut,
         Play
@@ -50,45 +54,50 @@ void Studio::palette() {
         Op op;
         bool enabled = true;
     };
-    const bool object = selection != 0 && workspace != 2;
-    Entry commands[] = {{"New scene", "Ctrl N", Op::New},
-                        {"Open scene…", "Ctrl O", Op::Open},
-                        {"Save scene", "Ctrl S", Op::Save},
-                        {"Save as…", "Ctrl Shift S", Op::SaveAs},
-                        {"Import model, image or audio…", "Ctrl I", Op::Import},
-                        {"Reload linked visuals", "", Op::Reload},
-                        {"Export frame as PNG…", "Ctrl E", Op::Still},
-                        {"Export movie as MP4…", "", Op::Movie},
-                        {"Find object", "Ctrl F", Op::Find},
-                        {"Select all matches", "Ctrl A", Op::All, workspace != 2},
-                        {"Undo", "Ctrl Z", Op::Undo, !history.empty()},
-                        {"Redo", "Ctrl Y", Op::Redo, !future.empty()},
-                        {"Duplicate selection", "Ctrl D", Op::Duplicate, object},
-                        {"Delete selection", "Delete", Op::Delete, object},
-                        {"Lock or unlock selection", "Ctrl L", Op::Lock, selection != 0},
-                        {"Hide or show selection", "H", Op::Hide, selection != 0},
-                        {"Select tool", "Q", Op::Select},
-                        {"Move tool", "W", Op::Move},
-                        {"Rotate tool", "E", Op::Rotate},
-                        {"Scale tool", "R", Op::Scale},
-                        {"Frame selection", "F", Op::Focus},
-                        {"Maximize or restore viewport", "F11", Op::Maximize},
-                        {"Toggle grid", "G", Op::Grid},
-                        {"Toggle snapping", "X", Op::Snap},
-                        {"Add box", "", Op::Box},
-                        {"Add sphere", "", Op::Sphere},
-                        {"Add cylinder", "", Op::Cylinder},
-                        {"Add plane", "", Op::Plane},
-                        {"Add point light", "", Op::PointLight},
-                        {"Add spot light", "", Op::SpotLight},
-                        {"Scene workspace", "", Op::Scene},
-                        {"Physics workspace", "", Op::Physics},
-                        {"Cinematic workspace", "", Op::Film},
-                        {"Simulate physics", "F5", Op::Simulate},
-                        {"Play sequence", "Space", Op::Play, workspace == 2},
-                        {"Add key", "K", Op::Key, workspace == 2},
-                        {"Add cut", "Shift K", Op::Cut, workspace == 2},
-                        {"Keyboard controls", "F1", Op::Help}};
+    const bool object = (selection || fieldSelection) && workspace != 2;
+    Entry commands[] = {
+        {"New scene", "Ctrl N", Op::New},
+        {"Open scene…", "Ctrl O", Op::Open},
+        {"Save scene", "Ctrl S", Op::Save},
+        {"Save as…", "Ctrl Shift S", Op::SaveAs},
+        {"Import model, image or audio…", "Ctrl I", Op::Import},
+        {"Reload linked visuals", "", Op::Reload},
+        {"Export frame as PNG…", "Ctrl E", Op::Still},
+        {"Export movie as MP4…", "", Op::Movie},
+        {"Find object", "Ctrl F", Op::Find},
+        {"Select all matches", "Ctrl A", Op::All, workspace != 2},
+        {"Undo", "Ctrl Z", Op::Undo, !history.empty()},
+        {"Redo", "Ctrl Y", Op::Redo, !future.empty()},
+        {"Duplicate selection", "Ctrl D", Op::Duplicate, object},
+        {"Delete selection", "Delete", Op::Delete, object},
+        {"Lock or unlock selection", "Ctrl L", Op::Lock, selection != 0},
+        {fieldSelection ? "Enable or disable field" : "Hide or show selection", "H", Op::Hide, object},
+        {"Select tool", "Q", Op::Select},
+        {"Move tool", "W", Op::Move},
+        {"Rotate tool", "E", Op::Rotate},
+        {"Scale tool", "R", Op::Scale},
+        {"Frame selection", "F", Op::Focus},
+        {"Maximize or restore viewport", "F11", Op::Maximize},
+        {"Toggle grid", "G", Op::Grid},
+        {"Toggle snapping", "X", Op::Snap},
+        {"Add box", "", Op::Box},
+        {"Add sphere", "", Op::Sphere},
+        {"Add cylinder", "", Op::Cylinder},
+        {"Add plane", "", Op::Plane},
+        {"Add point light", "", Op::PointLight},
+        {"Add spot light", "", Op::SpotLight},
+        {"Add inverse-square field", "", Op::Well},
+        {"Add radial field", "", Op::Radial},
+        {"Add directional field", "", Op::Directional},
+        {"Add vortex field", "", Op::Vortex},
+        {"Scene workspace", "", Op::Scene},
+        {"Physics workspace", "", Op::Physics},
+        {"Cinematic workspace", "", Op::Film},
+        {"Simulate physics", "F5", Op::Simulate},
+        {"Play sequence", "Space", Op::Play, workspace == 2},
+        {"Add key", "K", Op::Key, workspace == 2},
+        {"Add cut", "Shift K", Op::Cut, workspace == 2},
+        {"Keyboard controls", "F1", Op::Help}};
     if (I::IsWindowAppearing()) {
         commandIndex = 0;
         query.clear();
@@ -217,7 +226,7 @@ void Studio::palette() {
         setLocked(selection);
         break;
     case Op::Hide:
-        setVisibility(selection);
+        fieldSelection ? toggleField() : setVisibility(selection);
         break;
     case Op::Select:
     case Op::Move:
@@ -257,6 +266,12 @@ void Studio::palette() {
     case Op::PointLight:
     case Op::SpotLight:
         addLight(op == Op::PointLight ? LightKind::Point : LightKind::Spot);
+        break;
+    case Op::Well:
+    case Op::Radial:
+    case Op::Directional:
+    case Op::Vortex:
+        addField(FieldKind(int(op) - int(Op::Well)));
         break;
     case Op::Play:
         toggleMovie();

@@ -151,3 +151,40 @@ The initial review used the December 29 integration libraries built before 05:18
 | Frame a selected object at Z = −1000000 in the flat view | Camera and target coincided. |
 
 Each camera fixture passed scene validation before the gesture. The final assertion collects all four results so one failure cannot hide the others. Physical input devices, OS file dialogs, hardware GPU behavior and long editing sessions require separate evaluation.
+
+## Force fields and portable editor for 0.2.1
+
+**Passed on Windows x64 on December 29, 2026.** The final editor retest finished at 08:48:36 UTC. All 84 recorded inputs retained their SHA-256 hashes. The product and file versions agreed with the project version, including the numeric Windows resources. This check covers the 0.2.1 targets and excludes later sprite work.
+
+| Executable | Built UTC | Result | SHA-256 |
+| --- | --- | --- | --- |
+| `test-qa-workbench.exe` | 08:46:26 | 871 independent checks | `bc4f5cda1562407c0e4c11e739e121f7af56358863269a4e19943076835cf895` |
+| `test-editor.exe` | 08:46:21 | 245 ordinary checks and 302 checks with 19 captures | `eb859312813f8ba903d9b2f326e58b1eca3a24298541a9eca90f8a46ceac6555` |
+| `Meridian.exe` | 08:46:19 | Both native startup checks passed | `21dea8d9870b2aeb17de45aa02f5d80b8a23840bbf607df8917772687d447920` |
+
+All 19 PNGs decoded and matched the run manifest. I inspected the revised 1422 × 853 and 904 × 572 field views. The planar center and direction controls now show only X and Y. The guide measurements below still agree within 0.8 pixels. The editor regressions cover retained depth during planar picking, framing, dragging, cancellation and undo, and restoring depth editing in 3D.
+
+The SHA-256 of `Meridian-0.2.1-win64.zip` was `439ff358b1b06e00b8a9004b4a86a43fc918ecccae44e9b08b425a3bfd75c7be`. CRC verification and fresh extraction passed. All five files matched the staged folder. Both executables matched the Release build and the three licenses matched the cgltf, ImGui and JSON originals.
+
+At 08:49 UTC the build and freshly extracted editor each opened a copy of `docs/checks/materials.meridian` in hidden snapshot mode. Both returned 0 and produced byte-identical 1422 × 853 BMPs with SHA-256 `e162b8f626c0c8097ce0234e1ef02700f63ff1b6b27b58fcf66867abd43f76c6`. The scene bytes remained unchanged. Physical monitor scaling, hardware GPU behavior and a long interactive session remain unverified.
+
+### Earlier field checks and findings
+
+**Passed on the December 29, 2026 development build.** Both Windows x64 Release processes returned 0 at 08:31 UTC. The results below apply to this pair of test binaries and are separate from the archived 0.2.0 results above.
+
+| Test | Built UTC | Result | SHA-256 |
+| --- | --- | --- | --- |
+| `test-qa-workbench.exe` | 08:29:03 | 871 independent checks | `4490ddf628a8eb33a32021cf0c4e49117eceeecc75820dcce968b9854946ec64` |
+| `test-editor.exe --capture` | 08:28:55 | 278 checks and 19 PNGs | `ddbd44325166cbacc6652610a1e18a6934505af9c9cc199e878aaeb922d71be5` |
+
+The native ImGui checks use keyboard and pointer events at 1422 × 853. They exercise the Physics tab, field creation, signed strength entry, radius and feather adjustment, enable and disable, duplication, deletion, search and saving to a Unicode path. A field and an object share ID 1 so that an incorrect shortcut target changes a measurable result. Undo and redo restored the saved values and the corresponding dirty state.
+
+Source review found that a matching field could leave a “No matches” message in the hierarchy and Enter ignored field results. Iris corrected the filter before this run. Searching for `InVeRsE` selected the matching field. Searching for `#1` with a shared ID retained object priority.
+
+The simulation check edits a directional field in 2.5D with global gravity and damping set to zero. Two input frames at 240 Hz followed by a pause should produce one 120 Hz physics tick. The direction (3, 4, 12) projects to (3/5, 4/5). At −15 m/s² the eligible body should gain (−0.075, −0.1) m/s within 0.000001 m/s per component. A second body lies inside the same disk but belongs to a different category. Its position and velocity should remain unchanged. Both bodies have a zero collision mask. The test also checks depth preservation, blocked edits while paused, Escape and subsequent undo.
+
+A separate call to the editor's dimension change handler checks that a 3D direction with no XY component cannot silently change the scene, camera, selection or history when switching to 2D.
+
+All 19 WARP captures decoded and matched their recorded hashes. Twelve matched the earlier reference byte for byte. I inspected the other seven, including both new field views. With a 10 m camera span, the 2.5 m radius and 1.5 m inner feather boundary should project to 179.75 and 107.85 pixels in the 719-pixel-high viewport. At 438 pixels high they should measure 109.5 and 65.7 pixels. Sampling ring crossings above and below the center on a line 15 pixels to the right gave a maximum absolute error of 0.8 pixels. The compact inspector displayed a Z component beside the planar direction controls. The solver correctly ignored it. I recommended a hint explaining when Z applies.
+
+The final 0.2.1 retest above confirms the revised planar controls and portable startup.

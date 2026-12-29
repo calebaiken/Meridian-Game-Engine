@@ -1,4 +1,5 @@
 #include "engine/files.hpp"
+#include "engine/fields.hpp"
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
 #include "engine/media.hpp"
@@ -34,30 +35,43 @@ json schema() {
     e.id = 1;
     s.entities.push_back(e);
     s.materials.push_back({1});
+    s.fields.push_back({1});
     json defaults = json::parse(serializeScene(s));
     json entity = defaults.at("entities").at(0);
     json material = defaults.at("materials").at(0);
+    json field = defaults.at("fields").at(0);
+    defaults["fields"].clear();
+    field.erase("id");
     defaults["materials"].clear();
     material.erase("id");
     defaults["entities"].clear();
     entity.erase("id");
-    return {{"ok", true},
-            {"usage", usage()},
-            {"required", {"version", "entities"}},
-            {"dimensions", {"2D", "2.5D", "3D"}},
-            {"styles", {"pixel16", "pixel32", "clean", "cartoon", "realistic", "cinematic"}},
-            {"shapes", {"box", "sphere", "cylinder", "plane", "sprite", "model"}},
-            {"bodies", {"none", "static", "dynamic", "kinematic"}},
-            {"colliders", {"box", "sphere"}},
-            {"lightKinds", {"off", "point", "spot"}},
-            {"alphaModes", {"opaque", "mask", "blend"}},
-            {"materialDefaults", material},
-            {"maxTicks", maxTicks},
-            {"sceneDefaults", defaults},
-            {"entityDefaults", entity},
-            {"entityId", "Unique integer from 1 to 2147483647"},
-            {"patch",
-             "JSON Merge Patch object or a JSON Patch array of add, replace, remove and test operations"}};
+    return {
+        {"ok", true},
+        {"usage", usage()},
+        {"required", {"version", "entities"}},
+        {"dimensions", {"2D", "2.5D", "3D"}},
+        {"styles", {"pixel16", "pixel32", "clean", "cartoon", "realistic", "cinematic"}},
+        {"shapes", {"box", "sphere", "cylinder", "plane", "sprite", "model"}},
+        {"bodies", {"none", "static", "dynamic", "kinematic"}},
+        {"colliders", {"box", "sphere"}},
+        {"lightKinds", {"off", "point", "spot"}},
+        {"alphaModes", {"opaque", "mask", "blend"}},
+        {"materialDefaults", material},
+        {"fieldKinds", {"inverseSquare", "radial", "directional", "vortex"}},
+        {"fieldDefaults", field},
+        {"fieldId", "Unique within fields, integer from 1 to 2147483647"},
+        {"maxFields", maxFields},
+        {"maxFieldAcceleration", maxFieldAcceleration},
+        {"fieldTiming", "Seconds since the first fixed tick. Each step command starts at zero."},
+        {"fieldStrengthUnits",
+         {{"inverseSquare", "m^3/s^2"}, {"radial", "m/s^2"}, {"directional", "m/s^2"}, {"vortex", "rad/s"}}},
+        {"maxTicks", maxTicks},
+        {"sceneDefaults", defaults},
+        {"entityDefaults", entity},
+        {"entityId", "Unique integer from 1 to 2147483647"},
+        {"patch",
+         "JSON Merge Patch object or a JSON Patch array of add, replace, remove and test operations"}};
 }
 
 unsigned tickCount(const string& source) {
@@ -100,6 +114,7 @@ json report(const Scene& s) {
             {"name", s.name},
             {"entityCount", s.entities.size()},
             {"materialCount", s.materials.size()},
+            {"fieldCount", s.fields.size()},
             {"lightCount",
              std::count_if(s.entities.begin(), s.entities.end(),
                            [](const Entity& e) { return e.enabled && e.light.kind != LightKind::Off; })},
@@ -316,12 +331,26 @@ json run(std::vector<string> args) {
                             {"angularSweepTicks", totals.angularSweepTicks},
                             {"angularSweeps", totals.angularSweeps},
                             {"firstTick", totals.firstTick ? json(totals.firstTick) : json(nullptr)}};
-        auto& stats = physics.stats;
-        result["lastTick"] = {
-            {"substeps", stats.substeps},           {"sweepEvents", stats.sweepEvents},
-            {"angularSweeps", stats.angularSweeps}, {"angularSweepLimit", stats.angularSweepLimit},
-            {"substepLimit", stats.substepLimit},   {"sweepLimit", stats.sweepLimit},
-            {"spinLimit", stats.spinLimit}};
+        result["fieldTotals"] = {{"bodies", totals.fieldBodies},
+                                 {"contributions", totals.fieldContributions},
+                                 {"limited", totals.fieldLimited},
+                                 {"aggregateLimits", totals.fieldAggregateLimits},
+                                 {"firstLimitTick", totals.firstFieldLimitTick
+                                                        ? json(totals.firstFieldLimitTick)
+                                                        : json(nullptr)}};
+        const auto& stats = physics.stats;
+        result["lastTick"] = {{"substeps", stats.substeps},
+                              {"sweepEvents", stats.sweepEvents},
+                              {"angularSweeps", stats.angularSweeps},
+                              {"angularSweepLimit", stats.angularSweepLimit},
+                              {"substepLimit", stats.substepLimit},
+                              {"sweepLimit", stats.sweepLimit},
+                              {"spinLimit", stats.spinLimit},
+                              {"fields",
+                               {{"bodies", stats.fields.bodies},
+                                {"contributions", stats.fields.contributions},
+                                {"limited", stats.fields.limited},
+                                {"aggregateLimits", stats.fields.aggregateLimits}}}};
         auto& contacts = result["contacts"] = json::array();
         for (const auto& c : physics.contacts) {
             contacts.push_back({{"a", c.a},

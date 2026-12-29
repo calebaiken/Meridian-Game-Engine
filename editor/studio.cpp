@@ -4,6 +4,7 @@
 #include <utility>
 #include "engine/assets.hpp"
 #include "engine/files.hpp"
+#include "engine/fields.hpp"
 #include <commdlg.h>
 #include <algorithm>
 #include <numbers>
@@ -75,7 +76,8 @@ void Studio::pushSnapshot(std::deque<Snapshot>& stack, Scene&& before) {
         bytes += e.path.size() + e.name.size() + e.keys.capacity() * sizeof(TransformKey);
     for (const auto& a : before.audio)
         bytes += a.path.size();
-    bytes += before.materials.capacity() * sizeof(SurfaceMaterial);
+    bytes +=
+        before.materials.capacity() * sizeof(SurfaceMaterial) + before.fields.capacity() * sizeof(ForceField);
     for (const auto& m : before.materials)
         bytes += m.name.size() + m.albedo.size() + m.normal.size() + m.orm.size() + m.emissive.size();
     stack.push_back({std::move(before), revision, bytes});
@@ -133,6 +135,8 @@ void Studio::undo(bool redo) {
     pushSnapshot(dst, std::move(scene));
     revision = next.revision;
     scene = std::move(next.data);
+    if (fieldSelection && !selectedField())
+        fieldSelection = 0;
     base = scene;
     dirty = revision != savedRevision;
     lastZoom = -1;
@@ -187,6 +191,8 @@ void Studio::loaded(Scene s, const std::string& name) {
     future.clear();
     selection = 0;
     inspectedLight = 0;
+    fieldSelection = 0;
+    revealField = false;
     clipIndex = -1;
     time = 0;
     workspace = 0;
@@ -235,6 +241,18 @@ void Studio::save(bool copy) {
     }
 }
 void Studio::changeDimension(Dimension d) {
+    if (d == scene.dimension)
+        return;
+    for (const auto& field : scene.fields) {
+        try {
+            validateFields({&field, 1}, d);
+        } catch (const std::invalid_argument&) {
+            return alert("Field #" + std::to_string(field.id) +
+                         (d == Dimension::Space
+                              ? " needs a nonzero 3D axis before switching to 3D."
+                              : " needs an X or Y direction before switching to planar physics."));
+        }
+    }
     scene.dimension = d;
     scene.camera = defaultCamera(d);
     commit("Dimension changed");
@@ -245,6 +263,7 @@ void Studio::switchWorkspace(int next) {
     if (liveEdit)
         commit();
     workspace = next;
+    fieldSelection = 0;
     firstPick = {};
     repaint = true;
     if (next == 2)
@@ -253,6 +272,7 @@ void Studio::switchWorkspace(int next) {
         motion = {};
 }
 void Studio::select(uint32_t id, bool toggle) {
+    fieldSelection = 0;
     if (!toggle || workspace == 2 || !id)
         chosen.clear();
     if (id && chosen.contains(id)) {
@@ -325,6 +345,7 @@ void Studio::selectAll() {
     if (workspace == 2)
         return;
     refreshFilter();
+    fieldSelection = 0;
     chosen.clear();
     chosen.reserve(matches.size());
     selection = anchor = 0;
@@ -410,6 +431,8 @@ void Studio::primitive(Shape shape) {
     add(e);
 }
 void Studio::duplicate() {
+    if (auto* field = selectedField())
+        return addField(field->kind, field);
     if (chosen.empty() || workspace == 2)
         return;
     std::vector<size_t> source;
@@ -461,6 +484,14 @@ void Studio::duplicate() {
     commit("Duplicated");
 }
 void Studio::remove() {
+    if (fieldSelection) {
+        if (simulating || writer || playing)
+            return;
+        if (std::erase_if(scene.fields, [&](const ForceField& f) { return f.id == fieldSelection; }))
+            commit("Field removed");
+        fieldSelection = 0;
+        return;
+    }
     if (chosen.empty() || workspace == 2)
         return;
     if (!std::erase_if(scene.entities, [&](const Entity& e) { return chosen.contains(e.id) && !e.locked; }))
@@ -490,6 +521,7 @@ void Studio::import(const std::string& file) {
                 throw std::runtime_error("Unsupported audio duration");
             scene.audio.push_back({file, time, 0, length, 1});
             clipIndex = int(scene.audio.size()) - 1;
+            fieldSelection = 0;
             scene.duration = std::min(3600.f, std::max(scene.duration, time + length));
             workspace = 2;
             commit("Sound added at playhead");
@@ -565,6 +597,17 @@ void Studio::frameSelection() {
     auto& active = workspace == 2 ? motion : scene;
     Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     bool found = false;
+    if (auto* field = selectedField()) {
+        found = true;
+        for (int i = 0; i < 3; ++i) {
+            lo[i] = field->center[i] - field->radius;
+            hi[i] = field->center[i] + field->radius;
+        }
+        // In a planar workspace the guide lies on the XY plane through the
+        // current target. Its saved Z coordinate belongs to the 3D source.
+        if (active.dimension != Dimension::Space)
+            lo.z = hi.z = active.camera.target.z;
+    }
     for (const auto& e : active.entities) {
         if (!chosen.contains(e.id))
             continue;
@@ -808,7 +851,7 @@ void Studio::actions() {
                 remove();
         }
         if (pressed(ImGuiKey_H))
-            setVisibility(selection);
+            fieldSelection ? toggleField() : setVisibility(selection);
         if (pressed(ImGuiKey_X))
             snap = !snap;
         if (pressed(ImGuiKey_F))

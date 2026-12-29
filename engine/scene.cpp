@@ -1,4 +1,5 @@
 #include "engine/scene.hpp"
+#include "engine/fields.hpp"
 #include "engine/files.hpp"
 #include "vendor/json.hpp"
 #include <algorithm>
@@ -31,12 +32,13 @@ MAP_ENUM(Body, "none", "static", "dynamic", "kinematic")
 MAP_ENUM(Collider, "box", "sphere")
 MAP_ENUM(LightKind, "off", "point", "spot")
 MAP_ENUM(Alpha, "opaque", "mask", "blend")
+MAP_ENUM(FieldKind, "inverseSquare", "radial", "directional", "vortex")
 #undef MAP_ENUM
 static void to_json(json& j, const Vec3& v) {
     j = {v.x, v.y, v.z};
 }
 static void from_json(const json& j, Vec3& v) {
-    if (!j.is_array() || j.size() != 3)
+    if (!j.is_array() || j.size() != 3 || !j[0].is_number() || !j[1].is_number() || !j[2].is_number())
         throw runtime_error("Expected [x,y,z]");
     v = {j.at(0).get<float>(), j.at(1).get<float>(), j.at(2).get<float>()};
 }
@@ -60,8 +62,12 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(PhysicsSettings, gravity, dampin
                                                 angularDamping, maxSubsteps, continuous)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioClip, path, start, trim, duration, gain)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Keyframe, time, camera, cut)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ForceField, id, kind, enabled, center, direction, radius,
+                                                feather, strength, softening, accelerationLimit, response,
+                                                speedLimit, start, propagationSpeed, rise, mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Scene, name, dimension, style, camera, environment, physics,
-                                                entities, duration, keys, audio, renderScale, materials)
+                                                entities, duration, keys, audio, renderScale, materials,
+                                                fields)
 
 Camera defaultCamera(Dimension dim) {
     if (dim == Dimension::Flat)
@@ -184,6 +190,7 @@ static bool label(const std::string& t) {
 }
 void validate(const Scene& s) {
     require(label(s.name) && s.entities.size() <= 100000, "scene name or object count");
+    validateFields(s.fields, s.dimension);
     require(range(s.renderScale, .25f, 2), "render scale");
     check(s.camera);
     const auto& p = s.physics;
@@ -313,6 +320,13 @@ Scene parseScene(const std::string& text) {
         for (auto& v : j.at("materials"))
             fields(v, m);
     }
+    if (j.contains("fields")) {
+        const auto& sources = j.at("fields");
+        require(sources.size() <= maxFields, "field count");
+        const json source = ForceField{};
+        for (const auto& v : sources)
+            fields(v, source);
+    }
     Scene s = j.get<Scene>();
     if (!j.contains("camera"))
         s.camera = defaultCamera(s.dimension);
@@ -370,6 +384,14 @@ static std::string fileDocument(Scene&& scene, size_t limit) {
     auto objects = std::exchange(scene.entities, {});
     json header = scene;
     header.erase("entities");
+    // Older readers can still load files that do not use field sources.
+    if (scene.fields.empty())
+        header.erase("fields");
+    else {
+        const json defaults = ForceField{};
+        for (auto& source : header["fields"])
+            omitDefaults(source, defaults);
+    }
     header["version"] = 1;
     std::string text = "{\n";
     const auto append = [&](std::string_view part) {

@@ -1,5 +1,6 @@
 #pragma once
-#include "engine/scene.hpp"
+#include "engine/fields.hpp"
+#include "engine/tick_clock.hpp"
 #include <array>
 #include <cstddef>
 #include <memory>
@@ -40,6 +41,7 @@ struct PhysicsStats {
     bool substepLimit = false, sweepLimit = false, spinLimit = false;
     uint32_t angularSweeps = 0;     // Rotating pair searches, including sensors.
     bool angularSweepLimit = false; // At least one interval could not be classified.
+    FieldStats fields{};            // Contributions and clipping across all targets.
 };
 
 struct RayHit {
@@ -62,6 +64,7 @@ class Physics {
     int advance(Scene& scene, double seconds);
     void step(Scene& scene);
     void reset();
+    [[nodiscard]] double time() const { return clock_.time(); }
     [[nodiscard]] std::optional<RayHit> raycast(const Scene& scene, Vec3 origin, Vec3 direction,
                                                 float maxDistance) const;
     [[nodiscard]] std::optional<RayHit> raycast(const Scene&, Vec3 origin, Vec3 direction, float maxDistance,
@@ -96,6 +99,7 @@ class Physics {
     struct Workspace;
     std::unique_ptr<Workspace> workspace_;
     double remainder_ = 0;
+    detail::TickClock clock_;
     bool solvePair(Proxy& a, Proxy& b, int dimensions, Vec3 gravity, float dt, bool firstPass,
                    std::vector<Load>& loads);
     void solve(const PhysicsSettings& settings, int dimensions, int sweepAxis, float dt);
