@@ -1,0 +1,103 @@
+Start testing: Dec 28 23:33 Eastern Standard Time
+----------------------------------------------------------
+1/7 Testing: scene
+1/7 Test: scene
+"scene" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+Scene round trips, transform tracks, invalid input, cuts, interpolation, asset paths and GLB passed.
+<end of output>
+Test time =   0.08 sec
+----------------------------------------------------------
+Test Passed.
+"scene" end time: Dec 28 23:33 Eastern Standard Time
+"scene" time elapsed: 00:00:00
+----------------------------------------------------------
+
+2/7 Testing: physics
+2/7 Test: physics
+"physics" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+67 physics checks passed
+<end of output>
+Test time =   0.02 sec
+----------------------------------------------------------
+Test Passed.
+"physics" end time: Dec 28 23:33 Eastern Standard Time
+"physics" time elapsed: 00:00:00
+----------------------------------------------------------
+
+3/7 Testing: runtime
+3/7 Test: runtime
+"runtime" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+69 runtime checks passed
+<end of output>
+Test time =   0.03 sec
+----------------------------------------------------------
+Test Passed.
+"runtime" end time: Dec 28 23:33 Eastern Standard Time
+"runtime" time elapsed: 00:00:00
+----------------------------------------------------------
+
+4/7 Testing: media
+4/7 Test: media
+"media" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+Decoded peaks 4753 4738 9473
+<end of output>
+Test time =   0.46 sec
+----------------------------------------------------------
+Test Passed.
+"media" end time: Dec 28 23:33 Eastern Standard Time
+"media" time elapsed: 00:00:00
+----------------------------------------------------------
+
+5/7 Testing: render
+5/7 Test: render
+"render" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+Device: AMD Radeon(TM) Graphics (hardware)
+All 18 style/dimension pairs, mesh detail, sprite, grid, shadows, culling, selection, IDs and scaling passed.
+<end of output>
+Test time =   2.48 sec
+----------------------------------------------------------
+Test Passed.
+"render" end time: Dec 28 23:33 Eastern Standard Time
+"render" time elapsed: 00:00:02
+----------------------------------------------------------
+
+6/7 Testing: cinematic
+6/7 Test: cinematic
+"cinematic" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+Object-motion luma difference, input 28.9681, decoded 29.2308
+18 WARP frames, 24 fps, H.264 + AAC. Peak mean luma error 0.575278
+<end of output>
+Test time =   1.71 sec
+----------------------------------------------------------
+Test Passed.
+"cinematic" end time: Dec 28 23:33 Eastern Standard Time
+"cinematic" time elapsed: 00:00:01
+----------------------------------------------------------
+
+7/7 Testing: editor
+7/7 Test: editor
+"editor" start time: Dec 28 23:33 Eastern Standard Time
+Output:
+----------------------------------------------------------
+Editor click, pick, drag, undo/redo, simulation, single step, tabs, camera, save/open and resize passed.
+<end of output>
+Test time =   1.22 sec
+----------------------------------------------------------
+Test Passed.
+"editor" end time: Dec 28 23:33 Eastern Standard Time
+"editor" time elapsed: 00:00:01
+----------------------------------------------------------
+
+End testing: Dec 28 23:33 Eastern Standard Time

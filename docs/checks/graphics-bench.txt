@@ -1,0 +1,30 @@
+Device: AMD Radeon(TM) Graphics (hardware)
+All 18 style/dimension pairs, mesh detail, sprite, grid, shadows, culling, selection, IDs and scaling passed.
+100 primitives (32 segments), 100 draws, 36312 triangles, 0 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 1.62251 ms, median 1.4102 ms, p95 2.478 ms, 616.328 fps
+10100 primitives (32 segments), 100 draws, 36312 triangles, 10000 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 2.51748 ms, median 2.3974 ms, p95 3.1707 ms, 397.222 fps
+Device: AMD Radeon(TM) Graphics (hardware)
+All 18 style/dimension pairs, mesh detail, sprite, grid, shadows, culling, selection, IDs and scaling passed.
+100 primitives (32 segments), 100 draws, 36312 triangles, 0 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 1.41114 ms, median 1.3292 ms, p95 1.7384 ms, 708.647 fps
+10100 primitives (32 segments), 100 draws, 36312 triangles, 10000 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 2.1432 ms, median 2.00365 ms, p95 3.1043 ms, 466.592 fps
+Device: AMD Radeon(TM) Graphics (hardware)
+All 18 style/dimension pairs, mesh detail, sprite, grid, shadows, culling, selection, IDs and scaling passed.
+100 primitives (32 segments), 100 draws, 36312 triangles, 0 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 3.64418 ms, median 2.604 ms, p95 6.3802 ms, 274.41 fps
+10100 primitives (32 segments), 100 draws, 36312 triangles, 10000 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 3.62538 ms, median 3.0657 ms, p95 6.831 ms, 275.834 fps
+Device: AMD Radeon(TM) Graphics (hardware)
+All 18 style/dimension pairs, mesh detail, sprite, grid, shadows, culling, selection, IDs and scaling passed.
+100 primitives (32 segments), 100 draws, 36312 triangles, 0 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 1.83131 ms, median 1.7673 ms, p95 2.4707 ms, 546.058 fps
+10100 primitives (32 segments), 100 draws, 36312 triangles, 10000 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 3.31291 ms, median 3.0515 ms, p95 6.0825 ms, 301.849 fps
+Device: AMD Radeon(TM) Graphics (hardware)
+All 18 style/dimension pairs, mesh detail, sprite, grid, shadows, culling, selection, IDs and scaling passed.
+100 primitives (32 segments), 100 draws, 36312 triangles, 0 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 2.15461 ms, median 1.53135 ms, p95 6.0153 ms, 464.121 fps
+10100 primitives (32 segments), 100 draws, 36312 triangles, 10000 culled, Realistic, 2048 shadow map, 1280x720, 5 warmups + 60 frames, synchronized after each draw, no presentation or readback
+Mean 3.9016 ms, median 3.25225 ms, p95 6.8914 ms, 256.305 fps

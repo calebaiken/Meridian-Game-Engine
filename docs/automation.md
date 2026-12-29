@@ -1,0 +1,62 @@
+# Meridian command line
+
+`bin\meridian-cli.exe` launches the adjacent `Meridian.exe` in headless mode with inherited console streams. Keep both files together. The command line uses the editor's native scene parser, validation and physics. It runs locally without a display, network service, language runtime or AI account. A script or agent can call it as a subprocess and parse its output.
+
+| Command | Output |
+| --- | --- |
+| `schema` | Command syntax, enum choices, required fields and defaults |
+| `new [2D\|2.5D\|3D]` | Empty version 1 scene with the selected camera. Defaults to 3D. |
+| `validate FILE` | Validation status and counts |
+| `inspect FILE` | Counts and the fully populated scene under `scene` |
+| `patch FILE EDITS` | Validated scene with a JSON edit document applied |
+| `step FILE TICKS` | Scene after exactly that many fixed physics ticks |
+| `render FILE --out IMAGE.png` | PNG frame and JSON renderer statistics |
+| `movie FILE --out MOVIE.mp4` | H.264 cinematic, with AAC when the scene has audio |
+
+Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
+
+Scene files omit properties of entities and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
+
+Use local drive paths. The Windows entry point accepts Unicode arguments. Inputs are UTF-8 JSON files. Successful commands write one JSON document to stdout and exit with code 0. Failures write JSON with `ok: false` and an `error` string to stderr and exit with code 1.
+
+`new`, `patch` and `step` emit a complete loadable scene on stdout. Append `--out PATH` to write the scene and receive a short report instead. The destination must be a new file in an existing folder. Existing files are never replaced. Save reports include `output`, `entityCount`, `cameraKeys` and `audioClips`. A saved physics run also reports ticks, seconds and unique contacts from the last tick.
+
+## PowerShell workflow
+
+Run these commands once from the repository root. Use fresh output names on subsequent runs.
+
+```powershell
+$cli = '.\bin\meridian-cli.exe'
+& $cli schema
+& $cli new 2.5D --out blank.meridian.json
+& $cli validate blank.meridian.json
+$info = & $cli inspect blank.meridian.json | ConvertFrom-Json
+$info.scene.physics
+
+'{"style":"pixel32","physics":{"gravity":[0,-12,0],"hz":120}}' |
+    Set-Content -LiteralPath tune.json -Encoding utf8
+& $cli patch blank.meridian.json tune.json --out tuned.meridian.json
+& $cli step tuned.meridian.json 120 --out state.meridian.json
+```
+
+The initial scene has no bodies, so the final step verifies the file workflow. For a scene with moving bodies, `step` changes positions and velocities. The supported range is 0 to 1,000,000 ticks. Simulation time is ticks divided by `physics.hz`. Camera animation, audio and rendering do not advance.
+
+## Editing contract
+
+First inspect the file. Edits target the canonical scene under `scene`, with omitted fields populated. Edit paths start at the root of that scene. Fields, IDs, enum values, transform ranges and key ordering must satisfy the same validation as the editor.
+
+An object uses JSON Merge Patch. Omitted fields stay unchanged. Arrays replace the entire array. A null removes a field and the parser restores its default if optional.
+
+An array uses the `test`, `add`, `replace` and `remove` operations of JSON Patch. Test the entity ID before editing an array index to detect reordering. For example, the following edit requires an existing entity with ID 42 in the first slot.
+
+```json
+[
+  {"op":"test","path":"/entities/0/id","value":42},
+  {"op":"replace","path":"/entities/0/friction","value":0.35},
+  {"op":"replace","path":"/entities/0/restitution","value":0.2}
+]
+```
+
+To append an entity, use `add` at `/entities/-` with a complete or partial entity object including a new positive ID. Directions, colors and transforms are arrays of three components. Rotation is in degrees. Size is full extent in metres. See [native physics](native-physics.md) for collision shapes, units and limitations.
+
+New relative asset references resolve from the input scene's directory. Inspection and stdout scene output use expanded paths. A file saved via `--out` rebases asset references to the destination where possible. Validation checks scene structure and path syntax. It does not decode media or guarantee that referenced files exist. Edit documents are data only. Commands do not evaluate scripts.

@@ -1,0 +1,656 @@
+#include "editor/controls.hpp"
+#include <chrono>
+#include <numbers>
+namespace meridian {
+using namespace controls;
+
+void Studio::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
+    window = hwnd;
+    renderer.init(device, ctx);
+    auto& io = I::GetIO();
+    auto& style = I::GetStyle();
+    style.FontSizeBase = 17;
+    style.WindowPadding = {14, 12};
+    style.ItemSpacing = {7, 7};
+    style.FramePadding = {8, 6};
+    style.FrameRounding = 5;
+    style.PopupRounding = 9;
+    style.GrabRounding = 4;
+    style.ScrollbarSize = 10;
+    style.WindowBorderSize = 0;
+    style.WindowRounding = 0;
+    style.WindowTitleAlign = {.05f, .5f};
+    style.DisabledAlpha = .45f;
+    auto c = style.Colors;
+    c[ImGuiCol_Text] = color(cream);
+    c[ImGuiCol_TextDisabled] = color(muted);
+    c[ImGuiCol_WindowBg] = color(panel);
+    c[ImGuiCol_PopupBg] = color(0x26212b);
+    c[ImGuiCol_Border] = color(edge);
+    c[ImGuiCol_Separator] = color(edge);
+    c[ImGuiCol_FrameBg] = color(field);
+    c[ImGuiCol_FrameBgHovered] = color(0x3a303e);
+    c[ImGuiCol_FrameBgActive] = color(0x493340);
+    c[ImGuiCol_Button] = color(raised);
+    c[ImGuiCol_ButtonHovered] = color(0x4a3949);
+    c[ImGuiCol_ButtonActive] = color(0x613348);
+    c[ImGuiCol_Header] = color(0x4c303e);
+    c[ImGuiCol_HeaderHovered] = color(0x433442);
+    c[ImGuiCol_HeaderActive] = color(0x653748);
+    c[ImGuiCol_CheckMark] = color(rose);
+    c[ImGuiCol_SliderGrab] = color(rose);
+    c[ImGuiCol_SliderGrabActive] = color(gold);
+    c[ImGuiCol_TextSelectedBg] = color(0x864a60);
+    c[ImGuiCol_NavCursor] = color(gold);
+    c[ImGuiCol_TitleBg] = color(raised);
+    c[ImGuiCol_TitleBgActive] = color(0x402c3a);
+    c[ImGuiCol_PlotHistogram] = color(rose);
+    c[ImGuiCol_ModalWindowDimBg] = color(bg, .7f);
+    wchar_t sys[MAX_PATH]{};
+    GetWindowsDirectoryW(sys, MAX_PATH);
+    const auto fonts = fs::path(sys) / L"Fonts";
+    auto font = [&](const wchar_t* name, float size) {
+        auto file = fonts / name;
+        return fs::exists(file) ? io.Fonts->AddFontFromFileTTF(utf8(file.wstring()).c_str(), size)
+                                : io.Fonts->AddFontDefault();
+    };
+    ui = font(L"segoeui.ttf", 17);
+    bold = font(L"seguisb.ttf", 17);
+    serif = font(L"georgia.ttf", 22);
+    symbols = font(L"segmdl2.ttf", 15);
+    io.FontDefault = ui;
+}
+
+void Studio::header(float w) {
+    bool locked = simulating || playing || writer;
+    I::SetCursorPos({18, 17});
+    mark(I::GetWindowDrawList(), {32, 29}, 14);
+    I::SetCursorPos({58, 15});
+    I::PushFont(serif, 23);
+    txt(cream, "Meridian");
+    I::PopFont();
+    I::SetCursorPos({182, 13});
+    I::BeginDisabled(locked);
+    if (button("File    ", 63))
+        I::OpenPopup("File");
+    I::GetWindowDrawList()->AddTriangleFilled({226, 26}, {234, 26}, {230, 31}, ink(muted));
+    if (I::BeginPopup("File")) {
+        if (I::MenuItem("Commands…", "Ctrl+P"))
+            showCommands = true;
+        I::Separator();
+        if (I::MenuItem("New scene", "Ctrl+N"))
+            showNew = true;
+        if (I::MenuItem("Open scene", "Ctrl+O"))
+            open(choose(false, sceneFilter));
+        if (I::MenuItem("Import asset", "Ctrl+I"))
+            import(choose(false, assetFilter));
+        if (I::MenuItem("Reload linked visuals")) {
+            renderer.clearAssets();
+            rigPath.clear();
+            repaint = true;
+            status = "Reloaded visual assets";
+        }
+        I::Separator();
+        if (I::MenuItem("Save", "Ctrl+S"))
+            save(false);
+        if (I::MenuItem("Save as...", "Ctrl+Shift+S"))
+            save(true);
+        I::Separator();
+        if (I::MenuItem("Export frame…", "Ctrl+E"))
+            showStill = true;
+        if (I::MenuItem("Export movie…"))
+            showExport = true;
+        I::EndPopup();
+    }
+    I::SameLine();
+    I::BeginDisabled(history.empty());
+    I::PushFont(symbols, 15);
+    if (button("\uE7A7", 33))
+        undo(false);
+    I::PopFont();
+    hint("Undo  •  Ctrl + Z");
+    I::EndDisabled();
+    I::SameLine();
+    I::BeginDisabled(future.empty());
+    I::PushFont(symbols, 15);
+    if (button("\uE7A6", 33))
+        undo(true);
+    I::PopFont();
+    hint("Redo  •  Ctrl + Y");
+    I::EndDisabled();
+    if (w >= 1160) {
+        I::SameLine(0, 14);
+        if (button("Commands    Ctrl P", 144, 3, 32))
+            showCommands = true;
+        hint("Find a command  •  Ctrl + P");
+    } else if (w >= 900) {
+        I::SameLine(0, 3);
+        if (button("##commands", 32, 3, 32))
+            showCommands = true;
+        auto p = I::GetItemRectMin();
+        auto* dl = I::GetWindowDrawList();
+        auto fg = I::GetColorU32(color(cream));
+        dl->AddCircle({p.x + 14, p.y + 14}, 5.5f, fg, 20, 1.7f);
+        dl->AddLine({p.x + 18, p.y + 18}, {p.x + 23, p.y + 23}, fg, 1.9f);
+        hint("Find a command  •  Ctrl + P");
+    }
+    I::EndDisabled();
+    I::SetCursorPos({w / 2 - 90, 13});
+    I::BeginDisabled(playing || writer != nullptr);
+    if (button(simulating ? "Stop" : "Simulate", 88, 2, 32))
+        simulate();
+    hint("Run physics on a copy of the scene  •  F5");
+    I::SameLine();
+    I::BeginDisabled(!simulating);
+    I::PushFont(symbols, 14);
+    if (button(paused ? "\uE768" : "\uE769", 34, 3, 32))
+        paused = !paused;
+    I::PopFont();
+    hint("Pause or resume  •  Space");
+    I::SameLine();
+    I::PushFont(symbols, 14);
+    if (button("\uE893", 34, 3, 32)) {
+        paused = true;
+        runtime.step(preview);
+        repaint = true;
+    }
+    I::PopFont();
+    hint("Advance by one physics tick");
+    I::EndDisabled();
+    I::EndDisabled();
+    I::SetCursorPos({w - 278, 13});
+    if (button("Help", 52))
+        showHelp = true;
+    I::SameLine();
+    I::BeginDisabled(locked);
+    if (button("Save", 57))
+        save(false);
+    I::SameLine();
+    if (button("Export     ", 132, 3, 32))
+        I::OpenPopup("Export targets");
+    auto p = I::GetItemRectMax();
+    I::GetWindowDrawList()->AddTriangleFilled({p.x - 29, p.y - 18}, {p.x - 21, p.y - 18},
+                                              {p.x - 25, p.y - 13}, I::GetColorU32(color(muted)));
+    if (I::BeginPopup("Export targets")) {
+        if (I::MenuItem("Frame (PNG)…", "Ctrl+E"))
+            showStill = true;
+        if (I::MenuItem("Movie (MP4)…"))
+            showExport = true;
+        I::EndPopup();
+    }
+    I::EndDisabled();
+}
+
+void Studio::sidebar(float w) {
+    I::PushFont(bold, 16);
+    I::AlignTextToFramePadding();
+    txt(cream, "Hierarchy");
+    I::PopFont();
+    I::SameLine(w - 54);
+    if (button("+", 38, 3, 28))
+        I::OpenPopup("Create");
+    hint("Create an object");
+    if (I::BeginPopup("Create")) {
+        for (int i = 0; i < 4; i++)
+            if (I::MenuItem(labels[i]))
+                primitive(Shape(i));
+        I::Separator();
+        if (I::MenuItem("Point light"))
+            addLight(LightKind::Point);
+        if (I::MenuItem("Spot light"))
+            addLight(LightKind::Spot);
+        I::Separator();
+        if (I::MenuItem("Import..."))
+            import(choose(false, assetFilter));
+        I::EndPopup();
+    }
+    if (focusFilter) {
+        I::SetKeyboardFocusHere();
+        focusFilter = false;
+    }
+    bool accepted = false;
+    edit("##filter", filter, "Name, type or #ID", &accepted);
+    hint("Find an object  •  Ctrl + F");
+    if (accepted && !filter.empty()) {
+        refreshFilter();
+        if (!matches.empty()) {
+            select(scene.entities[matches.front()].id);
+            scrollToSelection = true;
+        }
+    }
+    I::BeginChild("Objects", {0, -177});
+    I::PushFont(symbols, 14);
+    txt(gold, "\uE714");
+    I::PopFont();
+    I::SameLine();
+    if (I::Selectable("Scene camera", selection == 0, 0, {0, 24})) {
+        select(0);
+        if (workspace != 2)
+            switchWorkspace(0);
+    }
+    if (scene.entities.empty()) {
+        pad(11);
+        I::PushFont(ui, 15);
+        note("No objects yet. Add a primitive below, or drop in a model or sprite.");
+        I::PopFont();
+    }
+    refreshFilter();
+    if (!filter.empty() && matches.empty())
+        note("No matches");
+    auto stateButton = [&](const char* key, bool on, bool lock) {
+        bool result = I::InvisibleButton(key, {22, 24}, ImGuiButtonFlags_EnableNav);
+        auto p = I::GetItemRectMin();
+        auto* dl = I::GetWindowDrawList();
+        bool hot = I::IsItemHovered() || I::IsItemFocused();
+        if (hot)
+            dl->AddRectFilled(p, I::GetItemRectMax(), ink(raised), 4);
+        ImU32 c = ink(hot ? cream : on ? (lock ? gold : muted) : muted, hot || on ? 1 : .53f);
+        float x = p.x + 11, y = p.y + 12;
+        if (lock) {
+            dl->AddRect({x - 5, y - 1}, {x + 5, y + 6}, c, 1, 0, 1.3f);
+            float dx = on ? 0.f : 3.4f;
+            dl->PathArcTo({x + dx, y - 3}, 3.45f, 3.14159265f, 6.2831853f, 12);
+            dl->PathStroke(c, 0, 1.4f);
+            dl->AddLine({x - 3.45f + dx, y - 3}, {x - 3.45f + dx, y - 1}, c, 1.4f);
+            if (on)
+                dl->AddLine({x + 3.45f, y - 3}, {x + 3.45f, y - 1}, c, 1.4f);
+        } else {
+            dl->AddEllipse({x, y}, {7.f, 4.6f}, c, 0, 16, 1.35f);
+            if (on)
+                dl->AddCircleFilled({x, y}, 2.1f, c, 12);
+            else
+                dl->AddLine({x - 6, y + 6}, {x + 6, y - 6}, c, 1.4f);
+        }
+        return result;
+    };
+    auto stateHint = [&](const Entity& e, bool lock) {
+        if (!I::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayNormal))
+            return;
+        if (!lock && e.locked)
+            return I::SetTooltip("Unlock to change visibility");
+        size_t affected = 1;
+        if (chosen.size() > 1 && chosen.contains(e.id)) {
+            affected = std::count_if(scene.entities.begin(), scene.entities.end(), [&](const Entity& obj) {
+                return chosen.contains(obj.id) &&
+                       (lock ? obj.locked == e.locked : !obj.locked && obj.enabled == e.enabled);
+            });
+        }
+        auto action = lock ? (e.locked ? "Unlock" : "Lock") : (e.enabled ? "Hide" : "Show");
+        const char* effect =
+            lock ? (e.locked ? "Allow edits and visibility changes" : "Protect edits and visibility")
+                 : "Affects rendering and simulation";
+        I::SetTooltip("%s %zu object%s  •  %s\n%s", action, affected, affected == 1 ? "" : "s",
+                      lock ? "Ctrl + L" : "H", effect);
+    };
+    ImGuiListClipper clip;
+    clip.Begin(int(matches.size()), 31);
+    int jump = -1;
+    if (scrollToSelection) {
+        for (size_t i = 0; i < matches.size(); ++i)
+            if (scene.entities[matches[i]].id == selection) {
+                jump = int(i);
+                break;
+            }
+        if (jump >= 0)
+            clip.IncludeItemByIndex(jump);
+        scrollToSelection = false;
+    }
+    bool duplicates = false, erase = false;
+    while (clip.Step())
+        for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+            auto& e = scene.entities[matches[i]];
+            I::PushID(int(e.id));
+            const float rowLeft = I::GetCursorScreenPos().x;
+            const float rowRight = rowLeft + width();
+            float nameWidth = std::max(32.f, width() - 52);
+            if (I::Selectable("##item", chosen.contains(e.id), ImGuiSelectableFlags_AllowDoubleClick,
+                              {nameWidth, 24})) {
+                const auto& io = I::GetIO();
+                if (io.KeyShift)
+                    rangeSelect(i, io.KeyCtrl);
+                else
+                    select(e.id, io.KeyCtrl);
+                if (I::IsMouseDoubleClicked(0))
+                    focus();
+            }
+            if (i == jump)
+                I::SetScrollHereY();
+            auto r = I::GetItemRectMin();
+            auto* dl = I::GetWindowDrawList();
+            if (chosen.contains(e.id)) {
+                const auto end = I::GetItemRectMax();
+                const auto shade = I::IsItemActive()    ? ImGuiCol_HeaderActive
+                                   : I::IsItemHovered() ? ImGuiCol_HeaderHovered
+                                                        : ImGuiCol_Header;
+                dl->AddRectFilled({end.x, r.y}, {rowRight, end.y}, I::GetColorU32(shade));
+                dl->AddRectFilled({rowLeft, r.y + 1}, {rowLeft + 2, end.y - 1},
+                                  I::GetColorU32(color(selection == e.id ? gold : rose)));
+            }
+            auto tint = lightOnly(e) ? e.light.color : e.color;
+            auto swatch = I::ColorConvertFloat4ToU32({tint.x, tint.y, tint.z, e.enabled ? 1.f : .4f});
+            dl->AddCircleFilled({r.x + 13, r.y + 15}, lightOnly(e) ? 2.6f : 4.f, swatch);
+            if (lightOnly(e))
+                dl->AddCircle({r.x + 13, r.y + 15}, 5.4f, swatch, 12, 1.2f);
+            dl->PushClipRect({r.x + 22, r.y}, {r.x + nameWidth + 3, r.y + 30}, true);
+            dl->AddText({r.x + 23, r.y + 7}, ink(e.enabled ? cream : muted), e.name.c_str());
+            dl->PopClipRect();
+            if (I::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+                I::SetTooltip("%s\n%s   •   #%u\nCtrl + click to toggle, Shift + click for a range",
+                              e.name.c_str(), objectKind(e), e.id);
+            if (I::BeginPopupContextItem("Object commands")) {
+                if (I::IsWindowAppearing() && !chosen.contains(e.id))
+                    select(e.id);
+                if (I::MenuItem("Frame selection", "F"))
+                    focus();
+                if (I::MenuItem(e.locked ? "Unlock" : "Lock", "Ctrl+L"))
+                    setLocked(e.id);
+                if (I::MenuItem(e.enabled ? "Hide" : "Show", "H", false, !e.locked))
+                    setVisibility(e.id);
+                if (workspace != 2) {
+                    I::Separator();
+                    duplicates = I::MenuItem("Duplicate", "Ctrl+D", false, !e.locked);
+                    erase = I::MenuItem("Delete", "Delete", false, !e.locked);
+                }
+                I::EndPopup();
+            }
+            I::SameLine(0, 4);
+            if (stateButton("Lock", e.locked, true))
+                setLocked(e.id);
+            stateHint(e, true);
+            I::SameLine(0, 4);
+            I::BeginDisabled(e.locked);
+            if (stateButton("Visible", e.enabled, false))
+                setVisibility(e.id);
+            stateHint(e, false);
+            I::EndDisabled();
+            I::PopID();
+        }
+    if (duplicates)
+        duplicate();
+    if (erase)
+        remove();
+    I::EndChild();
+    section("CREATE");
+    float cell = (width() - 7) * .5f;
+    for (int i = 0; i < 4; i++) {
+        if (i % 2)
+            I::SameLine();
+        if (button(labels[i], cell, 3, 32))
+            primitive(Shape(i));
+    }
+    if (button("Import asset...", -1, 1, 34))
+        import(choose(false, assetFilter));
+    hint("GLB, PNG, JPEG, BMP, WAV, MP3, FLAC, M4A   •   Ctrl + I");
+}
+
+void Studio::settings() {
+    if (workspace == 1) {
+        auto& p = scene.physics;
+        section("WORLD");
+        changed(vec("Gravity   (m/s²)", p.gravity, .05f, -1000, 1000));
+        changed(number("Damping", p.damping, .005f, 0, 100, "%.3f"));
+        changed(integer("Tick rate", p.hz, 1, 1000));
+        hint("Fixed simulation steps per second");
+        changed(integer("Iterations", p.iterations, 1, 64));
+        hint("Contact solver iterations per tick");
+        dynamics(nullptr);
+        if (button("Restore defaults", -1, 3)) {
+            p = {};
+            commit("Physics reset");
+        }
+        note(scene.dimension == Dimension::Space ? "Bodies move along X, Y and Z."
+                                                 : "Bodies move in the XY plane. Z controls visual depth.");
+        if (selection == 0)
+            note("Select an object to assign its collider and body type.");
+        return;
+    }
+    if (workspace == 2) {
+        section("SEQUENCE");
+        float minimum = scene.keys.empty() ? .25f : std::max(.25f, scene.keys.back().time);
+        for (const auto& e : scene.entities)
+            if (!e.keys.empty())
+                minimum = std::max(minimum, e.keys.back().time);
+        if (number("Length (s)", scene.duration, .05f, minimum, 3600)) {
+            time = std::min(scene.duration, time);
+            dirty = liveEdit = true;
+        }
+        changed(false);
+        if (auto* pose = find(motion, selection)) {
+            section("OBJECT TRACK");
+            I::TextUnformatted(pose->name.c_str());
+            I::BeginDisabled(pose->locked);
+            repaint |= vec("Position   (m)", pose->position);
+            repaint |= vec("Rotation   (°)", pose->rotation, .35f);
+            repaint |= vec("Size   (m)", pose->size, .01f, .001f, 100000);
+            I::EndDisabled();
+            note(pose->locked ? "This track is locked. Unlock the object in the hierarchy."
+                              : "Press K to store this pose before scrubbing. Select Scene camera to edit "
+                                "the camera track.");
+        }
+        auto& a = scene.audio;
+        if (!a.empty()) {
+            section("SOUND");
+            for (size_t i = 0; i < a.size(); i++) {
+                I::PushID(int(i));
+                auto name = utf8(fs::path(wide(a[i].path)).filename().wstring());
+                if (I::Selectable(name.c_str(), clipIndex == int(i)))
+                    clipIndex = int(i);
+                I::PopID();
+            }
+            if (clipIndex >= 0 && clipIndex < int(a.size())) {
+                auto& c = a[clipIndex];
+                changed(number("Start (s)", c.start, .02f, 0, 3600, "%.3f"));
+                changed(number("Trim in", c.trim, .02f, 0, 86400, "%.3f"));
+                changed(number("Duration", c.duration, .02f, .001f, 86400, "%.3f"));
+                changed(number("Gain", c.gain, .01f, 0, 8));
+                if (button("Remove clip", -1, 3)) {
+                    a.erase(a.begin() + clipIndex);
+                    clipIndex = -1;
+                    commit("Clip removed");
+                }
+            }
+        }
+    }
+    if (workspace == 0) {
+        bool live = edit("##sceneName", scene.name, "Scene name");
+        if (I::IsItemDeactivatedAfterEdit() && scene.name.empty())
+            scene.name = "Untitled";
+        changed(live);
+    }
+    if (workspace == 2 && selection)
+        return;
+    section("CAMERA");
+    auto& c = workspace == 2 ? motion.camera : scene.camera;
+    auto cameraEdit = [&](bool live) {
+        if (workspace == 2)
+            repaint |= live;
+        else
+            changed(live);
+    };
+    if (scene.dimension == Dimension::Flat)
+        cameraEdit(number("View span", c.span, .02f, .01f, 10000));
+    else
+        cameraEdit(number("Field of view", c.fov, .15f, 5, 145, "%.1f°"));
+    cameraEdit(vec("Position", c.position));
+    cameraEdit(vec("Look at", c.target));
+    if (button("Reset camera", -1, 3)) {
+        c = defaultCamera(scene.dimension);
+        if (workspace == 2)
+            repaint = true;
+        else
+            commit("Camera reset");
+    }
+    if (workspace == 2) {
+        note("Frame a shot and press K before scrubbing. Select an object in the hierarchy to animate its "
+             "transform.");
+        return;
+    }
+    section("RENDERING");
+    changed(number("Scale", scene.renderScale, .01f, .25f, 2, "%.2f x"));
+    hint("Internal resolution multiplier, independent of export dimensions");
+    auto& env = scene.environment;
+    changed(tint("Backdrop", env.background));
+    changed(number("Exposure", env.exposure, .01f, .01f, 10));
+    changed(number("Sun", env.intensity, .02f, 0, 100));
+    changed(number("Ambient", env.ambient, .005f, 0, 10));
+    changed(vec("Sun direction", env.sun, .01f, -10, 10));
+    if (I::Checkbox("Cast shadows", &env.shadows))
+        commit("Shadows changed");
+    lightingControls(nullptr);
+}
+void Studio::groupInspector() {
+    auto* active = find(scene, selection);
+    if (!active)
+        return;
+    std::vector<Entity*> targets;
+    targets.reserve(chosen.size());
+    double sum[3]{};
+    for (auto& e : scene.entities) {
+        if (!chosen.contains(e.id) || e.locked)
+            continue;
+        targets.push_back(&e);
+        for (int k = 0; k < 3; k++)
+            sum[k] += e.position[k];
+    }
+    section("SELECTION");
+    I::Text("%zu objects    /    %zu locked", chosen.size(), chosen.size() - targets.size());
+    const float half = (width() - 7) * .5f;
+    if (button("Frame", half, 3))
+        focus();
+    I::SameLine();
+    if (button(active->locked ? "Unlock all" : "Lock all", half, 3))
+        setLocked(selection);
+    if (targets.empty()) {
+        note("Unlock to edit this selection.");
+        return;
+    }
+    if (workspace == 1) {
+        section("PHYSICS BODIES");
+        label("Set motion");
+        auto type = targets.front()->body;
+        if (choice("##setBody", type, bodyNames)) {
+            for (auto obj : targets)
+                obj->body = type;
+            commit("Body types changed");
+        }
+        note("Select a single body to edit its mass and collision settings.");
+    } else {
+        section("TRANSFORM");
+        Vec3 pivot{};
+        for (int i = 0; i < 3; ++i)
+            pivot[i] = float(sum[i] / targets.size());
+        auto next = pivot;
+        auto move = vec("Selection center   (m)", next, .025f, -1e6f, 1e6f);
+        if (move)
+            for (auto obj : targets)
+                for (int i = 0; i < 3; ++i)
+                    obj->position[i] = std::clamp(obj->position[i] + (next[i] - pivot[i]), -1e6f, 1e6f);
+        changed(move);
+        txt(muted, "Align centers");
+        float third = (width() - 14) / 3;
+        for (int i = 0; i < 3; ++i) {
+            if (i)
+                I::SameLine();
+            if (button(i == 0 ? "X" : i == 1 ? "Y" : "Z", third, 3)) {
+                for (auto obj : targets)
+                    obj->position[i] = pivot[i];
+                commit("Centers aligned");
+            }
+        }
+        note("Move, rotate or scale in the viewport. Locked objects stay fixed.");
+        section("SURFACE");
+        auto color = targets.front()->color;
+        bool recolor = tint("Set color", color);
+        if (recolor)
+            for (auto obj : targets)
+                obj->color = color;
+        changed(recolor);
+    }
+    section("ACTIONS");
+    if (button("Duplicate", half, 3))
+        duplicate();
+    I::SameLine();
+    if (button("Delete", half, 1))
+        remove();
+}
+void Studio::inspector() {
+    I::PushFont(bold, 16);
+    I::AlignTextToFramePadding();
+    txt(cream, workspace == 1 ? "Physics" : workspace == 2 ? "Cinematic" : "Inspector");
+    I::PopFont();
+    auto* e = find(scene, selection);
+    if (e && workspace != 2) {
+        I::SameLine(width() + I::GetCursorPosX() - 51);
+        if (button("World", 59, 0, 27)) {
+            select(0);
+            e = nullptr;
+        }
+    }
+    if (!e || workspace != 0)
+        settings();
+    if (workspace == 2 || !e)
+        return;
+    if (chosen.size() > 1) {
+        groupInspector();
+        return;
+    }
+    if (e->locked) {
+        section("LOCKED");
+        if (button("Unlock editing", -1, 1))
+            setLocked(e->id);
+        hint("Unlock this object  •  Ctrl + L");
+    }
+    I::BeginDisabled(e->locked);
+    if (workspace == 0) {
+        section("OBJECT");
+        bool live = edit("##name", e->name, "Object name");
+        if (I::IsItemDeactivatedAfterEdit() && e->name.empty())
+            e->name = std::string(objectKind(*e)) + " " + std::to_string(e->id);
+        changed(live);
+        I::TextDisabled("%s   /   ID %u", objectKind(*e), e->id);
+        section("TRANSFORM");
+        changed(vec("Position   (m)", e->position));
+        changed(vec("Rotation   (°)", e->rotation, .35f));
+        changed(vec("Size   (m)", e->size, .01f, .001f, 100000));
+        if (!lightOnly(*e)) {
+            section("SURFACE");
+            if (e->shape == Shape::Cylinder || e->shape == Shape::Sphere)
+                changed(integer("Segments", e->segments, 6, 128));
+            changed(tint("Color", e->color));
+            changed(number("Roughness", e->roughness, .005f, 0, 1));
+            changed(number("Metallic", e->metallic, .005f, 0, 1));
+            changed(number("Emission", e->emission, .01f, 0, 100));
+            surfaceControls(*e);
+        }
+        lightingControls(e);
+        if (e->shape == Shape::Model)
+            rigControls(*e);
+        if (!e->path.empty())
+            note(utf8(fs::path(wide(e->path)).filename().wstring()).c_str());
+    }
+    section("PHYSICS BODY");
+    label("Motion");
+    if (choice("##body", e->body, bodyNames))
+        commit();
+    if (e->body != Body::None) {
+        label("Collider");
+        if (choice("##collider", e->collider, colliders))
+            commit();
+        if (e->body != Body::Static)
+            changed(vec("Velocity   (m/s)", e->velocity));
+        if (e->body == Body::Dynamic)
+            changed(number("Mass (kg)", e->mass, .025f, .001f, 1e6f));
+        changed(number("Friction", e->friction, .005f, 0, 10));
+        changed(number("Bounce", e->restitution, .005f, 0, 1));
+        dynamics(e);
+    }
+    I::Spacing();
+    float w = (width() - 7) / 2;
+    if (button("Duplicate", w, 3))
+        duplicate();
+    I::SameLine();
+    if (button("Delete", w, 1))
+        remove();
+    I::EndDisabled();
+}
+} // namespace meridian

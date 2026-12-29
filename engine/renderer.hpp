@@ -1,0 +1,53 @@
+#pragma once
+#include "engine/scene.hpp"
+#include <memory>
+#include <unordered_set>
+
+struct ID3D11Device;
+struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
+
+namespace meridian {
+
+// Visibility counts enabled entities intersecting the camera frustum. Draws
+// and triangles count geometry submissions before rasterization, excluding
+// full-screen passes and the independent shadow pass.
+struct RenderStats {
+    uint32_t draws = 0, shadowDraws = 0, visible = 0, culled = 0;
+    uint64_t triangles = 0;
+    int width = 0, height = 0, shadowSize = 0;
+    uint32_t instances = 0, shadowInstances = 0;
+    uint64_t uploadBytes = 0;
+    // Logical payload, excluding resource padding, heaps and driver memory.
+    uint64_t assetBytes = 0;
+    uint32_t assetLoads = 0;
+    uint32_t posesEvaluated = 0;
+    uint64_t animatedBytes = 0, rigBytes = 0;
+};
+
+// Owns the off-screen viewport. Call all methods on the immediate context's
+// thread. draw() unbinds the viewport when done; bind the UI target afterwards.
+class Renderer {
+  public:
+    Renderer();
+    ~Renderer();
+    Renderer(const Renderer&) = delete;
+    Renderer& operator=(const Renderer&) = delete;
+
+    void init(ID3D11Device*, ID3D11DeviceContext*);
+    void clearAssets();
+    void draw(const Scene&, int width, int height, bool grid, uint32_t selected = 0,
+              const std::unordered_set<uint32_t>* group = nullptr);
+    ID3D11ShaderResourceView* view() const;
+    // Both read operations refer to the last completed draw. Only pick()'s
+    // requested texel is transferred. Caller coordinates are normalized top-left.
+    uint32_t pick(const Scene&, float normalizedX, float normalizedY) const;
+    std::vector<uint8_t> pixels() const; // output size, RGBA8, top-down
+    const std::string& warning() const;
+    RenderStats stats() const;
+
+  private:
+    struct State;
+    std::unique_ptr<State> state;
+};
+} // namespace meridian

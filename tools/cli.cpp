@@ -1,0 +1,322 @@
+#include "engine/files.hpp"
+#include "engine/renderer.hpp"
+#include "engine/assets.hpp"
+#include "engine/media.hpp"
+#include <d3d11.h>
+#include <wrl/client.h>
+#include <cmath>
+#include <chrono>
+#include "engine/physics.hpp"
+#include "vendor/json.hpp"
+#include <charconv>
+#include <iostream>
+
+namespace {
+using namespace meridian;
+using json = nlohmann::json;
+using std::string;
+constexpr unsigned maxTicks = 1'000'000;
+
+json usage() {
+    return {"meridian-cli schema",
+            "meridian-cli new [2D|2.5D|3D] [--out new-file]",
+            "meridian-cli validate scene-file",
+            "meridian-cli inspect scene-file",
+            "meridian-cli patch scene-file patch-file [--out new-file]",
+            "meridian-cli step scene-file ticks [--out new-file]",
+            "meridian-cli render scene-file [--width W --height H --time seconds --warp] --out new.png",
+            "meridian-cli movie scene-file [--width W --height H --fps rate --warp] --out new.mp4"};
+}
+
+json schema() {
+    Scene s;
+    Entity e;
+    e.id = 1;
+    s.entities.push_back(e);
+    json defaults = json::parse(serializeScene(s));
+    json entity = defaults.at("entities").at(0);
+    defaults["entities"].clear();
+    entity.erase("id");
+    return {{"ok", true},
+            {"usage", usage()},
+            {"required", {"version", "entities"}},
+            {"dimensions", {"2D", "2.5D", "3D"}},
+            {"styles", {"pixel16", "pixel32", "clean", "cartoon", "realistic", "cinematic"}},
+            {"shapes", {"box", "sphere", "cylinder", "plane", "sprite", "model"}},
+            {"bodies", {"none", "static", "dynamic", "kinematic"}},
+            {"colliders", {"box", "sphere"}},
+            {"maxTicks", maxTicks},
+            {"sceneDefaults", defaults},
+            {"entityDefaults", entity},
+            {"entityId", "Unique integer from 1 to 2147483647"},
+            {"patch",
+             "JSON Merge Patch object or a JSON Patch array of add, replace, remove and test operations"}};
+}
+
+unsigned tickCount(const string& source) {
+    unsigned ticks = 0;
+    const auto end = source.data() + source.size();
+    const auto parsed = std::from_chars(source.data(), end, ticks);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || ticks > maxTicks)
+        throw std::runtime_error("Ticks must be an integer from 0 to 1000000");
+    return ticks;
+}
+
+Scene patchScene(const Scene& scene, const string& source, const string& patch) {
+    // Work on the canonical, fully populated document shared with the editor.
+    auto document = json::parse(serializeScene(scene));
+    const auto bytes = readBytes(patch, 128u << 20);
+    const auto edits = json::parse(bytes);
+    if (edits.is_object()) {
+        document.merge_patch(edits);
+    } else if (edits.is_array()) {
+        for (const auto& edit : edits) {
+            const auto& op = edit.at("op");
+            if (op != "add" && op != "replace" && op != "remove" && op != "test")
+                throw std::runtime_error("Supported operations are add, replace, remove and test");
+            if (!edit.at("path").is_string() || edit.size() != (op == "remove" ? 2u : 3u) ||
+                (op != "remove" && !edit.contains("value")))
+                throw std::runtime_error("Each edit needs op, path and a value except for remove");
+        }
+        document = document.patch(edits);
+    } else {
+        throw std::runtime_error("Expected a merge object or an array of patch operations");
+    }
+    Scene result = parseScene(document.dump());
+    // Newly supplied asset paths follow the input scene, even if --out points elsewhere.
+    resolveAssets(result,source);
+    return result;
+}
+
+json report(const Scene& s) {
+    return {{"ok", true},
+            {"name", s.name},
+            {"entityCount", s.entities.size()},
+            {"cameraKeys", s.keys.size()},
+            {"audioClips", s.audio.size()}};
+}
+
+struct Offscreen {
+    using Driver = Microsoft::WRL::ComPtr<ID3D11Device>;
+    Driver device;
+    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    Renderer renderer;
+    std::string adapter;
+    bool software = false;
+    Offscreen(bool forceWARP) {
+        auto init = [&](D3D_DRIVER_TYPE type) {
+            D3D_FEATURE_LEVEL feature = D3D_FEATURE_LEVEL_11_0;
+            return D3D11CreateDevice(nullptr, type, nullptr, 0, &feature, 1, D3D11_SDK_VERSION,
+                                     device.ReleaseAndGetAddressOf(), nullptr,
+                                     context.ReleaseAndGetAddressOf());
+        };
+        if (forceWARP || FAILED(init(D3D_DRIVER_TYPE_HARDWARE))) {
+            if (FAILED(init(D3D_DRIVER_TYPE_WARP)))
+                throw std::runtime_error("D3D11 unavailable");
+            software = true;
+        }
+        Microsoft::WRL::ComPtr<IDXGIDevice> gpu;
+        Microsoft::WRL::ComPtr<IDXGIAdapter> a;
+        DXGI_ADAPTER_DESC description{};
+        if (SUCCEEDED(device.As(&gpu)) && SUCCEEDED(gpu->GetAdapter(&a)) &&
+            SUCCEEDED(a->GetDesc(&description)))
+            adapter = utf8(description.Description);
+        renderer.init(device.Get(), context.Get());
+    }
+};
+template <class T> T number(const string& arg, T lo, T hi) {
+    T v{};
+    const auto end = arg.data() + arg.size();
+    auto parsed = std::from_chars(arg.data(), end, v);
+    if (parsed.ec != std::errc{} || parsed.ptr != end || !(v >= lo && v <= hi))
+        throw std::runtime_error("Invalid export parameter: " + arg);
+    return v;
+}
+json exportImage(const std::vector<string>& args) {
+    const bool movie = args[0] == "movie";
+    if (args.size() < 4)
+        throw std::runtime_error("An input scene and a new --out file are required");
+    auto s = loadScene(args[1]);
+    int w = 1280, h = 720, fps = 24;
+    bool warp = false;
+    float time = 0;
+    string output;
+    for (size_t i = 2; i < args.size(); ++i) {
+        auto option = args[i];
+        if (option == "--warp") {
+            warp = true;
+            continue;
+        }
+        if (++i >= args.size())
+            throw std::runtime_error("Missing value for " + option);
+        if (option == "--width")
+            w = number(args[i], 1, 8192);
+        else if (option == "--height")
+            h = number(args[i], 1, 8192);
+        else if (movie && option == "--fps")
+            fps = number(args[i], 1, 240);
+        else if (!movie && option == "--time")
+            time = number(args[i], 0.f, s.duration);
+        else if (option == "--out" && output.empty())
+            output = args[i];
+        else
+            throw std::runtime_error("Unsupported export option: " + option);
+    }
+    if (w * h > 16777216)
+        throw std::runtime_error("Export exceeds 16 megapixels");
+    auto dest = localFile(output);
+    if (fs::exists(dest))
+        throw std::runtime_error("Output already exists");
+    if (_wcsicmp(dest.extension().c_str(), movie ? L".mp4" : L".png") != 0)
+        throw std::runtime_error(movie ? "Use .mp4 for movies" : "Use .png for frames");
+    auto start = std::chrono::steady_clock::now();
+    Offscreen gpu(warp);
+    auto& r = gpu.renderer;
+    int frames = movie ? int(std::ceil(s.duration * fps)) : 1;
+    std::unique_ptr<Media> media;
+    std::unique_ptr<MovieWriter> writer;
+    if (movie) {
+        media = std::make_unique<Media>();
+        writer = std::make_unique<MovieWriter>(output, w, h, fps, s.audio);
+    }
+    for (int i = 0; i < frames; ++i) {
+        if (movie)
+            time = float(i) / fps;
+        s.camera = sampleCamera(s, time);
+        sampleTransforms(s, time);
+        r.draw(s, w, h, false);
+        if (!r.warning().empty())
+            throw std::runtime_error(r.warning());
+        if (movie)
+            writer->add(r.pixels());
+        else
+            savePNG({w, h, r.pixels()}, output);
+    }
+    if (writer)
+        writer->finish(false);
+    auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    auto stats = r.stats();
+    auto result = report(s);
+    result["output"] = utf8(dest.wstring());
+    result["bytes"] = fs::file_size(dest);
+    result["width"] = w;
+    result["height"] = h;
+    result["frames"] = frames;
+    result["elapsedSeconds"] = elapsed;
+    result["adapter"] = gpu.adapter;
+    result["software"] = gpu.software;
+    if (movie)
+        result["fps"] = fps;
+    else
+        result["time"] = time;
+    result["lastFrame"] = {{"draws", stats.draws},
+                           {"shadowDraws", stats.shadowDraws},
+                           {"triangles", stats.triangles},
+                           {"visible", stats.visible},
+                           {"culled", stats.culled},
+                           {"assetBytes", stats.assetBytes},
+                           {"uploadBytes", stats.uploadBytes},
+                           {"internalWidth", stats.width},
+                           {"internalHeight", stats.height}};
+    return result;
+}
+
+json run(std::vector<string> args) {
+    if (args.empty() || args[0] == "--help" || args[0] == "-h")
+        return {{"ok", true}, {"usage", usage()}};
+    const auto command = args.front();
+    if (command == "render" || command == "movie")
+        return exportImage(args);
+    string output;
+    if (args.size() >= 3 && args[args.size() - 2] == "--out") {
+        output = args.back();
+        args.resize(args.size() - 2);
+        if (output.empty() || (command != "new" && command != "step" && command != "patch"))
+            throw std::runtime_error("Use --out new-file only with new, patch or step");
+    }
+    if (command == "schema" && args.size() == 1)
+        return schema();
+    if ((command == "validate" || command == "inspect") && args.size() == 2) {
+        const Scene s = loadScene(args[1]);
+        auto result = report(s);
+        if (command == "inspect")
+            result["scene"] = json::parse(serializeScene(s));
+        return result;
+    }
+
+    Scene s;
+    Physics physics;
+    unsigned ticks = 0;
+    if (command == "new" && args.size() <= 2) {
+        if (args.size() == 2) {
+            if (args[1] == "2D")
+                s.dimension = Dimension::Flat;
+            else if (args[1] == "2.5D")
+                s.dimension = Dimension::Layered;
+            else if (args[1] != "3D")
+                throw std::runtime_error("Choose 2D, 2.5D or 3D");
+        }
+        s.camera = defaultCamera(s.dimension);
+    } else if (command == "patch" && args.size() == 3) {
+        s = patchScene(loadScene(args[1]), args[1], args[2]);
+    } else if (command == "step" && args.size() == 3) {
+        ticks = tickCount(args[2]);
+        s = loadScene(args[1]);
+        for (unsigned i = 0; i < ticks; ++i)
+            physics.step(s);
+    } else {
+        throw std::runtime_error("Unknown command or argument count. Run meridian-cli --help");
+    }
+
+    if (output.empty())
+        return json::parse(serializeScene(s));
+    saveScene(s, output, false);
+    auto result = report(s);
+    result["output"] = output;
+    if (command == "step") {
+        result["ticks"] = ticks;
+        result["seconds"] = double(ticks) / s.physics.hz;
+        auto& stats=physics.stats;
+        result["lastTick"]={{"substeps",stats.substeps},{"sweepEvents",stats.sweepEvents},
+            {"substepLimit",stats.substepLimit},{"sweepLimit",stats.sweepLimit},{"spinLimit",stats.spinLimit}};
+        auto& contacts = result["contacts"] = json::array();
+        for (const auto& c : physics.contacts) {
+            contacts.push_back({{"a", c.a},
+                                {"b", c.b},
+                                {"point", {c.point.x,c.point.y,c.point.z}},
+                                {"pointCount",c.pointCount},
+                                {"normalImpulse",c.normalImpulse},
+                                {"depth", c.depth},
+                                {"normal", {c.normal.x, c.normal.y, c.normal.z}}});
+        }
+    }
+    return result;
+}
+} // namespace
+
+static bool sendJSON(DWORD stream, const std::string& message) {
+    HANDLE handle = GetStdHandle(stream);
+    for (size_t pos = 0; pos < message.size();) {
+        DWORD n = 0;
+        if (!WriteFile(handle, message.data() + pos, DWORD(std::min<size_t>(32768, message.size() - pos)), &n,
+                       nullptr) ||
+            !n)
+            return false;
+        pos += n;
+    }
+    return true;
+}
+
+int meridianCommand(int argc, wchar_t** argv) {
+    try {
+        std::vector<std::string> args;
+        for (int i = 1; i < argc; ++i)
+            args.push_back(meridian::utf8(argv[i]));
+        // Escape non-ASCII even when the caller uses a legacy Windows console code page.
+        return sendJSON(STD_OUTPUT_HANDLE, run(std::move(args)).dump(2, ' ', true) + "\n") ? 0 : 1;
+    } catch (const std::exception& e) {
+        const json error = {{"ok", false}, {"error", e.what()}};
+        sendJSON(STD_ERROR_HANDLE, error.dump(-1, ' ', true, json::error_handler_t::replace) + "\n");
+        return 1;
+    }
+}

@@ -1,0 +1,141 @@
+#pragma once
+#include "engine/scene.hpp"
+#include "engine/renderer.hpp"
+#include "engine/runtime.hpp"
+#include "engine/media.hpp"
+#include "imgui.h"
+#include <windows.h>
+#include <deque>
+#include <memory>
+#include <unordered_set>
+#include <filesystem>
+
+namespace meridian {
+class Studio {
+    friend struct StudioChecks;
+
+  public:
+    void init(HWND, ID3D11Device*, ID3D11DeviceContext*);
+    void frame(double dt);
+    void open(const std::string&);
+    void import(const std::string&);
+    bool mayClose();
+    bool busy() const {
+        return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty();
+    }
+    void alert(const std::string&);
+
+  private:
+    HWND window{};
+    ImFont *ui = nullptr, *serif = nullptr, *bold = nullptr, *symbols = nullptr;
+    Renderer renderer;
+    std::string rigPath;
+    std::vector<std::string> rigLabels;
+    Runtime runtime;
+    std::unique_ptr<Media> media;
+    Scene scene, base, preview, motion;
+    struct Snapshot {
+        Scene data;
+        uint64_t revision;
+        size_t bytes;
+    };
+    std::deque<Snapshot> history, future;
+    size_t historyBytes = 0;
+    uint64_t revision = 1, nextRevision = 1, savedRevision = 1;
+    std::filesystem::file_time_type sourceTime{};
+    uintmax_t sourceBytes = 0;
+    bool sourceRecorded = false, liveEdit = false;
+    double lastZoom = -1;
+    std::string path, status = "New scene", error, filter, viewportError;
+    bool dirty = false, repaint = true, grid = true, snap = false, simulating = false, paused = false,
+         playing = false;
+    bool showHelp = false, showExport = false, wideView = false, showNew = false;
+    bool showCommands = false, showStill = false, focusFilter = false;
+    int commandIndex = 0, stillPreset = 2, stillWidth = 1920, stillHeight = 1080;
+    std::string query, pendingPNG;
+    bool viewMoved = false, wasDirty = false;
+    Camera initialView;
+    float translationSnap = .25f, angleSnap = 15.f, scaleSnap = .1f;
+    struct Target {
+        size_t index;
+        uint32_t id;
+        Vec3 position, rotation, size;
+    };
+    struct Gesture {
+        int mode = 0, axis = -1;
+        bool changed = false, wasDirty = false, append = false;
+        ImVec2 start{}, direction{}, center{}, ringX{}, ringY{};
+        float units = 1, angle = 0, previous = 0;
+        Vec3 pivot{}, side{}, up{};
+        std::vector<Target> targets;
+    } drag;
+    int workspace = 0, tool = 0, viewWidth = 0, viewHeight = 0, clipIndex = -1;
+    uint32_t selection = 0;
+    uint32_t anchor = 0;
+    std::unordered_set<uint32_t> chosen;
+    std::vector<size_t> matches;
+    std::string appliedFilter;
+    uint64_t filterRevision = 0;
+    bool scrollToSelection = false;
+    float time = 0;
+    int output = 1, fpsIndex = 0, exportIndex = 0, frameCount = 0;
+    double playStart = 0;
+    std::unique_ptr<MovieWriter> writer;
+    std::string moviePath;
+    void commit(const char* label = "Modified");
+    void pushSnapshot(std::deque<Snapshot>&, Scene&&);
+    void rememberFile();
+    void zoomChanged();
+    void undo(bool redo);
+    void loaded(Scene, const std::string&);
+    void changeDimension(Dimension);
+    void select(uint32_t id, bool toggle = false);
+    void rangeSelect(size_t row, bool append);
+    void selectAll();
+    void refreshFilter();
+    void setVisibility(uint32_t id);
+    void setLocked(uint32_t id);
+    void switchWorkspace(int next);
+    void cancelGesture();
+    void beginTransform(int mode, int axis, ImVec2 mouse);
+    void applyTransform(Vec3 offset, float angle, Vec3 scale);
+    void endTransform();
+    void deleteKey();
+    void add(Entity);
+    void primitive(Shape);
+    void addLight(LightKind);
+    void remove();
+    void duplicate();
+    static bool placeCamera(Camera&, Vec3 target, Vec3 offset, bool frame = false);
+    void focus();
+    void simulate();
+    void endPlay();
+    void seek(float t);
+    void toggleMovie();
+    void exportFrame();
+    void exportPNG();
+    void palette();
+    void snapOptions();
+    void groupInspector();
+    void save(bool copy);
+    void key(bool cut);
+    Media& audio();
+    void header(float w);
+    void sidebar(float w);
+    void inspector();
+    void settings();
+    void dynamics(Entity*);
+    void rigControls(Entity&);
+    void lightingControls(Entity*);
+    void surfaceControls(Entity&);
+    void timeline();
+    void drawViewport(int w, int h);
+    void viewportFailed(const char* reason);
+    void retryPanel(ImVec2 origin, int width, int height);
+    void screen();
+    void modals();
+    void actions();
+    void changed(bool live);
+    std::string choose(bool save, const wchar_t* filter, const wchar_t* ext = nullptr);
+};
+} // namespace meridian

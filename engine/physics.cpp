@@ -1,0 +1,429 @@
+#include "engine/physics.hpp"
+#include "engine/rigid_body.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace meridian {
+namespace {
+constexpr float epsilon = 1e-6f;
+constexpr double maxFrame = 0.25;
+
+int dimensions(const Scene& scene) {
+    return scene.dimension == Dimension::Space ? 3 : 2;
+}
+double period(const Scene& scene) {
+    return 1.0 / std::clamp(scene.physics.hz, 1, 1000);
+}
+bool active(const Entity& e) {
+    return e.enabled && e.body != Body::None;
+}
+Vec3 plane(Vec3 v, int dim) {
+    if (dim == 2)
+        v.z = 0;
+    return v;
+}
+Vec3 difference(Vec3 a, Vec3 b) {
+    return {a.x - b.x, a.y - b.y, a.z - b.z};
+}
+float dot(Vec3 a, Vec3 b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+Vec3 scaled(Vec3 v, float k) {
+    return {v.x * k, v.y * k, v.z * k};
+}
+void add(Vec3& p, Vec3 delta, float k) {
+    p.x += delta.x * k;
+    p.y += delta.y * k;
+    p.z += delta.z * k;
+}
+Vec3 halfSize(const Entity& e, int dim) {
+    Vec3 h = scaled(e.size, 0.5f);
+    if (e.collider == Collider::Sphere) {
+        float r = std::min(h.x, h.y);
+        if (dim == 3)
+            r = std::min(r, h.z);
+        h = {r, r, r};
+    }
+    return plane(h, dim);
+}
+
+struct Surface {
+    Vec3 normal{};
+    float depth = 0;
+};
+
+// A sphere versus a point in relative coordinates. The point can also be a
+// second sphere's center if radius is the sum of their radii.
+bool radial(Vec3 delta, float radius, Surface& hit) {
+    const float d2 = dot(delta, delta);
+    if (d2 > (radius + epsilon) * (radius + epsilon))
+        return false;
+    const float d = std::sqrt(d2);
+    hit.normal = d > epsilon ? scaled(delta, 1 / d) : Vec3{1, 0, 0};
+    hit.depth = std::max(radius - d, 0.0f);
+    return true;
+}
+
+bool boxSphere(Vec3 delta, Vec3 half, float radius, int dim, Surface& hit) {
+    Vec3 offset{};
+    int face = 0;
+    float nearest = std::numeric_limits<float>::max();
+    for (int i = 0; i < dim; ++i) {
+        offset[i] = delta[i] - std::clamp(delta[i], -half[i], half[i]);
+        const float distance = half[i] - std::abs(delta[i]);
+        if (distance < nearest) {
+            nearest = distance;
+            face = i;
+        }
+    }
+    if (nearest < -epsilon)
+        return radial(offset, radius, hit);
+    // Center inside or on the box. Escape by the nearest face, not a zero normal.
+    hit.normal[face] = delta[face] >= 0 ? 1.0f : -1.0f;
+    hit.depth = std::max(radius + nearest, 0.0f);
+    return true;
+}
+
+bool boxes(Vec3 delta, Vec3 previous, Vec3 a, Vec3 b, int dim, Surface& hit) {
+    int axis = 0, tangent = 0, resting = -1;
+    float depth = std::numeric_limits<float>::max();
+    for (int i = 0; i < dim; ++i) {
+        const float span = a[i] + b[i];
+        const float overlap = span - std::abs(delta[i]);
+        if (overlap < -epsilon || (overlap <= epsilon && ++tangent > 1))
+            return false;
+        if (overlap < depth) {
+            depth = overlap;
+            axis = i;
+        }
+        // Preserve an existing face contact when crossing a flush tile seam.
+        if (std::abs(span - std::abs(previous[i])) <= epsilon && overlap > epsilon)
+            resting = i;
+    }
+    if (resting >= 0) {
+        if (depth <= epsilon)
+            return false; // No area on the supporting face.
+        axis = resting;
+    }
+    hit.normal[axis] = delta[axis] >= 0 ? 1.0f : -1.0f;
+    hit.depth = std::max(a[axis] + b[axis] - std::abs(delta[axis]), 0.0f);
+    return true;
+}
+} // namespace
+
+bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, bool firstPass,
+                        std::vector<Load>& loads) {
+    Entity& ea = *a.entity;
+    Entity& eb = *b.entity;
+    const Vec3 delta = plane(difference(eb.position, ea.position), dim);
+    for (int i = 0; i < dim; ++i) {
+        if (std::abs(delta[i]) > a.half[i] + b.half[i] + epsilon)
+            return false;
+    }
+
+    Surface hit;
+    if (ea.collider == Collider::Sphere && eb.collider == Collider::Sphere) {
+        if (!radial(delta, a.half.x + b.half.x, hit))
+            return false;
+    } else if (ea.collider == Collider::Sphere) {
+        if (!boxSphere(scaled(delta, -1), b.half, a.half.x, dim, hit))
+            return false;
+        hit.normal = scaled(hit.normal, -1);
+    } else if (eb.collider == Collider::Sphere) {
+        if (!boxSphere(delta, a.half, b.half.x, dim, hit))
+            return false;
+    } else if (!boxes(delta, difference(b.previous, a.previous), a.half, b.half, dim, hit)) {
+        return false;
+    }
+
+    const Vec3 n = hit.normal;
+    const Vec3 va = ea.body == Body::Static ? Vec3{} : ea.velocity;
+    const Vec3 vb = eb.body == Body::Static ? Vec3{} : eb.velocity;
+    const Vec3 relative = plane(difference(vb, va), dim);
+    const float closing = -dot(relative, n);
+    const float restitution = closing > 1.5f * std::abs(dot(gravity, n)) * dt
+                                  ? std::clamp(std::max(ea.restitution, eb.restitution), 0.0f, 1.0f)
+                                  : 0.0f;
+    float invA = a.inverseMass, invB = b.inverseMass;
+    // Hold an anchored body fixed in the normal direction. Its reaction
+    // impulse belongs to its supporting contact, even though its velocity
+    // does not change. Tangential friction still uses the original masses.
+    std::size_t* anchor = nullptr;
+    std::size_t below = 0;
+    for (int i = 0; i < dim; ++i) {
+        if (std::abs(n[i]) != 1 || gravity[i] == 0)
+            continue;
+        const bool above = gravity[i] * n[i] > 0;
+        Proxy& top = above ? a : b;
+        const Proxy& bottom = above ? b : a;
+        if (top.inverseMass && (!bottom.inverseMass || bottom.support[i])) {
+            (above ? invB : invA) = 0;
+            below = bottom.support[i];
+            if (!top.support[i] && !restitution && closing >= -epsilon)
+                anchor = &top.support[i];
+        }
+        break;
+    }
+    const bool report = firstPass || hit.depth > epsilon || closing > epsilon || anchor;
+    if (report) {
+        if (ea.id < eb.id)
+            contacts.push_back({ea.id, eb.id, n, hit.depth});
+        else
+            contacts.push_back({eb.id, ea.id, scaled(n, -1), hit.depth});
+        if (anchor)
+            *anchor = contacts.size();
+        if (below && (anchor || closing > epsilon))
+            loads.push_back({contacts.size() - 1, below - 1});
+        auto& point = contacts.back().point;
+        if (ea.collider == Collider::Sphere) {
+            point = plane(ea.position, dim);
+            add(point, n, a.half.x - .5f * hit.depth);
+        } else if (eb.collider == Collider::Sphere) {
+            point = plane(eb.position, dim);
+            add(point, n, .5f * hit.depth - b.half.x);
+        } else {
+            for (int i = 0; i < dim; ++i)
+                point[i] = .5f * (std::max(ea.position[i] - a.half[i], eb.position[i] - b.half[i]) +
+                                  std::min(ea.position[i] + a.half[i], eb.position[i] + b.half[i]));
+        }
+    }
+    if (a.inverseMass + b.inverseMass == 0)
+        return false;
+
+    const float inv = invA + invB;
+    if (hit.depth > epsilon) {
+        add(ea.position, n, -hit.depth * invA / inv);
+        add(eb.position, n, hit.depth * invB / inv);
+    }
+    if (closing <= epsilon)
+        return hit.depth > epsilon;
+    const float impulse = (1 + restitution) * closing / inv;
+    if (report)
+        contacts.back().normalImpulse = impulse;
+    add(ea.velocity, n, -impulse * invA);
+    add(eb.velocity, n, impulse * invB);
+    Vec3 tangent = relative;
+    add(tangent, n, closing);
+    const float speed = std::sqrt(dot(tangent, tangent));
+    if (speed > epsilon) {
+        const float mu = std::sqrt(std::max(0.0f, ea.friction * eb.friction));
+        const float factor = std::min(mu * impulse / speed, 1 / (a.inverseMass + b.inverseMass));
+        add(ea.velocity, tangent, factor * a.inverseMass);
+        add(eb.velocity, tangent, -factor * b.inverseMass);
+    }
+    return true;
+}
+
+void Physics::solve(const PhysicsSettings& settings, int dim, int axis, float dt) {
+    // Sweep along the widest center spread. A static interval can skip directly
+    // to the next mobile interval, even in a scene with thousands of tiles.
+    const auto count = proxies_.size();
+    const int passes = std::clamp(settings.iterations, 1, 64);
+    std::vector<Load> loads;
+    for (int pass = 0; pass < passes; ++pass) {
+        for (auto& p : proxies_) {
+            p.left = p.entity->position[axis] - p.half[axis];
+            p.right = p.entity->position[axis] + p.half[axis];
+        }
+        const auto earlier = [](const Proxy& a, const Proxy& b) {
+            if (a.left != b.left)
+                return a.left < b.left;
+            if (a.entity->position.y != b.entity->position.y)
+                return a.entity->position.y < b.entity->position.y;
+            return a.entity->id < b.entity->id;
+        };
+        // Most resting contacts change velocities or depth without changing
+        // interval order. Keep the same deterministic tie breaks on every pass.
+        if (!std::is_sorted(proxies_.begin(), proxies_.end(), earlier))
+            std::sort(proxies_.begin(), proxies_.end(), earlier);
+        auto next = count;
+        for (auto i = count; i > 0; --i) {
+            proxies_[i - 1].nextMoving = next;
+            if (proxies_[i - 1].entity->body != Body::Static)
+                next = i - 1;
+        }
+        bool changed = false;
+        for (std::size_t i = 0; i < count; ++i) {
+            auto& a = proxies_[i];
+            const bool fixed = a.entity->body == Body::Static;
+            for (auto j = fixed ? a.nextMoving : i + 1; j < count;
+                 j = fixed ? proxies_[j].nextMoving : j + 1) {
+                auto& b = proxies_[j];
+                if (b.left > a.right + epsilon)
+                    break;
+                if (solvePair(a, b, dim, settings.gravity, dt, pass == 0, loads))
+                    changed = true;
+            }
+        }
+        if (!changed)
+            break;
+    }
+    // Each link refers to an earlier lower contact. Reverse order therefore
+    // transports the full load through any supported chain in one pass.
+    for (auto it = loads.rbegin(); it != loads.rend(); ++it)
+        contacts[it->lower].normalImpulse += contacts[it->upper].normalImpulse;
+}
+
+void Physics::reset() {
+    contacts.clear();
+    stats = {};
+    proxies_.clear();
+    remainder_ = 0;
+}
+
+int Physics::advance(Scene& scene, double seconds) {
+    if (!std::isfinite(seconds) || seconds <= 0)
+        return 0;
+    const double dt = period(scene);
+    remainder_ += std::min(seconds, maxFrame);
+    const int ticks = static_cast<int>(std::floor(remainder_ / dt + 1e-9));
+    remainder_ = std::max(0.0, remainder_ - ticks * dt);
+    for (int i = 0; i < ticks; ++i)
+        step(scene);
+    return ticks;
+}
+
+void Physics::step(Scene& scene) {
+    contacts.clear();
+    stats = {};
+    proxies_.clear();
+    const int dim = dimensions(scene);
+    if (scene.physics.continuous || std::any_of(scene.entities.begin(), scene.entities.end(),
+                                                [](const Entity& e) { return e.rotateBody && active(e); })) {
+        rigidStep(scene, dim, period(scene));
+        finishContacts();
+        return;
+    }
+    proxies_.reserve(scene.entities.size());
+    const int maxSubsteps = std::clamp(scene.physics.maxSubsteps, 1, 128);
+    const float dt = static_cast<float>(period(scene));
+    const float drag = std::exp(-std::max(0.0f, scene.physics.damping) * dt);
+    Vec3 lo{}, hi{};
+    int substeps = 1;
+    for (auto& e : scene.entities) {
+        if (!active(e))
+            continue;
+        const Vec3 half = halfSize(e, dim);
+        const bool dynamic = e.body == Body::Dynamic;
+        if (proxies_.empty())
+            lo = hi = e.position;
+        for (int i = 0; i < dim; ++i) {
+            lo[i] = std::min(lo[i], e.position[i]);
+            hi[i] = std::max(hi[i], e.position[i]);
+            if (e.body == Body::Static)
+                continue;
+            if (dynamic)
+                e.velocity[i] = (e.velocity[i] + scene.physics.gravity[i] * dt) * drag;
+            const float travel = std::abs(e.velocity[i]) * dt / std::max(0.9f * half[i], epsilon);
+            stats.substepLimit |= travel > maxSubsteps;
+            substeps = std::max(substeps, static_cast<int>(std::ceil(std::min(travel, float(maxSubsteps)))));
+        }
+        proxies_.push_back({&e, half, e.position, dynamic ? 1 / std::max(e.mass, epsilon) : 0});
+    }
+    int axis = 0;
+    for (int i = 1; i < dim; ++i)
+        if (hi[i] - lo[i] > hi[axis] - lo[axis])
+            axis = i;
+    stats.substeps = substeps;
+    for (int s = 0; s < substeps; ++s) {
+        for (auto& p : proxies_) {
+            p.previous = p.entity->position;
+            p.support = {};
+            if (p.entity->body != Body::Static) {
+                add(p.entity->position, plane(p.entity->velocity, dim), dt / float(substeps));
+            }
+        }
+        solve(scene.physics, dim, axis, dt);
+    }
+    proxies_.clear();
+    finishContacts();
+}
+
+void Physics::finishContacts() {
+    std::sort(contacts.begin(), contacts.end(), [](const Contact& a, const Contact& b) {
+        if (a.a != b.a)
+            return a.a < b.a;
+        if (a.b != b.b)
+            return a.b < b.b;
+        return a.depth > b.depth;
+    });
+    size_t distinct = 0;
+    for (const auto& hit : contacts) {
+        if (distinct && contacts[distinct - 1].a == hit.a && contacts[distinct - 1].b == hit.b)
+            contacts[distinct - 1].normalImpulse += hit.normalImpulse;
+        else
+            contacts[distinct++] = hit;
+    }
+    contacts.resize(distinct);
+}
+
+std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction,
+                                       float maxDistance) const {
+    using dynamics::V;
+    using dynamics::xyz;
+    const int dim = dimensions(scene);
+    const V raw = xyz(direction, dim);
+    const double magnitude = std::hypot(raw.x, raw.y, raw.z);
+    if (!(magnitude > 0) || !std::isfinite(magnitude) || !(maxDistance >= 0) || !xyz(origin).representable())
+        return {};
+    // Do not cast the reciprocal back to float. Very small, nonzero input
+    // vectors have valid directions even when their reciprocal overflows float.
+    const V ray = raw * (1 / magnitude);
+    std::optional<RayHit> nearest;
+    double limit = maxDistance;
+    for (const auto& e : scene.entities) {
+        if (!active(e))
+            continue;
+        const V delta = xyz(origin, dim) - xyz(e.position, dim);
+        const V half = xyz(halfSize(e, dim));
+        V normal = -ray; // Origin inside the volume.
+        double distance = 0;
+        if (e.collider == Collider::Sphere) {
+            const double r2 = half.x * half.x;
+            if (dynamics::norm2(delta) > r2) {
+                const double projection = -dynamics::dot(delta, ray);
+                if (projection < 0)
+                    continue;
+                // Subtract projected vectors before squaring to retain accuracy
+                // for distant spheres and nearly tangent rays.
+                const double disc = r2 - dynamics::norm2(delta + ray * projection);
+                if (disc < 0)
+                    continue;
+                distance = projection - std::sqrt(disc);
+                normal = (delta + ray * distance) * (1 / half.x);
+            }
+        } else {
+            const auto frame = e.rotateBody ? dynamics::Basis::from(e.rotation, dim) : dynamics::Basis{};
+            const V local = frame.local(delta), unitRay = frame.local(ray);
+            double far = limit;
+            for (int i = 0; i < dim; ++i) {
+                // Even a shallow ray can cross the slab within its range.
+                if (unitRay[i] == 0) {
+                    if (std::abs(local[i]) > half[i]) {
+                        far = -1;
+                        break;
+                    }
+                    continue;
+                }
+                const double nearA = (-half[i] - local[i]) / unitRay[i],
+                             nearB = (half[i] - local[i]) / unitRay[i];
+                if (std::min(nearA, nearB) > distance) {
+                    distance = std::min(nearA, nearB);
+                    normal = frame.a[i] * -dynamics::sign(unitRay[i]);
+                }
+                far = std::min(far, std::max(nearA, nearB));
+                if (far < distance)
+                    break;
+            }
+            if (far < distance)
+                continue;
+        }
+        if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
+            continue;
+        limit = distance;
+        nearest = RayHit{e.id, (xyz(origin) + ray * distance).floats(), normal.floats(), float(distance)};
+    }
+    return nearest;
+}
+} // namespace meridian

@@ -1,0 +1,302 @@
+#pragma once
+
+// Compiled from memory at startup. Keep these cbuffers in lockstep with
+// Frame and Instance in renderer.cpp. Matrices use DirectXMath row vectors.
+namespace meridian {
+inline constexpr char rendererShaders[] = R"HLSL(
+cbuffer Frame : register(b0) {
+    row_major float4x4 vp, invVP, lightVP;
+    float4 eyeExposure, sunIntensity, backgroundAmbient;
+    float4 resolution; // source XY, destination ZW
+    float4 projection; // _11, _22, _33, _43
+    uint dimension, style, selected, flags;
+};
+static const uint Flat=0, Space=2, Pixel32=1, Cartoon=3, Realistic=4, Cinematic=5;
+static const float PI=3.14159265;
+cbuffer MaterialData : register(b1) {
+    float4 colorOpacity, glowNormal, materialParams;
+    uint maps, alphaMode, twoSided, unlit;
+    float4 uvU[5], uvV[5];
+};
+Texture2D<float4> mapBase : register(t5);
+Texture2D<float4> mapNormal : register(t6);
+Texture2D<float4> mapMetalRough : register(t7);
+Texture2D<float4> mapOcclusion : register(t8);
+Texture2D<float4> mapEmissive : register(t9);
+SamplerState mapSampler[5] : register(s3);
+Texture2D<float> shadowMap : register(t1);
+Texture2D<float4> sceneColor : register(t2);
+Texture2D<uint> sceneID : register(t3);
+Texture2D<float> sceneDepth : register(t4);
+SamplerComparisonState shadowSampler : register(s1);
+SamplerState screenSampler : register(s2);
+
+struct Vertex {
+    float3 position:POSITION; float4 normal:NORMAL; float4 tangent:TANGENT;
+    float4 uv:TEXCOORD0; float4 color:COLOR;
+};
+struct Instance {
+    float4 a:WORLD0; float4 b:WORLD1; float4 c:WORLD2;
+    float3 invSq:INV_SQ; uint id:OBJECT_ID;
+    float4 tint:TINT; float2 metalEmission:MATERIAL; uint options:FLAGS;
+};
+struct Surface {
+    float4 position:SV_Position;
+    float3 wp:TEXCOORD0;
+    float3 normal:TEXCOORD1;
+    float4 uv:TEXCOORD2;
+    float4 tangent:TEXCOORD7;
+    float4 color:TEXCOORD8;
+    nointerpolation float4 tint:TEXCOORD3;
+    nointerpolation float2 metalEmission:TEXCOORD4;
+    nointerpolation uint options:TEXCOORD5;
+    nointerpolation uint id:TEXCOORD6;
+};
+struct Fullscreen { float4 position:SV_Position; float2 uv:TEXCOORD0; };
+struct Shaded { float4 color:SV_Target0; uint id:SV_Target1; };
+
+Fullscreen fullscreenVS(uint index:SV_VertexID) {
+    Fullscreen v;
+    v.uv=float2((index<<1)&2,index&2);
+    v.position=float4(v.uv*float2(2,-2)+float2(-1,1),0,1);
+    return v;
+}
+Surface meshVS(Vertex v, Instance data) {
+    Surface o;
+    float4 p=float4(v.position,1);
+    o.wp=float3(dot(p,data.a),dot(p,data.b),dot(p,data.c));
+    o.position=mul(float4(o.wp,1),vp);
+    float3 n=v.normal.xyz*data.invSq;
+    float3 t=v.tangent.xyz;
+    o.tangent=float4(dot(t,data.a.xyz),dot(t,data.b.xyz),dot(t,data.c.xyz),v.tangent.w);
+    o.color=v.color;
+    o.normal=float3(dot(n,data.a.xyz),dot(n,data.b.xyz),dot(n,data.c.xyz));
+    o.uv=v.uv;
+    o.tint=data.tint;
+    o.metalEmission=data.metalEmission;
+    o.id=data.id;
+    o.options=data.options;
+    return o;
+}
+Surface shadowVS(Vertex v, Instance data) {
+    Surface o=meshVS(v,data);
+    o.position=mul(float4(o.wp,1),lightVP);
+    return o;
+}
+float2 texUV(float4 uv,int idx) {
+    float3 p=float3(uvU[idx].w>.5?uv.zw:uv.xy,1);
+    return float2(dot(p,uvU[idx].xyz),dot(p,uvV[idx].xyz));
+}
+float4 baseColor(Surface i) {
+    float4 b=colorOpacity*i.color;
+    if (maps&1) b*=mapBase.Sample(mapSampler[0],texUV(i.uv,0));
+    return b;
+}
+void shadowPS(Surface i, bool front:SV_IsFrontFace) {
+    if(!twoSided && !front)discard;
+    if(alphaMode!=0)clip(baseColor(i).a-(alphaMode==1?materialParams.w:.38));
+}
+
+// Comparison sampling gives four depth tests per lookup. Fade at the shadow
+// camera's border instead of clamping the shadow at the edge of the map.
+float visibility(float3 p,float NoL) {
+    if(!(flags&2)) return 1;
+    float3 light=mul(float4(p,1),lightVP).xyz;
+    float2 uv=light.xy*float2(.5,-.5)+.5;
+    float edge=max(abs(light.x),abs(light.y));
+    if(edge>=1 || light.z<=0 || light.z>=1) return 1;
+    float z=light.z-(.000055+.00021*(1-NoL));
+    uint w,h;
+    shadowMap.GetDimensions(w,h);
+    float v=0;
+    [unroll] for(int x=-1;x<=1;x++) {
+        [unroll] for(int y=-1;y<=1;y++)
+            v+=shadowMap.SampleCmpLevelZero(shadowSampler,uv+float2(x,y)*1.22/w,z);
+    }
+    return lerp(v/9,1,smoothstep(.84,1,edge));
+}
+float3 toDisplay(float3 c) {
+    return lerp(12.92*c,1.055*pow(max(c,0),1/2.4)-.055,step(.0031308,c));
+}
+float3 tonemap(float3 c) {
+    c*=eyeExposure.w;
+    return toDisplay(saturate(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14)));
+}
+float3 fresnel(float3 f0,float cosine) {
+    return f0+(1-f0)*pow(1-saturate(cosine),5);
+}
+// Cook-Torrance with a GGX normal distribution and height-correlated Smith
+// visibility. The analytic sky and broad light lobes approximate reflections.
+float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float metal,float ao) {
+    float3 l=sunIntensity.xyz;
+    float3 h=normalize(l+v+1e-7);
+    float nv=max(.0001,saturate(dot(n,v))), nh=saturate(dot(n,h));
+    rough=clamp(rough,.055,1);
+    float a=rough*rough, a2=a*a;
+    float denominator=nh*nh*(a2-1)+1;
+    float D=a2/max(.0000001,PI*denominator*denominator);
+    float G=.5/max(.0001,nl*sqrt(nv*nv*(1-a2)+a2)+nv*sqrt(nl*nl*(1-a2)+a2));
+    float3 f0=lerp(.04,base,metal), f=fresnel(f0,dot(v,h));
+    float3 diffuse=base*(1-metal);
+    float3 direct=((1-f)*diffuse/PI+D*G*f)*nl*lit*sunIntensity.w*float3(1,.92,.82);
+    float3 r=reflect(-v,n);
+    float3 ground=float3(.17,.128,.131),sky=float3(.57,.72,1.02);
+    float3 hemisphere=lerp(ground,sky,.5+.5*n.y);
+    float3 reflected=lerp(ground,sky,smoothstep(-.1-rough,.18+rough,r.y));
+    float peak=pow(saturate(dot(r,normalize(float3(.89,.42,-.27)))),lerp(135,2,rough));
+    float horizon=exp(-abs(r.y)*8);
+    reflected+=(peak*5+horizon*.75)*(1-.72*rough);
+    float3 ambient=hemisphere*diffuse+reflected*fresnel(f0,nv)*(1-.58*rough);
+    return direct+ambient*backgroundAmbient.w*ao;
+}
+Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
+    if(!twoSided && !front)discard;
+    float4 texel=baseColor(i);
+    if(alphaMode==1)clip(texel.a-materialParams.w);
+    if(alphaMode==2)clip(texel.a-.001);
+    float3 base=texel.rgb*i.tint.rgb;
+    float3 emission=glowNormal.rgb;
+    if(maps&16)emission*=mapEmissive.Sample(mapSampler[4],texUV(i.uv,4)).rgb;
+    emission+=base*i.metalEmission.y;
+    float3 outColor;
+    if(unlit || dimension==Flat) {
+        outColor=toDisplay((base+emission)*eyeExposure.w);
+    } else {
+        float3 v=normalize(eyeExposure.xyz-i.wp);
+        float3 n=normalize(i.normal);
+        if(maps&2) {
+            float3 normalSample=mapNormal.Sample(mapSampler[1],texUV(i.uv,1)).xyz*2-1;
+            normalSample.xy*=glowNormal.w;
+            float3 tangent=i.tangent.xyz-n*dot(n,i.tangent.xyz);
+            tangent*=rsqrt(max(dot(tangent,tangent),1e-16));
+            float3 bitangent=cross(n,tangent)*sign(i.tangent.w);
+            n=normalize(normalSample.x*tangent+normalSample.y*bitangent+normalSample.z*n);
+        }
+        if(dot(v,i.normal)<0)n=-n;
+        float nl=saturate(dot(n,sunIntensity.xyz));
+        float lit=visibility(i.wp,nl);
+        float3 color;
+        if(style>=Realistic) {
+            float2 mr=materialParams.xy;
+            if(maps&4)mr*=mapMetalRough.Sample(mapSampler[2],texUV(i.uv,2)).bg;
+            float ao=1;
+            if(maps&8)ao=lerp(1,mapOcclusion.Sample(mapSampler[3],texUV(i.uv,3)).r,materialParams.z);
+            color=pbr(base,n,v,nl,lit,mr.y*i.tint.w,max(mr.x,i.metalEmission.x),ao);
+        } else if(style==Cartoon) {
+            float band=nl*lit;
+            float3 paint=band<.18?float3(.24,.22,.35):band<.57?float3(.63,.59,.64):float3(1,.94,.88);
+            color=base*paint*(.55*backgroundAmbient.w+.26*sunIntensity.w);
+            color+=.14*step(.76,1-dot(v,n));
+        } else color=base*(backgroundAmbient.w+.30*nl*lit*sunIntensity.w);
+        color+=emission;
+        outColor=style>=Realistic?tonemap(color):toDisplay(color*eyeExposure.w);
+    }
+    Shaded s;
+    s.color=float4(outColor,alphaMode==2?texel.a:1);
+    s.id=i.id;
+    return s;
+}
+
+float2 lines(float2 p,float2 footprint,float width) {
+    return 1-smoothstep(width-.48,width+.48,abs(frac(p+.5)-.5)/max(footprint,.000001));
+}
+float lattice(float2 p,float2 footprint,float spacing) {
+    float2 k=lines(p/spacing,footprint/spacing,.44);
+    float2 m=lines(p/(spacing*5),footprint/(spacing*5),.59);
+    return max(.38*max(k.x,k.y),max(m.x,m.y));
+}
+float4 backdropPS(Fullscreen input):SV_Target {
+    float2 ndc=input.uv*float2(2,-2)+float2(-1,1);
+    float3 bg=backgroundAmbient.rgb;
+    bg=bg*(1.03+.16*ndc.y-.08*dot(ndc,ndc))+float3(.013,.01,.022)*(1-saturate(length(ndc)));
+    if(!(flags&1)) return float4(bg,1);
+    float4 a=mul(float4(ndc,0,1),invVP), b=mul(float4(ndc,.9,1),invVP);
+    float3 origin=a.xyz/a.w, dir=normalize(b.xyz/b.w-origin);
+    bool ground=dimension==Space;
+    float denom=ground?dir.y:dir.z;
+    float t=-(ground?origin.y:origin.z)/(abs(denom)>.00001?denom:.00001);
+    float3 hit=origin+dir*t;
+    float2 p=ground?hit.xz:hit.xy;
+    float2 footprint=max(fwidth(p),.000001);
+    float level=log10(max(.0001,min(footprint.x,footprint.y)*54));
+    float spacing=pow(10,floor(level));
+    float grid=lerp(lattice(p,footprint,spacing),lattice(p,footprint,spacing*10),smoothstep(.04,.92,frac(level)));
+    float2 axis=1-smoothstep(.42,1.44,abs(p)/footprint);
+    float fade=t<0?0:smoothstep(0,.33,abs(denom))*saturate(1-t/1900);
+    float3 ink=bg+grid*float3(.15,.139,.145);
+    ink=lerp(ink,ground?float3(.25,.46,.73):float3(.31,.67,.52),axis.x*.81);
+    ink=lerp(ink,float3(.76,.31,.39),axis.y*.86);
+    if(ground && t>0) ink*=.69+.31*visibility(hit,saturate(sunIntensity.y));
+    return float4(lerp(bg,ink,fade),1);
+}
+
+int2 clampPixel(int2 p) { return clamp(p,int2(0,0),int2(resolution.xy)-1); }
+uint objectAt(int2 p) { return sceneID.Load(int3(clampPixel(p),0)); }
+float3 colorAt(int2 p) { return sceneColor.Load(int3(clampPixel(p),0)).rgb; }
+float depthAt(int2 p) {
+    float z=sceneDepth.Load(int3(clampPixel(p),0));
+    return projection.w/(z-projection.z);
+}
+float3 viewPosition(int2 p) {
+    float z=depthAt(p);
+    float2 s=(p+.5)/resolution.xy*float2(2,-2)+float2(-1,1);
+    return float3(s/projection.xy,1)*z;
+}
+// Estimate small-scale contact shading from depth. Reject discontinuities
+// when estimating the tangent plane and attenuate occlusion in world units.
+float occlusion(int2 p) {
+    float3 center=viewPosition(p);
+    float3 l=center-viewPosition(p-int2(1,0)),r=viewPosition(p+int2(1,0))-center;
+    float3 b=center-viewPosition(p-int2(0,1)),t=viewPosition(p+int2(0,1))-center;
+    float3 n=cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t);
+    n*=rsqrt(max(dot(n,n),1e-20));
+    float radius=clamp(resolution.y*projection.y*.17/center.z,2,47);
+    float sum=0;
+    // Rotate the sample spiral between adjacent pixels without frame-to-frame
+    // jitter. This breaks up concentric bands on smooth shadow receivers.
+    float phase=2*PI*frac(52.982*frac(dot(float2(p),float2(.06711,.00584))));
+    float2 dir=float2(cos(phase),sin(phase));
+    [unroll] for(int k=0;k<14;k++) {
+        float3 delta=viewPosition(p+int2(round(dir*(1.52+radius*(k+.5)/14))))-center;
+        float d2=dot(delta,delta);
+        sum+=max(0,dot(n,delta)*rsqrt(d2+1e-9)-.085)*saturate(1-d2*5);
+        dir=mul(float2x2(-.7374,.6755,-.6755,-.7374),dir);
+    }
+    return 1-min(.48,sum*.090);
+}
+
+float4 finishPS(Fullscreen input):SV_Target {
+    int2 p=clampPixel(int2(input.uv*resolution.xy));
+    uint id=objectAt(p);
+    bool retro=style<=Pixel32;
+    float3 c;
+    if(retro) {
+        float steps=style==0?15:63;
+        c=round(colorAt(p)*steps)/steps;
+    } else {
+        if(resolution.y>resolution.w*1.12) {
+            // Four bilinear samples integrate the supersampled image.
+            float2 off=.26/resolution.zw;
+            c=.25*(sceneColor.SampleLevel(screenSampler,input.uv+off,0).rgb+
+                   sceneColor.SampleLevel(screenSampler,input.uv-off,0).rgb+
+                   sceneColor.SampleLevel(screenSampler,input.uv+float2(off.x,-off.y),0).rgb+
+                   sceneColor.SampleLevel(screenSampler,input.uv+float2(-off.x,off.y),0).rgb);
+        } else c=sceneColor.SampleLevel(screenSampler,input.uv,0).rgb;
+        if(id && dimension!=Flat && style==Cinematic) c*=occlusion(p);
+    }
+    if(selected || style==Cartoon) {
+        int d=max(1,(int)round(1.48*resolution.y/resolution.w));
+        uint a=objectAt(p+int2(d,0)),b=objectAt(p-int2(d,0));
+        uint e=objectAt(p+int2(0,d)),f=objectAt(p-int2(0,d));
+        if(id!=a || id!=b || id!=e || id!=f) {
+            if(selected && (id==selected||a==selected||b==selected||e==selected||f==selected))
+                c=float3(1,.77,.36);
+            else if((flags&4u) && ((id|a|b|e|f)&0x80000000u))
+                c=float3(.99,.76,.83);
+            else if(style==Cartoon && id) c=float3(.086,.055,.115);
+        }
+    }
+    return float4(c,1);
+}
+)HLSL";
+} // namespace meridian

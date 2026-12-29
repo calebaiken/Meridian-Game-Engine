@@ -1,0 +1,2 @@
+128 resting boxes and 2048 tiles, 1200 ticks. Median 0.48325 ms, p95 0.5104 ms per tick
+68 physics checks passed

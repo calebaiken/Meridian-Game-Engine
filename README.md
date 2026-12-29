@@ -1,0 +1,78 @@
+# Meridian Game Engine
+
+A small native Windows x64 game engine and desktop scene editor for Caleb Aiken. The editor opens on an empty grid. The engine library, editor and automation executable share the same C++20 scene and physics code. This is an early development build.
+
+## Launch
+
+Run the [build and test](#build-and-test) command once on a new checkout, then open `bin/Meridian.exe`. For a portable copy, take the contents of `bin` including licenses. The only other executable there, `meridian-cli.exe`, is optional for interactive work. No installer, account, network service, browser, Node.js or separate engine runtime is needed. Windows supplies Direct3D 11, imaging and Media Foundation codecs. Editor preferences use the Crimson Archive dark palette and local Segoe UI and Georgia fonts.
+
+Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**. The UTF-8 `.meridian` scene is JSON. It references images, models and audio by path instead of embedding copies. Move the whole project folder to keep relative links intact. A file on another drive retains its absolute path. Save before switching projects. There is no automatic backup or cloud service in the editor.
+
+### Author a scene
+
+1. Choose **File > New scene** to set the name, dimension and style. You can also change the two drop-downs above the viewport later. A dimension change resets the working camera and preserves the entities and keys.
+2. Add a primitive or use **Import asset**. You can also drop files into the window. Use self-contained `.glb` files with triangle meshes and embedded textures. [Skeletal, node and morph animation](docs/rigging.md) share the native preview and export path. For sprite cards use PNG with transparency, JPEG or BMP.
+3. Select an object by clicking it or its hierarchy entry. Select additional objects with Ctrl or Shift. The [workbench guide](docs/workbench.md) covers group transforms, visibility, locking, search and the command palette. The inspector controls the transform, surface and body. Drag numeric fields, or Ctrl + click a number to type. XYZ triples use metres for positions and full dimensions, degrees for rotation and seconds for time. Sphere and cylinder segments range from 6 to 128. Imported meshes retain their supplied topology.
+4. Select **Scene camera** to edit the lens, background, render scale and sun. In **Physics**, adjust the world and the selected body's collider. **Simulate** advances a disposable copy. Stop to return to the authored state.
+
+| Action | Controls |
+| --- | --- |
+| Orbit, pan, zoom | Right drag, middle drag, wheel. Both drag buttons pan in 2D. |
+| Select, move, rotate, scale | Q / W / E / R, then left drag the object. W also exposes axis handles. |
+| Constrain vertical movement | Shift while moving, or drag the Y handle |
+| Frame, grid, maximize | F / G / F11 |
+| Duplicate, remove, undo, redo | Ctrl + D / Delete / Ctrl + Z / Ctrl + Y |
+| Simulate, pause, step | F5 / Space / the step button next to Pause |
+| Save as, open, import | Ctrl + Shift + S / Ctrl + O / Ctrl + I |
+| In-app help | F1 |
+
+## Dimensions and image quality
+
+| Dimension | Camera | Physics |
+| --- | --- | --- |
+| 2D | Orthographic, XY grid, unlit color | XY boxes and disks |
+| 2.5D | Perspective with depth and XY grid | XY motion, visual depth preserved |
+| 3D | Perspective, XZ grid | XYZ boxes and spheres |
+
+The default view looks toward positive Z with Y up. Camera motion and object animation are independent of physics. In the two planar modes, collision ignores the depth offset between layers.
+
+| Style | Technique |
+| --- | --- |
+| Pixel 16-bit | At scale 1, at most 180 internal rows, point sampling and 16 levels per RGB channel |
+| Pixel 32-bit | At scale 1, at most 360 internal rows and 64 levels per RGB channel |
+| High res | Smooth filtering and direct lighting in perspective views |
+| Cartoon | Banded lighting in perspective and an outline at object boundaries |
+| Realistic | GGX material shading, approximate environment reflections, tone mapping and a 2048² directional shadow map |
+| Cinematic | Realistic shading with 1.5× linear supersampling, a 3072² shadow map and depth-based contact shading in perspective |
+
+The pixel names describe art presets. Source art still determines the silhouette, palette and texture detail. Changing the preset does not remake a sprite or retopologize a model. The flat projection deliberately bypasses 3D lighting. Its Realistic and High res settings can look identical.
+
+**Scale** multiplies internal width and height from 0.25 to 2. The footer reports actual internal resolution, main-pass draws and triangles. A working-target cap of about 8.39 million pixels limits internal render cost. Output resolution, textures, the shadow map, GPU driver and export staging use additional memory. For fast interaction try High res with scale 0.75, then inspect demanding shots using Cinematic. Frustum checks run separately for the camera and for shadow casters. The editor waits for events when idle.
+
+## Cinematics and sound
+
+Open **Cinematic**. Choose **Scene camera** in the hierarchy for framing, or select an object and edit the transform fields. Scrub to a time and press **K** to store a pose. Set another time and pose, then press K again. **Shift + K** stores an incoming cut. The selected track appears as diamonds above the audio lane. A pose preview lasts until you scrub or change selection. Store the key first. Scrubbing does not overwrite the base transform.
+
+Use **Audio** to add a local WAV, MP3, FLAC or M4A export at the playhead. WAV is preferable for precise timing. For voice work, export an audio file from ElevenLabs or Audacity first. The editor reads audio files, not Audacity project databases. Clips can overlap. Select a clip to set start, trim, duration and linear gain. **Space** previews. **Export movie** renders the authored tracks at fixed timestamps to H.264 MP4 with AAC if audio is present. Output options run from 480p through 2160p at 24, 30 or 60 fps, subject to the installed encoder. Export excludes the editor grid, selection and transient physics simulation. There is no direct voice service connection.
+
+## C++ and agent workflows
+
+- [Runtime and action input](docs/runtime.md) covers callbacks, button edges and contact events. A host supplies device mappings and game logic.
+- [Physics](docs/native-physics.md) covers the solver, units and tuning limits.
+- [Automation](docs/automation.md) documents JSON scene creation, inspection, validation, edit operations and deterministic tick counts. Start with `bin\meridian-cli.exe schema`. The CLI has no credential requirement or embedded language model.
+- [Animation](docs/animation.md) and [native media](docs/native-media.md) describe interpolation, audio and frame timing.
+- [Release history](docs/verification.md) records measurements for the 0.1 build. The [editor](docs/qa-workbench.md), [physics](docs/qa-dynamics.md) and [animation](docs/qa-rigging.md) reviews describe subsequent regression tests.
+
+### Build and test
+
+Use a recent Visual Studio installation with Desktop development with C++, a Windows SDK and CMake. This build was developed with VS 2026 Community and CMake 4.3.1. From the repository root in PowerShell, run `.\build.ps1`. That compiles Release, runs CTest and installs the portable files into `bin`. No source download occurs. The generated build directory and test programs are separate from the portable app.
+
+For a native application, link the CMake target `meridian`. It owns scene serialization, runtime, physics, model and image decoding, D3D11 rendering and sound. The editor links `editor_core`, which additionally brings in the Windows and Dear ImGui interface. A host can initialize `Renderer` with its own D3D11 device and immediate context, call `draw` after advancing `Runtime`, and composite `view()`. GPU readback through `pixels()` is intended for export and testing.
+
+Third-party source is vendored for reproducible offline builds. [Dear ImGui v1.92.5](https://github.com/ocornut/imgui/tree/v1.92.5), [cgltf v1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) and [nlohmann JSON v3.12.0](https://github.com/nlohmann/json/tree/v3.12.0) have licenses in `vendor` and in the portable folder.
+
+## Scope
+
+The editor, command line and reusable runtime are under active development. This source checkpoint adds GPU instancing, group editing, animated meshes, texture transforms, tangent-space normals, metal and roughness maps, occlusion, emission, transparent surfaces, and frame and movie export. Missing required GLB extensions report errors. Models with compressed geometry need a readable uncompressed fallback.
+
+Local lighting, shared materials, fog and bloom have scene controls in this checkpoint. Their rendering paths are under construction. The 0.1 portable archive predates these changes. The project contains engineering fixtures and opens with a blank scene. Production asset streaming, virtualized geometry, dynamic global illumination, offline path tracing and standalone game packaging remain open work. Cinematic image quality depends on the source assets, camera and lighting. No parity with UE5 has been demonstrated.

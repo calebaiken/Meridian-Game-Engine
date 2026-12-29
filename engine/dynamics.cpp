@@ -1,0 +1,528 @@
+#include "engine/physics.hpp"
+#include "engine/collision.hpp"
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <utility>
+
+namespace meridian {
+using namespace dynamics;
+namespace {
+struct Interval {
+    double left, right;
+    uint32_t index, nextMobile;
+};
+struct Point {
+    V armA, armB;
+    double target = 0, normalMass = 0, tangentMass = 0;
+    double normalImpulse = 0, uImpulse = 0, vImpulse = 0;
+};
+struct Constraint {
+    uint32_t a = 0, b = 0;
+    int count = 0;
+    size_t first = 0;
+    V n, u, v, center, ra, rb;
+    double depth = 0, initial = 0, mu = 0, target = 0, normalMass = 0;
+};
+V relative(const State& a, const State& b, V ra, V rb) {
+    return b.speedAt(rb) - a.speedAt(ra);
+}
+// Change in relative contact velocity due to a unit world-space impulse.
+V response(const State& a, const State& b, V ra, V rb, V direction) {
+    return direction * (a.invMass + b.invMass) + cross(a.angularDelta(cross(ra, direction)), ra) +
+           cross(b.angularDelta(cross(rb, direction)), rb);
+}
+void impulse(State& a, State& b, V ra, V rb, V j) {
+    a.kick(ra, -j);
+    b.kick(rb, j);
+}
+void resolvePoint(State& a, State& b, const Constraint& c, Point& p) {
+    V dv = relative(a, b, p.armA, p.armB);
+    double j = std::max(-p.normalImpulse, (p.target - dot(dv, c.n)) * p.normalMass);
+    p.normalImpulse += j;
+    if (j != 0)
+        impulse(a, b, p.armA, p.armB, c.n * j);
+    if (!c.mu)
+        return;
+    dv = relative(a, b, p.armA, p.armB);
+    const double u = dot(dv, c.u), v = dot(dv, c.v);
+    double ju = p.uImpulse - p.tangentMass * u;
+    double jv = p.vImpulse - p.tangentMass * v;
+    const double bound = p.normalImpulse * c.mu, size2 = ju * ju + jv * jv;
+    if (size2 > bound * bound) {
+        double k = bound / std::sqrt(size2);
+        ju *= k;
+        jv *= k;
+    }
+    V jt = c.u * (ju - p.uImpulse) + c.v * (jv - p.vImpulse);
+    impulse(a, b, p.armA, p.armB, jt);
+    p.uImpulse = ju;
+    p.vImpulse = jv;
+}
+void resolve(State& a, State& b, const Constraint& c, Point* points, bool reverse) {
+    // First solve the shared mode of the contact patch. An equal load on
+    // each vertex is equivalent to a single impulse through its centroid.
+    // It supports centered boxes without inducing a spurious first-corner spin.
+    if (c.count > 1) {
+        double impulsePerPoint = (c.target - dot(relative(a, b, c.ra, c.rb), c.n)) * c.normalMass / c.count;
+        if (impulsePerPoint < 0)
+            for (int k = 0; k < c.count; ++k)
+                impulsePerPoint = std::max(impulsePerPoint, -points[k].normalImpulse);
+        if (impulsePerPoint != 0) {
+            impulse(a, b, c.ra, c.rb, c.n * (impulsePerPoint * c.count));
+            for (int k = 0; k < c.count; ++k)
+                points[k].normalImpulse += impulsePerPoint;
+        }
+    }
+    for (int k = 0; k < c.count; ++k)
+        resolvePoint(a, b, c, points[reverse ? c.count - k - 1 : k]);
+    // Split positional correction from velocity to avoid added kinetic energy.
+    const double remaining = c.depth - (dot(b.position - a.position, c.n) - c.initial);
+    if (remaining > 1e-10) {
+        V shift = c.n * (remaining / (a.invMass + b.invMass));
+        a.position -= shift * a.invMass;
+        b.position += shift * b.invMass;
+    }
+}
+} // namespace
+
+struct Physics::Workspace {
+    std::vector<State> bodies;
+    std::vector<Interval> ranges;
+    std::vector<Point> points;
+    std::vector<Constraint> contacts;
+    struct Support {
+        uint32_t top, base;
+        size_t constraint;
+        double height, speed = 0, load = 0;
+        V firstMoment{};
+    };
+    std::vector<Support> supports;
+    std::vector<size_t> parent;
+    int dim = 3, sweep = 0;
+    V gravity;
+    double tick = 0;
+
+    // Sweep sorted intervals along the widest center spread. A stationary
+    // interval jumps past other stationary entries. A nonzero horizon expands
+    // all bounds by relative translation before time-of-impact tests.
+    template <class F> void pairs(double horizon, F visit) {
+        ranges.clear();
+        for (uint32_t i = 0; i < bodies.size(); ++i) {
+            const State& a = bodies[i];
+            double x = a.position[sweep], end = x + a.velocity[sweep] * horizon, r = a.extent[sweep];
+            ranges.push_back({std::min(x, end) - r, std::max(x, end) + r, i, 0});
+        }
+        std::sort(ranges.begin(), ranges.end(), [&](const Interval& x, const Interval& y) {
+            if (x.left != y.left)
+                return x.left < y.left;
+            auto& a = bodies[x.index];
+            auto& b = bodies[y.index];
+            double h1 = dot(a.position, gravity), h2 = dot(b.position, gravity);
+            if (h1 != h2)
+                return h1 > h2;
+            return a.id < b.id;
+        });
+        auto size = uint32_t(ranges.size()), next = size;
+        for (uint32_t i = size; i > 0; --i) {
+            ranges[i - 1].nextMobile = next;
+            if (bodies[ranges[i - 1].index].kind != Body::Static)
+                next = i - 1;
+        }
+        for (uint32_t i = 0; i < size; ++i) {
+            auto& x = ranges[i];
+            auto& a = bodies[x.index];
+            const bool fixed = a.kind == Body::Static;
+            for (uint32_t j = fixed ? x.nextMobile : i + 1; j < size;
+                 j = fixed ? ranges[j].nextMobile : j + 1) {
+                auto& y = ranges[j];
+                if (y.left > x.right + contactSlop)
+                    break;
+                auto& b = bodies[y.index];
+                bool reject = false;
+                for (int k = 0; k < dim; ++k)
+                    if (k != sweep) {
+                        double offset = b.position[k] - a.position[k],
+                               span = a.extent[k] + b.extent[k] + contactSlop;
+                        if (std::abs(offset) <= span)
+                            continue;
+                        if (horizon == 0 ||
+                            sign(offset) * (offset + horizon * (b.velocity[k] - a.velocity[k])) > span) {
+                            reject = true;
+                            break;
+                        }
+                    }
+                if (!reject) {
+                    if (a.id < b.id)
+                        visit(x.index, y.index);
+                    else
+                        visit(y.index, x.index);
+                }
+            }
+        }
+    }
+
+    void prepare(uint32_t i, uint32_t j, const Patch& patch) {
+        const State& a = bodies[i];
+        const State& b = bodies[j];
+        auto& c = contacts.emplace_back();
+        c.a = i;
+        c.b = j;
+        c.count = patch.count;
+        c.first = points.size();
+        c.n = patch.normal;
+        c.center = patch.center;
+        c.depth = patch.depth;
+        c.initial = dot(b.position - a.position, c.n);
+        c.ra = c.center - a.position;
+        c.rb = c.center - b.position;
+        if (!a.invMass && !b.invMass)
+            return;
+        c.u = dim == 2 ? V{-c.n.y, c.n.x, 0} : unit(cross(c.n, std::abs(c.n.y) < .9 ? axis(1) : axis(0)));
+        c.v = dim == 3 ? cross(c.n, c.u) : V{};
+        c.mu = std::sqrt(std::max(0., a.friction * b.friction));
+        c.normalMass = 1 / dot(c.n, response(a, b, c.ra, c.rb, c.n));
+        const double rebound = std::clamp(std::max(a.restitution, b.restitution), 0., 1.);
+        const double threshold = std::max(1e-5, 1.5 * tick * std::abs(dot(gravity, c.n)));
+        for (int k = 0; k < c.count; ++k) {
+            Point& p = points.emplace_back();
+            p.armA = patch.points[k] - a.position;
+            p.armB = patch.points[k] - b.position;
+            // Use the uncompressed contact arms for round shapes. Projecting
+            // both arms onto the overlap midpoint changes the rolling radius.
+            if (a.round || b.round) {
+                p.armA += c.n * (.5 * c.depth);
+                p.armB -= c.n * (.5 * c.depth);
+            }
+            auto effective = [&](V v) { return response(a, b, p.armA, p.armB, v); };
+            double closing = -dot(c.n, relative(a, b, p.armA, p.armB));
+            p.target = closing > threshold ? rebound * closing : 0;
+            c.target += p.target / c.count;
+            p.normalMass = 1 / dot(c.n, effective(c.n));
+            if (c.mu > 0) {
+                V tu = effective(c.u);
+                double x = dot(c.u, tu);
+                if (dim == 2)
+                    p.tangentMass = 1 / x;
+                else {
+                    // A scalar projected step makes the sliding impulse
+                    // antiparallel to the residual slip at convergence. The
+                    // reciprocal largest eigenvalue is invariant under a
+                    // change of basis in the contact plane. Projecting a
+                    // matrix-preconditioned step onto a circle biases slip.
+                    double y = dot(c.v, tu), z = dot(c.v, effective(c.v));
+                    p.tangentMass = 2 / (x + z + std::sqrt((x - z) * (x - z) + 4 * y * y));
+                }
+            }
+        }
+    }
+
+    // Find nonnegative contact loads whose resultant passes through 'target'.
+    // Use barycentric coordinates in a fan of the convex clipped patch. A
+    // point beyond a supporting edge must remain free to tip.
+    bool pressure(const Constraint& c, V target, std::array<double, 8>& weights) const {
+        weights.fill(0);
+        if (norm2(cross(c.center - target, c.n)) <= 1e-22) {
+            std::fill_n(weights.begin(), c.count, 1. / c.count);
+            return true;
+        }
+        const V fromA = target - bodies[c.a].position;
+        const V first = points[c.first].armA;
+        const V delta = fromA - first;
+        if (c.count == 1) {
+            if (norm2(cross(delta, c.n)) > 1e-22)
+                return false;
+            weights[0] = 1;
+            return true;
+        }
+        const V side = points[c.first + 1].armA - first;
+        if (c.count == 2) {
+            const V tangent = side - c.n * dot(side, c.n);
+            if (norm2(tangent) < 1e-24)
+                return false;
+            const double u = std::clamp(dot(delta, tangent) / norm2(tangent), 0., 1.);
+            if (norm2(cross(delta - side * u, c.n)) > 1e-20)
+                return false;
+            weights[0] = 1 - u;
+            weights[1] = u;
+            return true;
+        }
+        V a = side;
+        for (int i = 2; i < c.count; ++i) {
+            const V b = points[c.first + i].armA - first;
+            const double det = dot(c.n, cross(a, b));
+            if (std::abs(det) > 1e-20) {
+                const double u = dot(c.n, cross(delta, b)) / det;
+                const double v = dot(c.n, cross(a, delta)) / det;
+                if (u >= -1e-12 && v >= -1e-12 && u + v <= 1. + 1e-12) {
+                    weights[i - 1] = std::clamp(u, 0., 1.);
+                    weights[i] = std::clamp(v, 0., 1. - weights[i - 1]);
+                    weights[0] = 1 - weights[i - 1] - weights[i];
+                    return true;
+                }
+            }
+            a = b;
+        }
+        return false;
+    }
+    void seedSupports() {
+        // Select supporting patches bottom-up. Transfer the load and its
+        // first moment down the tree, so a shifted box or a tile boundary
+        // does not invent a torque just because its patch centroid moves.
+        if (contacts.size() < 2 || norm2(gravity) < 1e-18)
+            return;
+        V down = unit(gravity);
+        double threshold = 1.5 * tick * length(gravity);
+        std::array<double, 8> weights;
+        supports.clear();
+        for (size_t k = 0; k < contacts.size(); ++k) {
+            auto& c = contacts[k];
+            double alignment = dot(c.n, down);
+            if (std::abs(alignment) < 1. - 1e-10 || c.target > 0)
+                continue;
+            uint32_t top = alignment > 0 ? c.a : c.b, base = alignment > 0 ? c.b : c.a;
+            auto& body = bodies[top];
+            auto& below = bodies[base];
+            if (!body.invMass || !pressure(c, body.position, weights))
+                continue;
+            if (norm2(body.omega) > 1e-10 || norm2(below.omega) > 1e-10)
+                continue;
+            supports.push_back({top, base, k, dot(body.position, down)});
+        }
+        if (supports.empty())
+            return;
+        std::sort(supports.begin(), supports.end(), [&](const Support& a, const Support& b) {
+            if (a.height != b.height)
+                return a.height > b.height;
+            return a.constraint < b.constraint;
+        });
+        constexpr size_t none = std::numeric_limits<size_t>::max();
+        parent.assign(bodies.size(), none);
+        for (size_t k = 0; k < supports.size(); ++k) {
+            auto& p = supports[k];
+            if (parent[p.top] != none)
+                continue;
+            auto& a = bodies[p.top];
+            auto& b = bodies[p.base];
+            if (b.invMass && parent[p.base] == none)
+                continue;
+            p.speed = b.invMass ? supports[parent[p.base]].speed : dot(b.velocity, down);
+            double closing = dot(a.velocity, down) - p.speed;
+            if (closing < -1e-9 || closing > threshold)
+                continue;
+            parent[p.top] = k;
+            p.load = std::max(0., closing) / a.invMass;
+            p.firstMoment = a.position * p.load;
+            auto& c = contacts[p.constraint];
+            double depth = c.depth - (dot(bodies[c.b].position - bodies[c.a].position, c.n) - c.initial);
+            if (depth > 0)
+                a.position -= down * depth;
+        }
+        for (size_t k = supports.size(); k > 0; --k) {
+            auto& p = supports[k - 1];
+            if (parent[p.top] != k - 1 || !p.load)
+                continue;
+            auto& c = contacts[p.constraint];
+            const V target = p.firstMoment * (1 / p.load);
+            if (!pressure(c, target, weights))
+                continue;
+            if (parent[p.base] != none) {
+                auto& below = supports[parent[p.base]];
+                below.load += p.load;
+                below.firstMoment += p.firstMoment;
+            }
+            V ra, rb;
+            for (int i = 0; i < c.count; ++i) {
+                auto& point = points[c.first + i];
+                point.normalImpulse = p.load * weights[i];
+                ra += point.armA * weights[i];
+                rb += point.armB * weights[i];
+            }
+            impulse(bodies[c.a], bodies[c.b], ra, rb, c.n * p.load);
+        }
+    }
+
+    void solve(std::vector<Contact>& result, int passes) {
+        contacts.clear();
+        points.clear();
+        pairs(0, [&](uint32_t i, uint32_t j) {
+            Patch patch;
+            if (manifold(bodies[i], bodies[j], dim, patch))
+                prepare(i, j, patch);
+        });
+        if (contacts.empty())
+            return;
+        seedSupports();
+        for (int pass = 0; pass < passes; ++pass) {
+            for (auto& c : contacts) {
+                auto& a = bodies[c.a];
+                auto& b = bodies[c.b];
+                if (a.invMass || b.invMass)
+                    resolve(a, b, c, points.data() + c.first, (pass & 1) != 0);
+            }
+        }
+        for (auto& c : contacts) {
+            auto& a = bodies[c.a];
+            auto& b = bodies[c.b];
+            double normal = 0;
+            if (a.invMass || b.invMass)
+                for (int k = 0; k < c.count; ++k)
+                    normal += points[c.first + k].normalImpulse;
+            result.push_back({a.id, b.id, c.n.floats(), float(c.depth), c.center.floats(), uint32_t(c.count),
+                              float(normal)});
+        }
+    }
+
+    void move(double dt) {
+        for (auto& a : bodies)
+            if (a.kind != Body::Static)
+                a.position += a.velocity * dt;
+    }
+    void turn(double dt) {
+        for (auto& a : bodies)
+            a.driftSpin(dt, dim);
+    }
+    void continuousStep(std::vector<Contact>& result, int passes, double dt, PhysicsStats& stats) {
+        // First resolve touching contacts. Advance both translation and spin
+        // to each candidate time, then re-test at the advanced orientation.
+        // Only the remaining interval uses the new post-contact velocities.
+        solve(result, passes);
+        double remaining = dt;
+        while (remaining > 0) {
+            double earliest = miss;
+            pairs(remaining, [&](uint32_t i, uint32_t j) {
+                earliest = std::min(earliest, impactTime(bodies[i], bodies[j], dim, remaining));
+            });
+            if (earliest == miss) {
+                move(remaining);
+                turn(remaining);
+                solve(result, passes);
+                break;
+            }
+            if (stats.sweepEvents >= 64) {
+                stats.sweepLimit = true;
+                break;
+            }
+            move(earliest);
+            turn(earliest);
+            remaining -= earliest;
+            solve(result, passes);
+            ++stats.sweepEvents;
+        }
+    }
+};
+
+Physics::Physics() = default;
+Physics::~Physics() = default;
+Physics::Physics(Physics&&) noexcept = default;
+Physics& Physics::operator=(Physics&&) noexcept = default;
+Physics::Physics(const Physics& p) : contacts(p.contacts), stats(p.stats), remainder_(p.remainder_) {
+}
+Physics& Physics::operator=(const Physics& p) {
+    if (this != &p) {
+        contacts = p.contacts;
+        stats = p.stats;
+        remainder_ = p.remainder_;
+        proxies_.clear();
+        workspace_.reset();
+    }
+    return *this;
+}
+
+void Physics::rigidStep(Scene& scene, int dim, double dt) {
+    if (!workspace_)
+        workspace_ = std::make_unique<Workspace>();
+    auto& w = *workspace_;
+    auto& settings = scene.physics;
+    w.bodies.clear();
+    w.dim = dim;
+    w.tick = dt;
+    w.gravity = xyz(settings.gravity, dim);
+    const double drag = std::exp(-std::max(0.f, settings.damping) * dt);
+    const double spinDrag = std::exp(-std::max(0.f, settings.angularDamping) * dt);
+    const int limit = std::clamp(settings.maxSubsteps, 1, 128);
+    const int passes = std::clamp(settings.iterations, 1, 64);
+    double increments = 1;
+    V lo, hi;
+    for (uint32_t idx = 0; idx < scene.entities.size(); ++idx) {
+        const auto& e = scene.entities[idx];
+        if (!e.enabled || e.body == Body::None)
+            continue;
+        State& a = w.bodies.emplace_back(e, idx, dim);
+        if (a.invMass) {
+            a.velocity = (a.velocity + w.gravity * dt) * drag;
+            a.omega = a.omega * spinDrag;
+        }
+        if (w.bodies.size() == 1)
+            lo = hi = a.position;
+        V speed = a.basis.local(a.velocity);
+        double shortest = std::min(a.half.x, a.half.y);
+        for (int i = 0; i < dim; ++i) {
+            lo[i] = std::min(lo[i], a.position[i]);
+            hi[i] = std::max(hi[i], a.position[i]);
+            shortest = std::min(shortest, a.half[i]);
+            if (!settings.continuous)
+                increments = std::max(increments, std::abs(speed[i]) * dt / std::max(.9 * a.half[i], 1e-9));
+        }
+        if (!a.round && norm2(a.omega) > 0) {
+            // Bound corner arc length as well as angular change in radians.
+            double angle = length(a.omega) * dt;
+            increments =
+                std::max(increments, angle * std::max(5., length(a.half) / std::max(shortest * .75, 1e-9)));
+        }
+    }
+    w.sweep = 0;
+    for (int i = 1; i < dim; ++i)
+        if (hi[i] - lo[i] > hi[w.sweep] - lo[w.sweep])
+            w.sweep = i;
+    stats.substepLimit = increments > limit;
+    stats.substeps = uint32_t(std::ceil(std::min(increments, double(limit))));
+    double interval = dt / stats.substeps;
+    for (uint32_t i = 0; i < stats.substeps && !stats.sweepLimit; ++i) {
+        if (settings.continuous)
+            w.continuousStep(contacts, passes, interval, stats);
+        else {
+            w.turn(interval);
+            w.move(interval);
+            w.solve(contacts, passes);
+        }
+    }
+    for (const auto& a : w.bodies) {
+        stats.spinLimit |= a.spinLimit;
+        a.commit(scene.entities[a.index], dim);
+    }
+}
+namespace {
+bool kickEntity(Scene& scene, uint32_t id, V linear, V angular, std::optional<Vec3> point, bool spin) {
+    auto* e = find(scene, id);
+    if (!e || !e->enabled || e->body != Body::Dynamic || !(e->mass > 0) || (spin && !e->rotateBody))
+        return false;
+    if (!linear.representable() || !angular.representable() || (point && !xyz(*point).representable()))
+        return false;
+    int dim = scene.dimension == Dimension::Space ? 3 : 2;
+    State a(*e, 0, dim);
+    if (dim == 2) {
+        linear.z = 0;
+        angular.x = angular.y = 0;
+    }
+    a.kick(point ? xyz(*point, dim) - a.position : V{}, linear);
+    a.omega += a.angularDelta(angular);
+    if (!a.velocity.representable() || !(a.omega * (1 / rad)).representable())
+        return false;
+    a.writeVelocity(*e, dim);
+    return true;
+}
+} // namespace
+bool Physics::applyImpulse(Scene& s, uint32_t id, Vec3 j, std::optional<Vec3> point) const {
+    return kickEntity(s, id, xyz(j), {}, point, false);
+}
+bool Physics::applyForce(Scene& s, uint32_t id, Vec3 force, float seconds, std::optional<Vec3> point) const {
+    return seconds > 0 && kickEntity(s, id, xyz(force) * seconds, {}, point, false);
+}
+bool Physics::applyAngularImpulse(Scene& s, uint32_t id, Vec3 impulse) const {
+    return kickEntity(s, id, {}, xyz(impulse), {}, true);
+}
+bool Physics::applyTorque(Scene& s, uint32_t id, Vec3 torque, float seconds) const {
+    return seconds > 0 && kickEntity(s, id, {}, xyz(torque) * seconds, {}, true);
+}
+} // namespace meridian

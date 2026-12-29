@@ -1,0 +1,922 @@
+#include "editor/controls.hpp"
+#include <DirectXMath.h>
+#include <numbers>
+namespace meridian {
+using namespace controls;
+using namespace DirectX;
+namespace {
+constexpr float rad = std::numbers::pi_v<float> / 180;
+XMVECTOR as(Vec3 p) {
+    return XMVectorSet(p.x, p.y, p.z, 0);
+}
+Vec3 v3(FXMVECTOR v) {
+    XMFLOAT3 f;
+    XMStoreFloat3(&f, v);
+    return {f.x, f.y, f.z};
+}
+float length(FXMVECTOR a) {
+    return XMVectorGetX(XMVector3Length(a));
+}
+float dot(FXMVECTOR a, FXMVECTOR b) {
+    return XMVectorGetX(XMVector3Dot(a, b));
+}
+float dist(ImVec2 a, ImVec2 b) {
+    return std::hypot(a.x - b.x, a.y - b.y);
+}
+float segmentDistance(ImVec2 point, ImVec2 a, ImVec2 b) {
+    float x = b.x - a.x, y = b.y - a.y;
+    float along =
+        std::clamp(((point.x - a.x) * x + (point.y - a.y) * y) / std::max(1e-8f, x * x + y * y), 0.f, 1.f);
+    return dist(point, {a.x + along * x, a.y + along * y});
+}
+// Match DirectXMath's row-vector Rz * Rx * Ry convention after a world-axis
+// rotation. Pick the Euler representation nearest the last frame to preserve
+// continuous edits through the branch cut and authored turn counts.
+Vec3 worldAngles(Vec3 initial, Vec3 previous, int axis, float degrees, FXMMATRIX delta) {
+    if (axis == 1 || (axis == 2 && initial.x == 0 && initial.y == 0) || (axis == 0 && initial.y == 0)) {
+        initial[axis] = std::clamp(initial[axis] + degrees, -1e6f, 1e6f);
+        return initial;
+    }
+    auto original = XMMatrixRotationRollPitchYaw(initial.x * rad, initial.y * rad, initial.z * rad);
+    XMFLOAT4X4 m;
+    XMStoreFloat4x4(&m, original * delta);
+    float pitch = std::atan2(-m._32, std::hypot(m._31, m._33));
+    float yaw = std::atan2(m._31, m._33), roll = std::atan2(m._12, m._22);
+    if (std::hypot(m._31, m._33) < 1e-5f) {
+        roll = previous.z * rad;
+        yaw = std::atan2(-m._13, m._11) + (pitch < 0 ? -roll : roll);
+    }
+    auto nearest = [&](Vec3 e) {
+        for (int i = 0; i < 3; ++i)
+            e[i] = std::clamp(previous[i] + std::remainder(e[i] - previous[i], 360.f), -1e6f, 1e6f);
+        return e;
+    };
+    auto a = nearest({pitch / rad, yaw / rad, roll / rad});
+    auto b = nearest({180 - pitch / rad, 180 + yaw / rad, 180 + roll / rad});
+    return length(as(a) - as(previous)) <= length(as(b) - as(previous)) ? a : b;
+}
+bool ringAngle(ImVec2 p, ImVec2 center, ImVec2 a, ImVec2 b, float& angle) {
+    float det = a.x * b.y - a.y * b.x;
+    if (std::abs(det) < 100 || dist(p, center) < 2)
+        return false;
+    float dx = p.x - center.x, dy = p.y - center.y;
+    angle = std::atan2((dy * a.x - dx * a.y) / det, (dx * b.y - dy * b.x) / det);
+    return true;
+}
+enum class ToolGlyph { Scale, Snap, Frame };
+bool vectorTool(const char* id, ToolGlyph glyph, const char* tip, bool active) {
+    const bool pressed = button(id, 32, active ? 1 : 3, 32);
+    const auto p = I::GetItemRectMin();
+    const float x = p.x + 16, y = p.y + 16;
+    const ImU32 color = ink(active ? 0xffc9d4 : cream);
+    auto* dl = I::GetWindowDrawList();
+    if (glyph == ToolGlyph::Scale) {
+        dl->PathLineTo({x + 1, y - 4});
+        dl->PathLineTo({x - 7, y - 4});
+        dl->PathLineTo({x - 7, y + 7});
+        dl->PathLineTo({x + 4, y + 7});
+        dl->PathLineTo({x + 4, y - 1});
+        dl->PathStroke(color, 0, 1.6f);
+        dl->AddRectFilled({x + 1, y - 7}, {x + 7, y - 1}, color, 1);
+    } else if (glyph == ToolGlyph::Snap) {
+        dl->PathLineTo({x + 5.5f, y - 3});
+        dl->PathArcTo({x, y + 1}, 5.5f, 0, XM_PI, 18);
+        dl->PathLineTo({x - 5.5f, y - 3});
+        dl->PathStroke(color, 0, 3);
+        for (float dx : {-5.5f, 5.5f})
+            dl->AddRectFilled({x + dx - 1.5f, y - 8}, {x + dx + 1.5f, y - 5}, color);
+    } else {
+        for (float dx : {-1.f, 1.f})
+            for (float dy : {-1.f, 1.f}) {
+                float corner = active ? 2.f : 7.f;
+                float extent = active ? 7.f : 2.f;
+                dl->PathLineTo({x + dx * extent, y + dy * corner});
+                dl->PathLineTo({x + dx * corner, y + dy * corner});
+                dl->PathLineTo({x + dx * corner, y + dy * extent});
+                dl->PathStroke(color, 0, 1.8f);
+            }
+    }
+    hint(tip);
+    return pressed;
+}
+} // namespace
+void Studio::beginTransform(int mode, int axis, ImVec2 mouse) {
+    drag = {};
+    if (liveEdit)
+        commit();
+    drag.wasDirty = dirty;
+    drag.mode = mode;
+    drag.axis = axis;
+    drag.start = mouse;
+    if (mode == 4)
+        return;
+    drag.targets.reserve(chosen.size());
+    double sum[3]{};
+    for (size_t i = 0; i < scene.entities.size(); i++) {
+        const auto& e = scene.entities[i];
+        if (e.locked || !chosen.contains(e.id))
+            continue;
+        drag.targets.push_back({i, e.id, e.position, e.rotation, e.size});
+        for (int j = 0; j < 3; ++j)
+            sum[j] += e.position[j];
+    }
+    if (drag.targets.empty()) {
+        drag = {};
+        return;
+    }
+    for (int j = 0; j < 3; ++j)
+        drag.pivot[j] = float(sum[j] / drag.targets.size());
+}
+void Studio::applyTransform(Vec3 offset, float angle, Vec3 resize) {
+    if (drag.mode < 1 || drag.mode > 3)
+        return;
+    auto center = as(drag.pivot);
+    Vec3 axis{};
+    int rotationAxis = drag.axis >= 0 ? drag.axis : (scene.dimension == Dimension::Space ? 1 : 2);
+    axis[rotationAxis] = 1;
+    auto rotation = XMMatrixRotationNormal(as(axis), angle * rad);
+    bool changed = false;
+    for (auto& t : drag.targets) {
+        if (t.index >= scene.entities.size())
+            continue;
+        auto& e = scene.entities[t.index];
+        if (e.id != t.id || e.locked)
+            continue;
+        auto position = t.position, angles = t.rotation, size = t.size;
+        if (drag.mode == 1)
+            position = v3(as(t.position) + as(offset));
+        if (drag.mode == 2 && angle != 0) {
+            auto local = as(t.position) - center;
+            position = v3(center + XMVector3TransformNormal(local, rotation));
+            angles = worldAngles(t.rotation, e.rotation, rotationAxis, angle, rotation);
+        }
+        if (drag.mode == 3) {
+            for (int j = 0; j < 3; ++j) {
+                if (resize[j] == 1)
+                    continue;
+                size[j] = std::clamp(t.size[j] * resize[j], .0001f, 100000.f);
+                position[j] = drag.pivot[j] + (t.position[j] - drag.pivot[j]) * resize[j];
+            }
+        }
+        for (int j = 0; j < 3; ++j) {
+            position[j] = std::clamp(position[j], -1e6f, 1e6f);
+            changed |= position[j] != t.position[j] || angles[j] != t.rotation[j] || size[j] != t.size[j];
+        }
+        e.position = position;
+        e.rotation = angles;
+        e.size = size;
+    }
+    repaint = true;
+    drag.changed = changed;
+    dirty = drag.wasDirty || changed;
+}
+void Studio::endTransform() {
+    if (drag.changed)
+        commit(drag.targets.size() > 1 ? "Selection transformed" : "Transform edited");
+    drag = {};
+}
+void Studio::cancelGesture() {
+    if (viewMoved) {
+        scene.camera = initialView;
+        dirty = wasDirty;
+        viewMoved = false;
+    }
+    if (drag.mode) {
+        for (auto& t : drag.targets)
+            if (t.index < scene.entities.size()) {
+                auto& e = scene.entities[t.index];
+                if (e.id == t.id) {
+                    e.position = t.position;
+                    e.rotation = t.rotation;
+                    e.size = t.size;
+                }
+            }
+        dirty = drag.wasDirty;
+        drag = {};
+    }
+    status = "Edit canceled";
+    repaint = true;
+}
+void Studio::snapOptions() {
+    if (!I::BeginPopupContextItem("Snap settings"))
+        return;
+    I::Checkbox("Snap transforms", &snap);
+    I::PushItemWidth(92);
+    I::DragFloat("Move (m)", &translationSnap, .01f, .001f, 1000.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    I::DragFloat("Rotate (°)", &angleSnap, .5f, .1f, 180.f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+    I::DragFloat("Scale step", &scaleSnap, .01f, .001f, 2.f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+    I::PopItemWidth();
+    I::TextDisabled("Ctrl while dragging inverts snap");
+    I::EndPopup();
+}
+void Studio::viewportFailed(const char* reason) {
+    if (playing || simulating)
+        endPlay();
+    // A gesture loses its viewport on failure. Finish once so Undo remains available.
+    if (drag.mode)
+        endTransform();
+    if (viewMoved) {
+        commit("Camera moved");
+        viewMoved = false;
+    }
+    wideView = false;
+    viewportError = reason && *reason ? reason : "The renderer could not finish this frame.";
+    repaint = false;
+}
+void Studio::drawViewport(int w, int h) {
+    const bool film = workspace == 2;
+    const bool editing = !playing && !simulating && !film;
+    try {
+        renderer.draw(simulating ? preview
+                      : film     ? motion
+                                 : scene,
+                      w, h, grid && !film && !simulating, editing ? selection : 0,
+                      editing && chosen.size() > 1 ? &chosen : nullptr);
+        viewportError.clear();
+        repaint = false;
+    } catch (const std::exception& e) {
+        viewportFailed(e.what());
+    }
+}
+void Studio::retryPanel(ImVec2 origin, int width, int height) {
+    const float w = std::clamp(width - 24.f, 1.f, 450.f);
+    const float h = std::clamp(height - 24.f, 1.f, 174.f);
+    const ImVec2 p{origin.x + (width - w) * .5f, origin.y + (height - h) * .5f};
+    auto* dl = I::GetWindowDrawList();
+    dl->AddRectFilled(p, {p.x + w, p.y + h}, ink(panel), 8);
+    dl->AddRect(p, {p.x + w, p.y + h}, ink(edge), 8);
+    I::SetCursorScreenPos({p.x + 16, p.y + 18});
+    I::PushFont(bold, 17);
+    txt(rose, "Viewport unavailable");
+    I::PopFont();
+    I::SetCursorScreenPos({p.x + w - 114, p.y + 12});
+    if (button("Retry", 98, 1, 30))
+        repaint = true;
+    I::SetCursorScreenPos({p.x + 16, p.y + 54});
+    if (I::BeginChild("Render issue", {std::max(1.f, w - 32), std::max(1.f, h - 68)})) {
+        I::PushTextWrapPos(0);
+        I::TextUnformatted(viewportError.c_str());
+        I::PopTextWrapPos();
+        note("You can save, undo or edit the scene. The viewport retries after an edit.");
+    }
+    I::EndChild();
+}
+void Studio::screen() {
+    if (!wideView) {
+        I::SetCursorPos({10, 8});
+        const char* tabs[] = {"Scene", "Physics", "Cinematic"};
+        const bool narrow = I::GetWindowWidth() < 570;
+        I::BeginDisabled(simulating || playing || writer);
+        for (int i = 0; i < 3; i++) {
+            if (i)
+                I::SameLine(0, 2);
+            if (button(tabs[i], narrow ? 0 : 86, i == workspace ? 1 : 0, 29))
+                switchWorkspace(i);
+        }
+        I::SameLine(I::GetWindowWidth() - (narrow ? 183 : 215));
+        auto d = scene.dimension;
+        if (choice("##dimension", d, dimensions, narrow ? 62 : 70))
+            changeDimension(d);
+        hint("Dimension   •   XY, layered XY or full XYZ");
+        I::SameLine();
+        if (choice("##style", scene.style, styles, narrow ? 104 : 127))
+            commit("Shading changed");
+        hint("Visual style   •   Independent of scene dimension");
+        I::EndDisabled();
+    }
+    const auto pos = I::GetWindowPos();
+    const float top = wideView ? 0 : 45;
+    const bool film = workspace == 2;
+    auto w = I::GetWindowWidth(), h = I::GetWindowHeight() - top - (!wideView && film ? 158 : 0);
+    if (w < 1 || h < 1)
+        return;
+    auto origin = ImVec2{pos.x, pos.y + top};
+    int rw = int(w), rh = int(h);
+    if (film || writer) {
+        rw = int(std::min(w, h * 16 / 9));
+        rh = int(rw * 9 / 16);
+        origin.x += (w - rw) * .5f;
+        origin.y += (h - rh) * .5f;
+    }
+    const bool editing = !playing && !simulating && !writer;
+    if (!writer && (rw != viewWidth || rh != viewHeight || repaint)) {
+        viewWidth = rw;
+        viewHeight = rh;
+        drawViewport(rw, rh);
+    }
+    auto dl = I::GetWindowDrawList();
+    ImVec2 end = {origin.x + rw, origin.y + rh};
+    // A failed frame may leave a stale or partially allocated color and ID buffer.
+    if (!viewportError.empty() && !writer) {
+        retryPanel(origin, rw, rh);
+        if (!wideView && film) {
+            I::SetCursorPos({12, I::GetWindowHeight() - 150});
+            timeline();
+        }
+        return;
+    }
+    if (renderer.view())
+        dl->AddImage((ImTextureID)renderer.view(), origin, end);
+    // Reserve a strip above the navigation area for the tools.
+    float shelf = film || !editing ? 0 : 52;
+    if (editing && !film) {
+        I::SetCursorScreenPos({origin.x + 12, origin.y + 12});
+        auto symbol = [&](const char* code, const char* title, bool active) {
+            I::PushFont(symbols, 15);
+            auto yes = button(code, 32, active ? 1 : 3, 32);
+            I::PopFont();
+            hint(title);
+            return yes;
+        };
+        const char* modes[] = {"\uE7C9", "\uE759", "\uE7AD"};
+        const char* tips[] = {"Select  •  Q", "Move in view plane  •  W", "Rotate  •  E"};
+        for (int i = 0; i < 3; i++) {
+            if (i)
+                I::SameLine(0, 3);
+            if (symbol(modes[i], tips[i], i == tool))
+                tool = i;
+        }
+        I::SameLine(0, 3);
+        if (vectorTool("##scale", ToolGlyph::Scale, "Scale  •  R", tool == 3))
+            tool = 3;
+        auto corner = I::GetItemRectMax();
+        dl->AddLine({corner.x + 8, corner.y - 26}, {corner.x + 8, corner.y - 6}, ink(muted, .38f));
+        I::SameLine(0, 16);
+        if (symbol("\uE9A6", "Frame selected  •  F", false))
+            focus();
+        I::SameLine(0, 3);
+        if (symbol("\uE80A", "Grid  •  G", grid)) {
+            grid = !grid;
+            repaint = true;
+        }
+        if (w > 365) {
+            I::SameLine(0, 3);
+            if (vectorTool("##snap", ToolGlyph::Snap,
+                           "Snap transforms  •  X   /   Right click for step sizes", snap))
+                snap = !snap;
+            snapOptions();
+        }
+        I::SameLine(w - 44);
+        if (vectorTool("##full", ToolGlyph::Frame,
+                       wideView ? "Restore panels  •  F11" : "Maximize viewport  •  F11", wideView))
+            wideView = !wideView;
+    }
+    if (editing && rh > shelf) {
+        I::SetCursorScreenPos({origin.x, origin.y + shelf});
+        I::InvisibleButton("Viewport", {float(rw), float(rh) - shelf},
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonMiddle |
+                               ImGuiButtonFlags_MouseButtonRight);
+        const bool hover = I::IsItemHovered(), active = I::IsItemActive(), released = I::IsItemDeactivated();
+        auto& io = I::GetIO();
+        auto& c = film ? motion.camera : scene.camera;
+        auto mouse = io.MousePos, d = io.MouseDelta;
+        float u = (mouse.x - origin.x) / rw, v = (mouse.y - origin.y) / rh;
+        bool flat = scene.dimension == Dimension::Flat;
+        auto offset = as(c.position) - as(c.target);
+        float distance = std::max(.001f, length(offset));
+        auto forward = -offset / distance;
+        if (length(forward) < .001f)
+            forward = XMVectorSet(0, 0, 1, 0);
+        auto vertical =
+            std::abs(XMVectorGetY(forward)) > .999f ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(0, 1, 0, 0);
+        auto side = XMVector3Normalize(XMVector3Cross(vertical, forward));
+        auto up = XMVector3Cross(forward, side);
+        float span = flat ? c.span : distance * 2 * std::tan(c.fov * rad * .5f);
+        auto delta = (side * d.x - up * d.y) * (span / rh);
+        auto project = [&](Vec3 point, ImVec2& out) {
+            auto rel = as(point) - as(c.position);
+            float depth = dot(rel, forward);
+            if (depth < .025f || depth > 4000.f)
+                return false;
+            float units = span / rh * (flat ? 1 : depth / distance);
+            out = {origin.x + .5f * rw + dot(rel, side) / units, origin.y + .5f * rh - dot(rel, up) / units};
+            return true;
+        };
+        int hit = -1;
+        float units = span / rh;
+        ImVec2 pivotPixel{}, axes[3]{};
+        int colors[] = {0xf6778d, 0x8bddaf, 0x87bcfa};
+        Vec3 pivot{};
+        size_t editable = 0;
+        dl->PushClipRect({origin.x, origin.y + shelf}, end, true);
+        // Light-only entities have no ID-buffer geometry. Draw editor-only
+        // pick targets, with a projected cone for the selected spot axis.
+        uint32_t lightHit = 0;
+        if (!film) {
+            float best = 12;
+            for (const auto& e : scene.entities) {
+                if (!e.enabled || !lightOnly(e))
+                    continue;
+                ImVec2 p;
+                if (!project(e.position, p) || p.x < origin.x - 13 || p.y < origin.y + shelf - 13 ||
+                    p.x > end.x + 13 || p.y > end.y + 13)
+                    continue;
+                float d = dist(p, mouse);
+                if (hover && d < best) {
+                    best = d;
+                    lightHit = e.id;
+                }
+                bool selected = chosen.contains(e.id);
+                const auto& t = e.light.color;
+                auto color = I::ColorConvertFloat4ToU32({t.x, t.y, t.z, 1});
+                auto outline = ink(selected ? gold : cream, selected || d < 12 ? 1 : .8f);
+                bool spot = e.light.kind == LightKind::Spot;
+                if (spot && selected) {
+                    auto point = as(e.position);
+                    auto r = e.rotation;
+                    auto rotation = XMMatrixRotationRollPitchYaw(r.x * rad, r.y * rad, r.z * rad);
+                    float length = std::min(e.light.range, 2.2f);
+                    float radius = length * std::tan(std::clamp(e.light.outer, 1.f, 80.f) * rad);
+                    ImVec2 last{};
+                    bool prev = false;
+                    for (int i = 0; i <= 32; ++i) {
+                        float t = XM_2PI * i / 32;
+                        auto cone = XMVectorSet(radius * std::cos(t), radius * std::sin(t), length, 0);
+                        ImVec2 b;
+                        bool visible = project(v3(point + XMVector3TransformNormal(cone, rotation)), b);
+                        if (visible && prev)
+                            dl->AddLine(last, b, ink(gold, .57f));
+                        if (visible && i < 32 && i % 8 == 0)
+                            dl->AddLine(p, b, ink(gold, .52f));
+                        if (visible)
+                            last = b;
+                        prev = visible;
+                    }
+                }
+                dl->AddCircleFilled(p, 12, ink(field, .86f), 20);
+                if (spot) {
+                    dl->AddTriangle({p.x, p.y - 7}, {p.x - 7, p.y + 5}, {p.x + 7, p.y + 5}, outline, 1.4f);
+                } else {
+                    for (int i = 0; i < 8; ++i) {
+                        float t = XM_2PI * i / 8, x = std::cos(t), y = std::sin(t);
+                        dl->AddLine({p.x + x * 6, p.y + y * 6}, {p.x + x * 9, p.y + y * 9}, outline, 1.4f);
+                    }
+                }
+                dl->AddCircleFilled(p, 3.5f, color, 14);
+                if (selected || d < 12)
+                    dl->AddCircle(p, 12, outline, 24, 1.3f);
+            }
+        }
+        if (!film && selection && (tool || chosen.size() > 1)) {
+            double sum[3]{};
+            size_t shown = 0;
+            for (const auto& e : scene.entities) {
+                if (!chosen.contains(e.id))
+                    continue;
+                if (e.enabled && chosen.size() > 1 && shown < 256) {
+                    ImVec2 p;
+                    if (project(e.position, p) && p.x >= origin.x && p.x <= end.x &&
+                        p.y >= origin.y + shelf && p.y <= end.y) {
+                        dl->AddCircle(p, 5, ink(bg, .9f), 16, 3.f);
+                        dl->AddCircle(p, 5, ink(e.locked ? muted : gold), 16, 1.3f);
+                        ++shown;
+                    }
+                }
+                if (e.locked)
+                    continue;
+                ++editable;
+                for (int i = 0; i < 3; ++i)
+                    sum[i] += e.position[i];
+            }
+            if (editable)
+                for (int i = 0; i < 3; ++i)
+                    pivot[i] = float(sum[i] / editable);
+        }
+        if (editable && tool && project(pivot, pivotPixel)) {
+            auto rel = as(pivot) - as(c.position);
+            float depth = dot(rel, forward);
+            units = span / rh * (flat ? 1 : depth / distance);
+            float dx = dot(rel, side), dy = dot(rel, up);
+            for (int i = 0; i < 3; ++i) {
+                float dz = flat ? 0 : v3(forward)[i] / depth;
+                axes[i] = {v3(side)[i] - dx * dz, -v3(up)[i] + dy * dz};
+            }
+            auto p = pivotPixel;
+            float best = 7.f;
+            bool central = hover && dist(p, mouse) < 9;
+            auto candidate = [&](int i, float d) {
+                if (!central && hover && d < best) {
+                    hit = i;
+                    best = d;
+                }
+            };
+            constexpr int segments = 56;
+            ImVec2 circles[3][segments + 1]{};
+            for (int i = 0; i < 3; ++i) {
+                if (tool == 2) {
+                    if (flat && i != 2)
+                        continue;
+                    auto a = axes[(i + 1) % 3], b = axes[(i + 2) % 3];
+                    for (int j = 0; j <= segments; ++j) {
+                        float theta = 2 * XM_PI * j / segments;
+                        auto& q = circles[i][j];
+                        q = {p.x + 62 * (a.x * std::cos(theta) + b.x * std::sin(theta)),
+                             p.y + 62 * (a.y * std::cos(theta) + b.y * std::sin(theta))};
+                        if (j)
+                            candidate(i, segmentDistance(mouse, circles[i][j - 1], q));
+                    }
+                } else {
+                    if (flat && i == 2)
+                        continue;
+                    auto a = axes[i];
+                    float m = std::hypot(a.x, a.y);
+                    if (m < .1f)
+                        continue;
+                    ImVec2 q{p.x + a.x * 70 / m, p.y + a.y * 70 / m};
+                    candidate(i, segmentDistance(mouse, p, q));
+                    if (dist(mouse, q) < 10)
+                        candidate(i, 0);
+                }
+            }
+            if (central)
+                hit = 3;
+            for (int i = 0; i < 3; ++i) {
+                auto col = ink((drag.mode ? drag.axis : hit) == i ? gold : colors[i]);
+                ImVec2 q;
+                if (tool == 2) {
+                    if (flat && i != 2)
+                        continue;
+                    dl->AddPolyline(circles[i], segments + 1, ink(bg, .65f), 0, 4);
+                    dl->AddPolyline(circles[i], segments + 1, col, 0, 2);
+                    q = circles[i][i == 0 ? 4 : i == 1 ? 36 : 49];
+                    if (dist(p, q) < 17)
+                        continue;
+                } else {
+                    if (flat && i == 2)
+                        continue;
+                    auto a = axes[i];
+                    float m = std::hypot(a.x, a.y);
+                    if (m < .1f)
+                        continue;
+                    q = {p.x + a.x * 70 / m, p.y + a.y * 70 / m};
+                    dl->AddLine(p, q, ink(bg, .6f), 5);
+                    dl->AddLine(p, q, col, 2.5f);
+                }
+                if (tool == 3) {
+                    dl->AddRectFilled({q.x - 9, q.y - 9}, {q.x + 9, q.y + 9}, ink(bg), 2);
+                    dl->AddRect({q.x - 9, q.y - 9}, {q.x + 9, q.y + 9}, col, 2);
+                } else {
+                    dl->AddCircleFilled(q, 10, ink(bg));
+                    dl->AddCircle(q, 10, col);
+                }
+                auto letter = i == 0 ? "X" : i == 1 ? "Y" : "Z";
+                dl->AddText({q.x - 4.5f, q.y - 9}, col, letter);
+            }
+            dl->AddCircleFilled(p, 6, ink(bg));
+            dl->AddCircleFilled(p, 4, ink(hit == 3 ? gold : cream));
+            if (hit >= 0)
+                I::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+        }
+        if (hover && I::IsMouseClicked(0) && !film && !drag.mode) {
+            uint32_t picked = hit < 0 ? lightHit : selection;
+            if (hit < 0 && !lightHit) {
+                try {
+                    picked = renderer.pick(scene, u, v);
+                } catch (const std::exception& e) {
+                    dl->PopClipRect();
+                    viewportFailed(e.what());
+                    return;
+                }
+            }
+            const bool toggle = io.KeyCtrl && hit < 0;
+            const bool append = io.KeyShift && !tool;
+            if (!picked && !tool) {
+                if (!io.KeyCtrl && !append)
+                    select(0);
+                beginTransform(4, -1, mouse);
+                drag.append = io.KeyCtrl || append;
+            } else {
+                if (hit < 0 && (toggle || append || !tool || !chosen.contains(picked))) {
+                    select(picked, toggle || append);
+                    scrollToSelection = selection != 0;
+                }
+                if (!tool && I::IsMouseDoubleClicked(0) && selection)
+                    focus();
+                if (tool && !toggle && selection && picked) {
+                    beginTransform(tool, hit == 3 ? -1 : hit, mouse);
+                    if (drag.mode) {
+                        auto depth = dot(as(drag.pivot) - as(c.position), forward);
+                        drag.units = span / rh * (flat ? 1 : std::max(.025f, depth) / distance);
+                        drag.side = v3(side);
+                        drag.up = v3(up);
+                        drag.center = pivotPixel;
+                        if (drag.axis >= 0 && tool == 2) {
+                            auto a = axes[(hit + 1) % 3], b = axes[(hit + 2) % 3];
+                            drag.ringX = {62 * a.x, 62 * a.y};
+                            drag.ringY = {62 * b.x, 62 * b.y};
+                            if (!ringAngle(mouse, pivotPixel, drag.ringX, drag.ringY, drag.previous))
+                                drag.ringX = {};
+                        } else if (drag.axis >= 0) {
+                            float mag = std::max(.1f, std::hypot(axes[hit].x, axes[hit].y));
+                            drag.direction = {axes[hit].x / mag, axes[hit].y / mag};
+                            drag.units /= mag;
+                        }
+                    }
+                }
+            }
+        }
+        if (hover && io.MouseWheel != 0 && !drag.mode && !active) {
+            float factor = std::exp(-io.MouseWheel * .135f);
+            if (flat) {
+                c.span = std::clamp(c.span * factor, .01f, 10000.f);
+                factor = c.span / span;
+            } else
+                factor = std::clamp(distance * factor, .08f, 3500.f) / distance;
+            // Keep the point under the cursor on the target plane fixed.
+            auto anchor = (side * ((u - .5f) * rw) - up * ((v - .5f) * rh)) * (span / rh);
+            auto target = v3(as(c.target) + anchor * (1 - factor));
+            if (placeCamera(c, target, v3(offset * (flat ? 1 : factor))) || (flat && c.span != span)) {
+                repaint = true;
+                if (!film)
+                    zoomChanged();
+            }
+        }
+        if (active && !drag.mode && (d.x || d.y) && (I::IsMouseDragging(2, 0) || I::IsMouseDragging(1, 0))) {
+            const Camera before = c;
+            bool moved;
+            if (I::IsMouseDragging(2, 0) || flat) {
+                moved = placeCamera(c, v3(as(c.target) - delta), v3(offset));
+            } else {
+                auto v0 = v3(offset);
+                float yaw = std::atan2(v0.x, -v0.z) - d.x * .006f;
+                float pitch = std::clamp(std::asin(std::clamp(v0.y / distance, -1.f, 1.f)) + d.y * .006f,
+                                         -1.54f, 1.54f);
+                auto direction = XMVectorSet(std::sin(yaw) * std::cos(pitch), std::sin(pitch),
+                                             -std::cos(yaw) * std::cos(pitch), 0);
+                moved = placeCamera(c, c.target, v3(direction * distance));
+            }
+            if (moved && !film && !viewMoved) {
+                initialView = before;
+                wasDirty = dirty;
+                viewMoved = dirty = true;
+            }
+            repaint |= moved;
+        }
+        if (drag.mode && (active || released || !io.MouseDown[0])) {
+            bool closing = released || !io.MouseDown[0];
+            if (drag.mode == 4) {
+                ImVec2 a{std::min(mouse.x, drag.start.x), std::min(mouse.y, drag.start.y)};
+                ImVec2 b{std::max(mouse.x, drag.start.x), std::max(mouse.y, drag.start.y)};
+                if (dist(a, b) > 3) {
+                    dl->AddRectFilled(a, b, ink(rose, .1f), 2);
+                    dl->AddRect(a, b, ink(rose), 2);
+                    if (closing) {
+                        if (!drag.append)
+                            select(0);
+                        for (const auto& e : scene.entities) {
+                            ImVec2 p;
+                            if (!e.enabled || !project(e.position, p))
+                                continue;
+                            if (p.x >= std::max(a.x, origin.x) && p.x <= std::min(b.x, end.x) &&
+                                p.y >= std::max(a.y, origin.y + shelf) && p.y <= std::min(b.y, end.y))
+                                chosen.insert(selection = e.id);
+                        }
+                        anchor = selection;
+                        status = std::to_string(chosen.size()) + " selected";
+                        repaint = true;
+                    }
+                }
+            } else if (dist(mouse, drag.start) > 2 || drag.changed) {
+                auto snapped = [&](float value, float step) {
+                    return (snap != io.KeyCtrl) && step > 0 ? std::round(value / step) * step : value;
+                };
+                float dx = mouse.x - drag.start.x, dy = mouse.y - drag.start.y;
+                float along = dx * drag.direction.x + dy * drag.direction.y;
+                auto axis = drag.axis;
+                Vec3 move{}, resize{1, 1, 1};
+                float degrees = 0;
+                char info[128]{};
+                if (drag.mode == 1) {
+                    if (axis >= 0)
+                        move[axis] = along * drag.units;
+                    else if (!flat && io.KeyShift)
+                        move.y = -dy * drag.units;
+                    else
+                        move = v3((as(drag.side) * dx - as(drag.up) * dy) * drag.units);
+                    if (snap != io.KeyCtrl)
+                        for (int i = 0; i < 3; ++i)
+                            if (move[i] != 0)
+                                move[i] = snapped(drag.pivot[i] + move[i], translationSnap) - drag.pivot[i];
+                    std::snprintf(info, sizeof(info), "Move   %.3f    %.3f    %.3f m", move.x, move.y,
+                                  move.z);
+                } else if (drag.mode == 2) {
+                    float angle;
+                    if (axis >= 0 && ringAngle(mouse, drag.center, drag.ringX, drag.ringY, angle)) {
+                        drag.angle += std::remainder(angle - drag.previous, 2 * XM_PI);
+                        drag.previous = angle;
+                        degrees = drag.angle / rad;
+                    } else
+                        degrees = dx * .7f;
+                    degrees = snapped(degrees, angleSnap);
+                    std::snprintf(info, sizeof(info), "Rotate   %.1f°", degrees);
+                } else {
+                    float factor = std::exp(std::clamp((axis >= 0 ? along : dx - dy) * .01f, -9.f, 9.f));
+                    factor = std::max(.0001f, 1.f + snapped(factor - 1.f, scaleSnap));
+                    if (axis >= 0)
+                        resize[axis] = factor;
+                    else
+                        resize = {factor, factor, flat ? 1.f : factor};
+                    std::snprintf(info, sizeof(info), "Scale   %.3f ×", factor);
+                }
+                applyTransform(move, degrees, resize);
+                auto a = ImVec2{origin.x + 14, end.y - 51};
+                dl->AddRectFilled({a.x - 5, a.y - 2}, {a.x + I::CalcTextSize(info).x + 7, a.y + 19},
+                                  ink(field, .9f), 3);
+                dl->AddText(a, ink(gold), info);
+            }
+            if (closing)
+                endTransform();
+        }
+        dl->PopClipRect();
+        if (viewMoved && released) {
+            commit("Camera moved");
+            viewMoved = false;
+        }
+        if (!film && rh > 160) {
+            auto text = flat ? "Right drag to pan    /    Wheel to zoom"
+                             : "Right drag to orbit    /    Middle drag to pan    /    Wheel to zoom";
+            I::PushFont(ui, 15);
+            if (I::CalcTextSize(text).x < rw - 36)
+                dl->AddText({origin.x + 15, end.y - 28}, ink(cream, .78f), text);
+            I::PopFont();
+        }
+    }
+    if (simulating) {
+        char data[128];
+        std::snprintf(data, sizeof(data), "%s    %.2f s    /    %zu contacts",
+                      paused ? "Paused" : "Simulating", runtime.time(), runtime.contactCount());
+        dl->AddText({origin.x + 15, origin.y + 13}, ink(gold), data);
+        dl->AddRect(origin, end, ink(rose), 0, 0, 2);
+    }
+    if (!renderer.warning().empty()) {
+        dl->AddText({origin.x + 15, origin.y + 64}, ink(rose), renderer.warning().c_str(), nullptr);
+    }
+    if (!wideView && film) {
+        I::SetCursorPos({12, I::GetWindowHeight() - 150});
+        timeline();
+    }
+}
+
+void Studio::timeline() {
+    auto* selected = find(scene, selection);
+    auto track = [&](auto f) {
+        if (selected)
+            f(selected->keys);
+        else
+            f(scene.keys);
+    };
+    float w = I::GetWindowWidth();
+    I::BeginDisabled(simulating || writer);
+    if (button(playing ? "Pause" : "Play", 62, 1, 28))
+        toggleMovie();
+    I::BeginDisabled(playing);
+    I::SameLine();
+    if (button("|<", 32, 3, 28))
+        seek(0);
+    I::SameLine();
+    I::SetNextItemWidth(76);
+    float t = time;
+    if (I::DragFloat("##seconds", &t, .01f, 0, scene.duration, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+        seek(t);
+    I::SameLine();
+    I::BeginDisabled(selected && selected->locked);
+    if (button("+ Key", 57, 3, 28))
+        key(false);
+    I::SameLine();
+    if (button("Cut", 43, 3, 28))
+        key(true);
+    I::EndDisabled();
+    I::SameLine();
+    if (button("Audio", 59, 3, 28))
+        import(choose(false, audioFilter));
+    if (w > 490) {
+        I::SameLine();
+        I::BeginDisabled(selected && selected->locked);
+        if (button("Delete key", 87, 0, 28))
+            deleteKey();
+        hint("Remove the closest key within 25 ms of the playhead  •  Delete");
+        I::EndDisabled();
+    }
+    auto p = I::GetCursorScreenPos();
+    auto dl = I::GetWindowDrawList();
+    float start = p.x + 67, len = w - 100;
+    I::PushFont(ui, 13);
+    dl->AddText({p.x, p.y + 26}, ink(muted), selected ? "Object" : "Camera");
+    dl->AddText({p.x, p.y + 59}, ink(muted), "Audio");
+    dl->AddRectFilled({start, p.y + 20}, {start + len, p.y + 49}, ink(field), 4);
+    dl->AddRectFilled({start, p.y + 53}, {start + len, p.y + 82}, ink(field), 4);
+    for (int i = 0; i <= 8; i++) {
+        float x = start + i * len / 8;
+        char s[32];
+        std::snprintf(s, sizeof(s), "%.1f", scene.duration * i / 8);
+        dl->AddText({x - I::CalcTextSize(s).x / 2, p.y}, ink(muted), s);
+        dl->AddLine({x, p.y + 19}, {x, p.y + 82}, ink(edge));
+    }
+    auto x = [&](float t) { return start + std::clamp(t / scene.duration, 0.f, 1.f) * len; };
+    track([&](auto& keys) {
+        for (auto& key : keys) {
+            float a = x(key.time);
+            dl->AddQuadFilled({a, p.y + 27}, {a + 6, p.y + 34}, {a, p.y + 41}, {a - 6, p.y + 34},
+                              ink(key.cut ? rose : gold));
+        }
+    });
+    for (auto& clip : scene.audio) {
+        if (clip.start >= scene.duration)
+            continue;
+        dl->AddRectFilled({x(clip.start), p.y + 55}, {x(clip.start + clip.duration), p.y + 80},
+                          ink(0x34635e, .82f), 3);
+        dl->PushClipRect({x(clip.start), p.y + 55}, {x(clip.start + clip.duration), p.y + 80}, true);
+        dl->AddText({x(clip.start) + 5, p.y + 60}, ink(cream),
+                    utf8(fs::path(wide(clip.path)).filename().wstring()).c_str());
+        dl->PopClipRect();
+    }
+    dl->AddLine({x(time), p.y + 15}, {x(time), p.y + 86}, ink(rose), 2);
+    I::PopFont();
+    I::SetCursorScreenPos({start - 6, p.y});
+    I::InvisibleButton("Scrub", {len + 12, 88});
+    if (I::IsItemActive()) {
+        auto m = I::GetMousePos();
+        float value = (m.x - start) * scene.duration / len;
+        if (m.y - p.y < 52) {
+            float best = 6;
+            track([&](auto& keys) {
+                for (auto& k : keys) {
+                    float distance = std::abs(x(k.time) - m.x);
+                    if (distance < best) {
+                        value = k.time;
+                        best = distance;
+                    }
+                }
+            });
+        }
+        seek(value);
+    }
+    I::EndDisabled();
+    I::EndDisabled();
+}
+
+void Studio::frame(double dt) {
+    if (!pendingPNG.empty())
+        exportPNG();
+    actions();
+    if (simulating && !paused) {
+        int ticks = runtime.advance(preview, dt);
+        repaint |= ticks > 0;
+    } else if (playing) {
+        seek(float(I::GetTime() - playStart));
+        if (time >= scene.duration)
+            endPlay();
+    }
+    if (writer)
+        exportFrame();
+    auto size = I::GetIO().DisplaySize;
+    float w = size.x, h = size.y;
+    if (w < 2 || h < 2)
+        return;
+    float left = std::clamp(w * .177f, 194.f, 305.f), right = std::clamp(w * .217f, 253.f, 354.f);
+    auto centerW = w - left - right - 2;
+    if (!wideView) {
+        box("Header", 0, 0, w, bar, 0x19171d);
+        header(w);
+        I::End();
+        bool lock = simulating || playing || writer;
+        box("Hierarchy", 0, bar + 1, left, h - bar - foot - 2);
+        I::BeginDisabled(lock);
+        sidebar(left);
+        I::EndDisabled();
+        I::End();
+        box("Properties", w - right, bar + 1, right, h - bar - foot - 2, panel, true);
+        I::BeginDisabled(lock);
+        inspector();
+        I::EndDisabled();
+        I::End();
+        box("Footer", 0, h - foot, w, foot, 0x18161c);
+        I::SetCursorPos({16, 6});
+        I::PushFont(ui, 15);
+        I::PushClipRect({0, h - foot}, {w - 516, h}, true);
+        txt(dirty ? gold : success, dirty ? "Modified" : "Ready");
+        I::SameLine(0, 18);
+        I::Text("%s%s", scene.name.c_str(), dirty ? " *" : "");
+        I::SameLine(0, 20);
+        txt(muted, status.c_str());
+        I::PopClipRect();
+        I::SetCursorPos({w - 502, 6});
+        if (viewportError.empty()) {
+            auto stats = renderer.stats();
+            I::TextDisabled("%u visible   /   %u draws   /   %llu tris   /   %d x %d   /   %d Hz physics",
+                            stats.visible, stats.draws, stats.triangles, stats.width, stats.height,
+                            scene.physics.hz);
+        } else
+            txt(rose, "Viewport unavailable");
+        I::PopFont();
+        I::End();
+    }
+    I::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
+    box("Viewport", wideView ? 0 : left + 1, wideView ? 0 : bar + 1, wideView ? w : centerW,
+        wideView ? h : h - bar - foot - 2, bg);
+    screen();
+    I::End();
+    I::PopStyleVar();
+    modals();
+}
+} // namespace meridian

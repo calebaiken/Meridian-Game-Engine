@@ -1,0 +1,129 @@
+#pragma once
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <vector>
+
+namespace meridian {
+struct Vec3 {
+    float x = 0, y = 0, z = 0;
+    float& operator[](int i) { return i == 0 ? x : i == 1 ? y : z; }
+    const float& operator[](int i) const { return i == 0 ? x : i == 1 ? y : z; }
+};
+enum class Dimension { Flat, Layered, Space };
+enum class Style { Pixel16, Pixel32, Clean, Cartoon, Realistic, Cinematic };
+enum class Shape { Box, Sphere, Cylinder, Plane, Sprite, Model };
+enum class Body { None, Static, Dynamic, Kinematic };
+enum class Collider { Box, Sphere };
+enum class LightKind { Off, Point, Spot };
+enum class Alpha { Opaque, Mask, Blend };
+struct Light {
+    LightKind kind = LightKind::Off;
+    Vec3 color{1, .92f, .82f};
+    float intensity = 12, range = 8, radius = .06f;
+    float inner = 22, outer = 35; // half angles in degrees, spot axis is local +Z
+    bool shadows = true, hideMesh = true;
+};
+struct SurfaceMaterial {
+    uint32_t id = 0;
+    std::string name = "Material";
+    std::string albedo, normal, orm, emissive;
+    float uScale = 1, vScale = 1, normalScale = 1, occlusion = 1;
+    float opacity = 1, cutoff = .5f, glow = 1;
+    Vec3 glowColor{1, 1, 1};
+    Alpha alpha = Alpha::Opaque;
+    bool unlit = false;
+};
+struct TransformKey {
+    float time = 0;
+    Vec3 position{}, rotation{}, size{1, 1, 1};
+    bool cut = false;
+};
+struct Animation {
+    int clip = -1; // -1 keeps the imported rest pose.
+    float speed = 1, offset = 0;
+    bool loop = true;
+};
+struct Entity {
+    uint32_t id = 0;
+    std::string name = "Entity", path;
+    Shape shape = Shape::Box;
+    Vec3 position{}, rotation{}, size{1, 1, 1}, velocity{};
+    Vec3 color{0.76f, 0.42f, 0.48f};
+    float roughness = 0.45f, metallic = 0.1f, emission = 0;
+    Body body = Body::None;
+    Collider collider = Collider::Box;
+    float mass = 1, friction = 0.5f, restitution = 0.15f;
+    bool rotateBody = false;
+    Vec3 angularVelocity{}; // world degrees per second, Z only in 2D and 2.5D
+    bool enabled = true;
+    bool locked = false; // editing guard, does not disable rendering or simulation
+    int segments = 32;
+    std::vector<TransformKey> keys;
+    Animation animation;
+    Light light;
+    uint32_t material = 0; // zero keeps the primitive or imported surface
+    bool castShadow = true;
+};
+struct Camera {
+    Vec3 position{6, 4.5f, -9}, target{0, 0, 0};
+    float fov = 48, span = 10;
+};
+struct Environment {
+    Vec3 sun{-0.6f, 0.85f, -0.45f}, background{0.145f, 0.144f, 0.18f};
+    float intensity = 3.0f, ambient = 0.45f, exposure = 1;
+    bool shadows = true;
+    Vec3 sunColor{1, .964f, .916f};
+    float bloom = 0, threshold = 1, fog = 0;
+    Vec3 fogColor{.53f, .61f, .72f};
+};
+struct PhysicsSettings {
+    Vec3 gravity{0, -9.81f, 0};
+    float damping = 0.01f;
+    int hz = 120, iterations = 6;
+    float angularDamping = 0.01f;
+    int maxSubsteps = 16;
+    bool continuous = false;
+};
+struct AudioClip {
+    std::string path;
+    float start = 0, trim = 0, duration = 1, gain = 1;
+};
+struct Keyframe {
+    float time = 0;
+    Camera camera;
+    bool cut = false;
+};
+struct Scene {
+    std::string name = "Untitled";
+    Dimension dimension = Dimension::Space;
+    Style style = Style::Realistic;
+    Camera camera;
+    Environment environment;
+    PhysicsSettings physics;
+    std::vector<Entity> entities;
+    float duration = 8;
+    std::vector<Keyframe> keys;
+    std::vector<AudioClip> audio;
+    float renderScale = 1;
+    std::vector<SurfaceMaterial> materials;
+    double sampleTime = 0; // Transient playback clock in seconds. Never saved.
+};
+Camera defaultCamera(Dimension);
+Camera sampleCamera(const Scene&, float time);
+void setKey(Scene&, float time, const Camera&, bool cut = false);
+void setTransformKey(Entity&, float time, bool cut = false);
+void sampleTransforms(Scene&, float time);
+void validate(const Scene&);
+void resolveAssets(Scene&, const std::string& sceneFile);
+bool referencesAsset(const Scene&, const std::string& path);
+Scene loadScene(const std::string& path);
+inline constexpr std::size_t maxSceneBytes = 128u << 20;
+// Disk documents omit entity defaults. serializeScene keeps every JSON Patch path.
+void saveScene(const Scene&, const std::string& path, bool replace = true,
+               std::size_t byteBudget = maxSceneBytes);
+std::string serializeScene(const Scene&);
+Scene parseScene(const std::string& json);
+Entity* find(Scene&, uint32_t id);
+uint32_t nextId(const Scene&);
+} // namespace meridian
