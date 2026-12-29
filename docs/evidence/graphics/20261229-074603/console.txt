@@ -1,0 +1,25 @@
+test-qa-shading.exe
+D3D11 shading on hardware
+  378 probes at fixed size, 0 tinted, 0 wrong palette bin, 0 code mismatches
+PASS Same-size retro boundaries including readback 136.046 ms
+  Tilted receiver 0 changed of 207368, smallest contact drop 86
+PASS Tilted receiver and near contact including readback 387.416 ms
+  Pixel16 card mismatch 0, unequal retro blocks 0, contact drops 51 51 51
+  Pixel32 card mismatch 0, unequal retro blocks 0, contact drops 48 48 48
+  Realistic card mismatch 0, contact drops 81 79 80
+  Cinematic card mismatch 0, contact drops 78 73 80
+PASS Studio calibration including readback 1018.4 ms
+439 shading assertions passed, 0 cases failed
+test-qa-shading.exe --warp
+D3D11 shading on WARP
+  378 probes at fixed size, 0 tinted, 0 wrong palette bin, 0 code mismatches
+PASS Same-size retro boundaries including readback 549.316 ms
+  Tilted receiver 0 changed of 207368, smallest contact drop 86
+PASS Tilted receiver and near contact including readback 1326.81 ms
+  Pixel16 card mismatch 0, unequal retro blocks 0, contact drops 51 51 51
+  Pixel32 card mismatch 0, unequal retro blocks 0, contact drops 48 48 48
+  Realistic card mismatch 0, contact drops 81 79 80
+  Cinematic card mismatch 0, contact drops 78 73 80
+PASS Studio calibration including readback 3871.48 ms
+439 shading assertions passed, 0 cases failed
+2 runs, 0 nonzero exits

@@ -263,4 +263,165 @@ inline double impactTime(const State& a, const State& b, int dim, double dt) {
     });
     return crossing && gap > contactSlop ? enter : miss;
 }
+
+// Rotating boxes require a changing separating plane. The analytic sweeps
+// above are still used for all pure translations, including spinning balls.
+struct PlaneGap {
+    V n;
+    double gap = -miss;
+};
+
+inline PlaneGap separatingPlane(const State& a, const State& b, int dim) {
+    if (!a.round && !b.round) {
+        PlaneGap best;
+        const V delta = b.position - a.position;
+        axes(a, b, dim, [&](V n, int, int) {
+            const double d = dot(n, delta);
+            const double gap = std::abs(d) - a.radius(n, dim) - b.radius(n, dim);
+            if (gap > best.gap)
+                best = {n * sign(d), gap};
+            return true;
+        });
+        return best;
+    }
+    const State& box = a.round ? b : a;
+    const State& ball = a.round ? a : b;
+    const V local = box.basis.local(ball.position - box.position);
+    V d;
+    for (int i = 0; i < dim; ++i)
+        d[i] = local[i] - std::clamp(local[i], -box.half[i], box.half[i]);
+    const double distance = length(d);
+    V n = distance > 0 ? box.basis.world(d * (1 / distance)) : axis(0);
+    return {a.round ? -n : n, distance - ball.half.x};
+}
+
+struct SpinArc {
+    double radius, speed;
+    bool steady;
+    SpinArc(const State& s, int dim)
+        : radius(s.round ? s.half.x : length(s.half)), speed(s.turningBox() ? length(s.omega) : 0),
+          steady(!speed || s.constantSpin(dim)) {}
+};
+
+// Consider a separating axis n(t) rotating with fixed angular velocity frame.
+// A fixed world plane works well far from grazing. Following a box plane gives
+// a much sharper bound close to the hinge, where the tip speed is misleading.
+inline double safeAdvance(const State& a, const State& b, const SpinArc& aa, const SpinArc& ab,
+                          PlaneGap plane, int dim, V frame, double remaining, bool leaving = false) {
+    const V d = b.position - a.position, v = b.velocity - a.velocity;
+    const V n = plane.n, dn = cross(frame, n);
+    const double frameSpeed = length(frame), normalSpeed = length(dn);
+    double closing = -dot(v, n) - dot(d, dn);
+    double curvature = 0;
+    if (normalSpeed > 0)
+        curvature =
+            normalSpeed * (frameSpeed * std::max(length(d), length(d + v * remaining)) + 2 * length(v));
+    // For a vertex u, the projected derivative is
+    // ((frame - omega) x n) . u. Bound its second derivative uniformly
+    // over all vertices. For precession use a first-order speed bound.
+    auto derivative = [&](const State& s, const SpinArc& arc) {
+        if (s.round)
+            return V{};
+        if (!arc.steady) {
+            closing += arc.radius * (3 * arc.speed + normalSpeed);
+            return V{};
+        }
+        const V relative = frame - s.omega;
+        const V q = cross(relative, n);
+        // Both axes can turn in world space. The initial q is constant only
+        // when the separating normal stays fixed.
+        curvature += arc.radius *
+                     (normalSpeed > 0 ? length(relative) * (normalSpeed + arc.speed) : arc.speed * length(q));
+        return q;
+    };
+    const V qa = derivative(a, aa), qb = derivative(b, ab);
+    const double gap = plane.gap - 1e-10;
+    const double h =
+        !leaving && curvature > 0 ? std::min(remaining, std::sqrt(2 * gap / curvature)) : remaining;
+    auto growth = [&](const State& s, V q) {
+        return norm2(q) > 0 ? s.radius(n + q * h, dim) - s.radius(n, dim) : 0.;
+    };
+    // The largest linearized projection is convex even when the supporting
+    // corner changes. Its chord on [0,h], plus the curvature remainder,
+    // therefore bounds the entire interval, not just its endpoints.
+    const double closure = closing * h + growth(a, qa) + growth(b, qb) + .5 * curvature * h * h;
+    if (leaving)
+        return gap - closure > contactSlop ? h : 0;
+    return closure > gap ? h * (gap / closure) : h;
+}
+
+struct AngularResult {
+    double time = miss; // First verified contact or last safe time on exhaustion.
+    bool limited = false;
+};
+
+inline State poseAt(State a, double t, int dim) {
+    a.position += a.velocity * t;
+    if (!a.round)
+        a.driftSpin(t, dim);
+    return a;
+}
+
+inline AngularResult angularImpact(const State& initialA, const State& initialB, int dim, double dt) {
+    const SpinArc aa(initialA, dim), ab(initialB, dim);
+    const V d = initialB.position - initialA.position, v = initialB.velocity - initialA.velocity;
+    const double vv = norm2(v), r = aa.radius + ab.radius + contactSlop;
+    const double closest = vv > 0 ? std::clamp(-dot(d, v) / vv, 0., dt) : 0;
+    if (norm2(d + v * closest) > r * r)
+        return {};
+    // With fixed centers and one constant spin, a full turn exhausts every
+    // relative pose even if the configured tick spans many revolutions.
+    if (vv == 0 && aa.steady && ab.steady && ((aa.speed == 0) != (ab.speed == 0)))
+        dt = std::min(dt, 2 * std::numbers::pi / (aa.speed + ab.speed));
+    double t = 0;
+    State a = initialA, b = initialB;
+    for (int iteration = 0; iteration < 96; ++iteration) {
+        const PlaneGap plane = separatingPlane(a, b, dim);
+        const bool leaving = t == 0 && plane.gap <= contactSlop;
+        double remaining = dt - t;
+        if (leaving) {
+            // An observed trigger is already accounted for this tick. A
+            // separating solid can strike the same face again after it turns.
+            if (a.sensor || b.sensor || (!a.invMass && !b.invMass))
+                return {};
+            Patch patch;
+            if (!manifold(a, b, dim, patch))
+                return {0, true};
+            double opening = miss;
+            for (int k = 0; k < patch.count; ++k) {
+                const auto p = patch.points[k];
+                const V velocity = b.speedAt(p - b.position) - a.speedAt(p - a.position);
+                opening = std::min(opening, dot(velocity, patch.normal));
+            }
+            if (!(opening > 0))
+                return {};
+            // Estimate a short time to clear the contact tolerance. Only
+            // step there when a separating-plane bound certifies the gap.
+            remaining = std::min(remaining, (4 * contactSlop + std::max(0., -plane.gap)) / opening);
+        } else if (plane.gap <= 1e-8) {
+            Patch checked;
+            if (manifold(a, b, dim, checked))
+                return {t, false};
+            return {t, true};
+        }
+        auto advance = [&](V frame) {
+            return safeAdvance(a, b, aa, ab, plane, dim, frame, remaining, leaving);
+        };
+        double step = advance({});
+        if (step < remaining && aa.speed && aa.steady)
+            step = std::max(step, advance(a.omega));
+        if (step < remaining && ab.speed && ab.steady)
+            step = std::max(step, advance(b.omega));
+        if (step >= dt - t || (leaving && step == 0))
+            return {};
+        if (!(t + step > t))
+            return {t, true};
+        t += step;
+        a = poseAt(initialA, t, dim);
+        b = poseAt(initialB, t, dim);
+        if (a.spinLimit || b.spinLimit)
+            return {t, true};
+    }
+    return {t, true};
+}
 } // namespace meridian::dynamics

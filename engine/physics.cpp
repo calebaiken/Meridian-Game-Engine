@@ -18,6 +18,9 @@ double period(const Scene& scene) {
 bool active(const Entity& e) {
     return e.enabled && e.body != Body::None;
 }
+bool earlierPair(const Contact& a, const Contact& b) {
+    return a.a < b.a || (a.a == b.a && a.b < b.b);
+}
 Vec3 plane(Vec3 v, int dim) {
     if (dim == 2)
         v.z = 0;
@@ -120,6 +123,15 @@ bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, boo
     for (int i = 0; i < dim; ++i) {
         if (std::abs(delta[i]) > a.half[i] + b.half[i] + epsilon)
             return false;
+    }
+    if (!collisionAllowed(ea, eb))
+        return false;
+    if (ea.sensor || eb.sensor) {
+        // Observing a pair never anchors an object or requests another pass.
+        if (firstPass)
+            if (auto contact = overlap(ea, eb, dim))
+                contacts.push_back(*contact);
+        return false;
     }
 
     Surface hit;
@@ -289,8 +301,9 @@ void Physics::step(Scene& scene) {
     stats = {};
     proxies_.clear();
     const int dim = dimensions(scene);
-    if (scene.physics.continuous || std::any_of(scene.entities.begin(), scene.entities.end(),
-                                                [](const Entity& e) { return e.rotateBody && active(e); })) {
+    if (scene.physics.continuous ||
+        std::any_of(scene.entities.begin(), scene.entities.end(),
+                    [](const Entity& e) { return e.rotateBody && !e.sensor && active(e); })) {
         rigidStep(scene, dim, period(scene));
         finishContacts();
         return;
@@ -301,20 +314,27 @@ void Physics::step(Scene& scene) {
     const float drag = std::exp(-std::max(0.0f, scene.physics.damping) * dt);
     Vec3 lo{}, hi{};
     int substeps = 1;
+    bool haveSolid = false;
     for (auto& e : scene.entities) {
         if (!active(e))
             continue;
         const Vec3 half = halfSize(e, dim);
         const bool dynamic = e.body == Body::Dynamic;
-        if (proxies_.empty())
+        if (!haveSolid && !e.sensor) {
             lo = hi = e.position;
+            haveSolid = true;
+        }
         for (int i = 0; i < dim; ++i) {
+            if (dynamic)
+                e.velocity[i] = (e.velocity[i] + scene.physics.gravity[i] * dt) * drag;
+            // Sensors follow the solid world's time partition. Moving one
+            // must not change the broad-phase axis or substep count.
+            if (e.sensor)
+                continue;
             lo[i] = std::min(lo[i], e.position[i]);
             hi[i] = std::max(hi[i], e.position[i]);
             if (e.body == Body::Static)
                 continue;
-            if (dynamic)
-                e.velocity[i] = (e.velocity[i] + scene.physics.gravity[i] * dt) * drag;
             const float travel = std::abs(e.velocity[i]) * dt / std::max(0.9f * half[i], epsilon);
             stats.substepLimit |= travel > maxSubsteps;
             substeps = std::max(substeps, static_cast<int>(std::ceil(std::min(travel, float(maxSubsteps)))));
@@ -332,6 +352,17 @@ void Physics::step(Scene& scene) {
             p.support = {};
             if (p.entity->body != Body::Static) {
                 add(p.entity->position, plane(p.entity->velocity, dim), dt / float(substeps));
+            }
+            if (p.entity->sensor && p.entity->rotateBody) {
+                // A rotated trigger alone need not switch the rest of the
+                // scene to the rigid solver. Integrate its independent spin.
+                dynamics::State a(*p.entity, 0, dim);
+                if (a.invMass && !s)
+                    a.omega = a.omega * std::exp(-std::max(0.f, scene.physics.angularDamping) * double(dt));
+                a.driftSpin(double(dt) / substeps, dim);
+                a.commit(*p.entity, dim);
+                p.half = a.extent.floats();
+                stats.spinLimit |= a.spinLimit;
             }
         }
         solve(scene.physics, dim, axis, dt);
@@ -360,6 +391,11 @@ void Physics::finishContacts() {
 
 std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction,
                                        float maxDistance) const {
+    return raycast(scene, origin, direction, maxDistance, {});
+}
+
+std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction, float maxDistance,
+                                       QueryFilter filter) const {
     using dynamics::V;
     using dynamics::xyz;
     const int dim = dimensions(scene);
@@ -373,7 +409,7 @@ std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 dir
     std::optional<RayHit> nearest;
     double limit = maxDistance;
     for (const auto& e : scene.entities) {
-        if (!active(e))
+        if (!filter.accepts(e, e.sensor))
             continue;
         const V delta = xyz(origin, dim) - xyz(e.position, dim);
         const V half = xyz(halfSize(e, dim));
@@ -422,8 +458,44 @@ std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 dir
         if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
             continue;
         limit = distance;
-        nearest = RayHit{e.id, (xyz(origin) + ray * distance).floats(), normal.floats(), float(distance)};
+        nearest =
+            RayHit{e.id, (xyz(origin) + ray * distance).floats(), normal.floats(), float(distance), e.sensor};
     }
     return nearest;
+}
+
+std::vector<Contact> Physics::overlaps(const Scene& scene, uint32_t id, QueryFilter filter) const {
+    const auto& entities = scene.entities;
+    const auto subject =
+        std::find_if(entities.begin(), entities.end(), [=](const Entity& e) { return e.id == id; });
+    if (subject == entities.end() || !active(*subject))
+        return {};
+    std::vector<Contact> found;
+    for (const auto& e : entities) {
+        if (e.id == id || !filter.accepts(e, subject->sensor || e.sensor) || !collisionAllowed(*subject, e))
+            continue;
+        if (auto hit = overlap(*subject, e, dimensions(scene)))
+            found.push_back(*hit);
+    }
+    std::sort(found.begin(), found.end(), earlierPair);
+    return found;
+}
+
+std::vector<Contact> Physics::contactsFor(const Scene& scene, uint32_t id, QueryFilter filter) const {
+    if (contacts.empty())
+        return {};
+    // Look up each candidate in the already sorted tick result. Read current
+    // category and mask settings from the scene without retaining pointers.
+    std::vector<Contact> found;
+    for (const auto& e : scene.entities) {
+        if (e.id == id || e.id == filter.ignore)
+            continue;
+        const Contact key{std::min(id, e.id), std::max(id, e.id), {}, 0};
+        auto it = std::lower_bound(contacts.begin(), contacts.end(), key, earlierPair);
+        if (it != contacts.end() && it->a == key.a && it->b == key.b && filter.accepts(e, it->sensor))
+            found.push_back(*it);
+    }
+    std::sort(found.begin(), found.end(), earlierPair);
+    return found;
 }
 } // namespace meridian

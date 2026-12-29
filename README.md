@@ -1,6 +1,6 @@
 # Meridian Game Engine
 
-A small native Windows x64 game engine and desktop scene editor for Caleb Aiken. The editor opens on an empty grid. The engine library, editor and automation executable share the same C++20 scene and physics code. This is an early development build.
+A small native Windows x64 game engine and desktop scene editor. The editor opens on an empty grid. The engine library, editor and automation executable share the same C++20 scene and physics code. This is an early development build.
 
 ## Launch
 
@@ -47,7 +47,9 @@ The default view looks toward positive Z with Y up. Camera motion and object ani
 
 The pixel names describe art presets. Source art still determines the silhouette, palette and texture detail. Changing the preset does not remake a sprite or retopologize a model. The flat projection deliberately bypasses 3D lighting. Its Realistic and High res settings can look identical.
 
-**Scale** multiplies internal width and height from 0.25 to 2. The footer reports actual internal resolution, main-pass draws and triangles. A working-target cap of about 8.39 million pixels limits internal render cost. Output resolution, textures, the shadow map, GPU driver and export staging use additional memory. For fast interaction try High res with scale 0.75, then inspect demanding shots using Cinematic. Frustum checks run separately for the camera and for shadow casters. The editor waits for events when idle.
+[Lighting and materials](docs/lighting.md) covers shared surface maps, point lights, spotlights, Radiance HDR skies, fog and bloom. The [lighting calibration](docs/checks/lighting.meridian) and [neutral studio](docs/checks/studio.meridian) are self-contained optical tests.
+
+**Scale** multiplies internal width and height from 0.25 to 2. The footer reports actual internal resolution, main-pass draws and triangles. The 96 MiB limit for the internal color, depth and ID surfaces permits up to 8,388,608 pixels or 6,291,456 with the equal-precision retro targets. Output resolution, textures, the shadow map, GPU driver and export staging use additional memory. For fast interaction try High res with scale 0.75, then inspect demanding shots using Cinematic. Frustum checks run separately for the camera and for shadow casters. The editor waits for events when idle.
 
 ## Cinematics and sound
 
@@ -61,7 +63,7 @@ Use **Audio** to add a local WAV, MP3, FLAC or M4A export at the playhead. WAV i
 - [Physics](docs/native-physics.md) covers the solver, units and tuning limits.
 - [Automation](docs/automation.md) documents JSON scene creation, inspection, validation, edit operations and deterministic tick counts. Start with `bin\meridian-cli.exe schema`. The CLI has no credential requirement or embedded language model.
 - [Animation](docs/animation.md) and [native media](docs/native-media.md) describe interpolation, audio and frame timing.
-- [Release history](docs/verification.md) records measurements for the 0.1 build. The [editor](docs/qa-workbench.md), [physics](docs/qa-dynamics.md) and [animation](docs/qa-rigging.md) reviews describe subsequent regression tests.
+- [Release history](docs/verification.md) records the 0.1 and 0.2 builds. The [engine study](docs/engine-review.md) documents the scope of the Unreal, Godot and Unity review. The [editor](docs/qa-workbench.md), [physics](docs/qa-dynamics.md) and [animation](docs/qa-rigging.md) reviews describe subsequent regression tests.
 
 ### Build and test
 
@@ -75,4 +77,4 @@ Third-party source is vendored for reproducible offline builds. [Dear ImGui v1.9
 
 The editor, command line and reusable runtime are under active development. This source checkpoint adds GPU instancing, group editing, animated meshes, texture transforms, tangent-space normals, metal and roughness maps, occlusion, emission, transparent surfaces, and frame and movie export. Missing required GLB extensions report errors. Models with compressed geometry need a readable uncompressed fallback.
 
-Local lighting, shared materials, fog and bloom have scene controls in this checkpoint. Their rendering paths are under construction. The 0.1 portable archive predates these changes. The project contains engineering fixtures and opens with a blank scene. Production asset streaming, virtualized geometry, dynamic global illumination, offline path tracing and standalone game packaging remain open work. Cinematic image quality depends on the source assets, camera and lighting. No parity with UE5 has been demonstrated.
+Version 0.2 adds shared materials, local lights with independent shadow culling, HDR environment filtering, camera fog, optional linear bloom, collision filtering, sensors and angular sweeps. Its five portable files total 1,985,177 bytes. [Release checks](docs/verification.md) distinguish measured features from pending acceptance. The project contains engineering fixtures and opens with a blank scene. Production asset streaming, virtualized geometry, dynamic global illumination, offline path tracing and standalone game packaging remain open work. Cinematic image quality depends on the source assets, camera and lighting. No parity with UE5 has been demonstrated.

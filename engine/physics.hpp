@@ -6,6 +6,24 @@
 #include <optional>
 
 namespace meridian {
+constexpr uint32_t allCategories = 0x7fffffffu;
+
+// Membership and acceptance are independent. Both participants must agree.
+constexpr bool collisionAllowed(const auto& a, const auto& b) {
+    return (a.category & b.mask) != 0 && (b.category & a.mask) != 0;
+}
+
+struct QueryFilter {
+    uint32_t category = allCategories, mask = allCategories;
+    bool includeSensors = true;
+    uint32_t ignore = 0; // Entity ID. Zero is never assigned to a scene entity.
+    bool includeSolids = true;
+    bool accepts(const Entity& target, bool sensor) const {
+        return target.enabled && target.body != Body::None && target.id != ignore &&
+               (sensor ? includeSensors : includeSolids) && collisionAllowed(*this, target);
+    }
+};
+
 struct Contact {
     uint32_t a, b; // Entity IDs in ascending order.
     Vec3 normal;   // Unit vector from a toward b.
@@ -13,18 +31,22 @@ struct Contact {
     Vec3 point{};  // Manifold centroid in world metres, Z = 0 in planar modes.
     uint32_t pointCount = 1;
     float normalImpulse = 0; // Sum of resolved normal impulses in N s during the tick.
+    bool sensor = false;     // At least one participant is a non-solid sensor.
 };
 
 struct PhysicsStats {
     uint32_t substeps = 0;
     uint32_t sweepEvents = 0;
     bool substepLimit = false, sweepLimit = false, spinLimit = false;
+    uint32_t angularSweeps = 0;     // Rotating pair searches, including sensors.
+    bool angularSweepLimit = false; // At least one interval could not be classified.
 };
 
 struct RayHit {
     uint32_t id;
     Vec3 point, normal;
     float distance;
+    bool sensor = false;
 };
 
 class Physics {
@@ -42,6 +64,12 @@ class Physics {
     void reset();
     [[nodiscard]] std::optional<RayHit> raycast(const Scene& scene, Vec3 origin, Vec3 direction,
                                                 float maxDistance) const;
+    [[nodiscard]] std::optional<RayHit> raycast(const Scene&, Vec3 origin, Vec3 direction, float maxDistance,
+                                                QueryFilter filter) const;
+    // Read geometry at current transforms or inspect the last completed tick.
+    // Both queries filter the other entity and use the pair's sensor status.
+    [[nodiscard]] std::vector<Contact> overlaps(const Scene&, uint32_t id, QueryFilter filter = {}) const;
+    [[nodiscard]] std::vector<Contact> contactsFor(const Scene&, uint32_t id, QueryFilter filter = {}) const;
     // World-space SI units. An omitted application point acts at the center of mass.
     bool applyImpulse(Scene&, uint32_t id, Vec3 impulse, std::optional<Vec3> point = {}) const;
     bool applyForce(Scene&, uint32_t id, Vec3 force, float seconds, std::optional<Vec3> point = {}) const;
@@ -72,6 +100,7 @@ class Physics {
                    std::vector<Load>& loads);
     void solve(const PhysicsSettings& settings, int dimensions, int sweepAxis, float dt);
     void rigidStep(Scene&, int dim, double dt);
+    static std::optional<Contact> overlap(const Entity&, const Entity&, int dim);
     void finishContacts();
 };
 } // namespace meridian

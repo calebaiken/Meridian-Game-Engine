@@ -6,6 +6,9 @@ dist/
 qa/
 team/
 Meridian Team.html
+Meridian Team.*.tmp
+Pip's Playhouse/
+Meridian Studio.cmd
 Meridian-*-win64.zip
 *.part
 *.pdb

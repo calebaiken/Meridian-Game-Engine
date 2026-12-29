@@ -4,24 +4,41 @@
 
 namespace meridian {
 using namespace controls;
+namespace {
+std::vector<std::string> clipLabels(std::span<const ClipInfo> clips) {
+    std::vector<std::string> labels;
+    labels.reserve(clips.size());
+    for (const auto& clip : clips) {
+        auto name = clip.name;
+        for (char& c : name)
+            if (c == '#' || c == '\r' || c == '\n' || c == '\t')
+                c = ' ';
+        char seconds[48]{};
+        std::snprintf(seconds, sizeof(seconds), "  (%.2f s)", clip.duration);
+        labels.push_back(name + seconds);
+    }
+    return labels;
+}
+} // namespace
+
+void Studio::cacheImportedModel(const std::string& file, const Model& decoded) {
+    auto path = file;
+    auto labels = clipLabels(animationClips(decoded));
+    // The renderer publishes only a complete upload. Failed reimports keep the
+    // previous inspector metadata as well as the previously drawn mesh.
+    renderer.primeModel(file, decoded);
+    rigPath = std::move(path);
+    rigLabels = std::move(labels);
+}
+
 void Studio::rigControls(Entity& e) {
     if (e.shape != Shape::Model)
         return;
     // Only inspect clip metadata on selection or a linked-asset refresh.
     if (rigPath != e.path) {
         rigPath = e.path;
-        rigLabels.clear();
         try {
-            auto clips = animationClips(e.path);
-            rigLabels.reserve(clips.size());
-            for (auto& clip : clips) {
-                for (char& c : clip.name)
-                    if (c == '#' || c == '\r' || c == '\n' || c == '\t')
-                        c = ' ';
-                char seconds[48]{};
-                std::snprintf(seconds, sizeof(seconds), "  (%.2f s)", clip.duration);
-                rigLabels.push_back(clip.name + seconds);
-            }
+            rigLabels = clipLabels(animationClips(e.path));
         } catch (const std::exception&) {
             // A missing link already surfaces through the viewport warning.
             // An old clip selection must remain removable even in this state.
@@ -31,7 +48,7 @@ void Studio::rigControls(Entity& e) {
     auto& a = e.animation;
     if (rigLabels.empty() && a.clip < 0)
         return;
-    section("MODEL ANIMATION");
+    section("Model animation");
     auto item = [&](int i) {
         if (i < 0)
             return "Rest pose";

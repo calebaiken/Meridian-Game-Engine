@@ -1,0 +1,40 @@
+Meridian 0.2.0 | Windows x64 Release
+Run 2026-12-29T07:51:04.0657637Z to 2026-12-29T07:52:18.1585627Z
+
+test-editor.exe --capture captures | exit 0
+260 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.
+
+test-qa-workbench.exe | exit 0
+WARP sky RGB at the viewport center  (197, 96, 197)  (213, 118, 213)  (152, 118, 230)  (35, 107, 42)
+843 independent workbench checks passed.
+
+test-editor.exe | exit 0
+209 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.
+
+test-scene.exe | exit 0
+100,000-object scene saved and loaded in 1790352 bytes.
+Scene round trips, transform tracks, invalid input, cuts, interpolation, asset paths and GLB passed.
+
+Meridian.exe --snapshot | exit 0 | 2026-12-29T07:52:37.4591119Z
+Fixture docs/checks/materials.meridian | SHA256 690630fee354d8ab67cf9780bb2ae702535b64b9064d8d093722b9a68427eac2
+Snapshot 4851918 bytes | SHA256 e162b8f626c0c8097ce0234e1ef02700f63ff1b6b27b58fcf66867abd43f76c6
+Executable and fixture unchanged.
+
+Capture measurements | pixels and file sizes | PNGs retained locally
+blank.png  1422x853  370362 bytes
+bloom.png  1422x1140  477317 bytes
+commands.png  1422x853  204431 bytes
+dpi-100.png  904x572  116250 bytes  centerRgb [193, 107, 122], center [422.5, 323.0], maxDelta 0.0
+dpi-125.png  1130x715  173018 bytes  centerRgb [193, 107, 122], center [422.4, 322.8], maxDelta 0.19999999999998863
+dpi-150.png  1356x858  214301 bytes  centerRgb [193, 107, 122], center [422.6666666666667, 323.0], maxDelta 0.16666666666668561
+environment.png  1422x1100  512493 bytes  hintInk [238, 233, 225], hintBackground [43, 39, 39], hintRatio 12.219073991461457
+export-portrait.png  1422x853  172440 bytes
+export.png  1422x853  201216 bytes
+group.png  1422x853  184800 bytes
+lighting-budget.png  1422x853  369007 bytes
+lighting-compact.png  904x572  138141 bytes
+lighting-preview.png  1422x853  231597 bytes
+lights.png  1422x853  207977 bytes
+recovery.png  1422x853  108929 bytes
+sequence.png  1422x1100  133343 bytes
+small.png  920x610  181873 bytes

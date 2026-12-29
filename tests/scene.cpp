@@ -122,6 +122,11 @@ int main() {
         reject(R"({"entities":[],"physics":{"hz":120.1},"version":1})");
         reject(R"({"entities":[],"version":1,"physics":{"graviity":[1,2,3]}})");
         reject(R"({"entities":[],"version":1,"renderScale":0.0})");
+        reject(R"({"version":1,"entities":[{"id":1,"category":0}]})");
+        reject(R"({"version":1,"entities":[{"id":1,"mask":4294967295}]})");
+        reject(R"({"version":1,"entities":[{"id":1,"sensor":2}]})");
+        reject(R"({"version":1,"entities":[],"environment":{"skyGain":-1}})");
+        reject(R"({"version":1,"entities":[{"id":1,"material":12}]})");
         Camera b = s.camera;
         b.position.x += 5;
         setKey(s, 2, b);
@@ -170,10 +175,16 @@ int main() {
         crowded.entities[42].light.kind = LightKind::Point;
         crowded.materials.push_back({17, "Linen"});
         crowded.entities[42].material = 17;
+        crowded.entities[42].category = 8;
+        crowded.entities[42].mask = 15;
+        crowded.entities[42].sensor = true;
         saveScene(crowded, filename);
         const auto bytes = fs::file_size(scene);
         expect(bytes < 3u * 1024 * 1024, "Default entities should stay compact");
         const auto restored = loadScene(filename);
+        expect(restored.entities[42].category == 8 && restored.entities[42].mask == 15 &&
+                   restored.entities[42].sensor,
+               "Collision filters survived serialization");
         expect(restored.entities.size() == 100000 && restored.entities[42].material == 17 &&
                    restored.entities[42].light.kind == LightKind::Point &&
                    restored.entities.front().keys.size() == 1 && restored.entities.back().id == 100000 &&

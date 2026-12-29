@@ -321,6 +321,68 @@ void checkRequiredExtensions(Temp& tmp) {
     draco.doc["accessors"][0].erase("bufferView");
     reject([&] { tmp.load(draco); }, "Optional Draco mesh without fallback positions accepted");
 }
+
+void checkAnimationFallbacks(Temp& tmp) {
+    Builder b;
+    b.doc["extensionsUsed"] = {"KHR_animation_pointer"};
+    b.doc["nodes"].push_back(Json::object());
+    b.doc["scenes"][0]["nodes"] = {0, 1};
+    const int only = b.track("Optional", 0, "translation", {0, 5}, {0, 0, 0, 8, 0, 0});
+    const int mixed = b.track("Core", 0, "scale", {0, 5}, {1, 1, 1, 2, 2, 2});
+    b.track("", 0, "translation", {0, 2}, {0, 0, 0, 2, 0, 0}, "LINEAR", mixed);
+    b.track("", 1, "scale", {0, 4}, {1, 1, 1, 2, 2, 2}, "LINEAR", mixed);
+    auto pointer = [&](int clip, int channel, const char* path) {
+        b.doc["animations"][clip]["channels"][channel]["target"] = {
+            {"path", "pointer"}, {"extensions", {{"KHR_animation_pointer", {{"pointer", path}}}}}};
+    };
+    pointer(only, 0, "/nodes/0/translation");
+    pointer(mixed, 0, "/nodes/0/scale");
+    pointer(mixed, 2, "/nodes/1/scale");
+    const auto path = tmp.write(b);
+    const auto model = loadModel(path);
+    const auto metadata = animationClips(path);
+    auto verify = [](std::span<const ClipInfo> clips) {
+        expect(clips.size() == 2 && clips[0].name == "Optional" && clips[0].duration == 0,
+               "Pointer-only first clip lost its name, index or zero duration");
+        expect(clips[1].name == "Core" && clips[1].duration == 2,
+               "Ignored pointer channels extended the core animation timeline");
+    };
+    verify(metadata);
+    verify(animationClips(model));
+    Pose actual, expected;
+    samplePose(model, {0}, 1, actual);
+    position(actual, 0, {-.5f, -.5f, 0});
+    samplePose(model, {1}, 1, actual);
+    position(actual, 0, {0, -.5f, 0});
+    samplePose(model, {1}, 2, actual);
+    position(actual, 0, {-.5f, -.5f, 0});
+    samplePose(model, {1, 1, 0, false}, 2, actual);
+    position(actual, 0, {.5f, -.5f, 0});
+
+    auto skinned = skin(false);
+    const auto original = tmp.load(skinned);
+    auto& doc = skinned.doc;
+    const int output = doc["animations"][0]["samplers"][0]["output"];
+    const int view = doc["accessors"][output]["bufferView"];
+    const auto offset = skinned.data.size();
+    const uint8_t opaque[] = {2, 4, 6, 8};
+    skinned.view(opaque, sizeof(opaque));
+    doc["extensionsUsed"] = {"EXT_meshopt_compression"};
+    doc["bufferViews"][view]["extensions"]["EXT_meshopt_compression"] = {
+        {"buffer", 0},      {"byteOffset", offset}, {"byteLength", 4},
+        {"byteStride", 12}, {"count", 2},           {"mode", "ATTRIBUTES"}};
+    const auto alternative = tmp.load(skinned);
+    for (double t : {0., .25, .7, 1.}) {
+        samplePose(original, {0, 1, 0, false}, t, expected);
+        samplePose(alternative, {0, 1, 0, false}, t, actual);
+        for (int vertex = 0; vertex < 3; ++vertex)
+            position(actual, vertex, expected.vertices[0][vertex].position);
+    }
+    doc["extensionsRequired"] = doc.at("extensionsUsed");
+    reject([&] { tmp.load(skinned); }, "Unsupported compressed animation accepted as required");
+    b.doc["extensionsRequired"] = b.doc.at("extensionsUsed");
+    reject([&] { animationClips(tmp.write(b)); }, "Required pointer accepted in mixed clip metadata");
+}
 void checkImportConstraints(Temp& tmp) {
     auto rejectSource = [&](const Builder& b, const char* message) { reject([&] { tmp.load(b); }, message); };
     auto b = skin();
@@ -521,6 +583,7 @@ int main(int argc, char** argv) {
         checkWeightRange<int16_t>(tmp);
         checkScene();
         checkRequiredExtensions(tmp);
+        checkAnimationFallbacks(tmp);
         checkImportConstraints(tmp);
         checkBad(tmp);
         checkMemory(tmp);

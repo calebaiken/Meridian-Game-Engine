@@ -115,6 +115,84 @@ void contactLifecycle() {
     require(r.contactCount() == 0, "stale contacts after removal");
 }
 
+void sensorLifecycle() {
+    for (bool continuous : {false, true}) {
+        auto s = empty();
+        s.physics.continuous = continuous;
+        s.entities = {make(10, Body::Kinematic, .75f), make(4, Body::Static, 0)};
+        s.entities[0].category = 2;
+        s.entities[0].mask = 1;
+        auto& trigger = s.entities[1];
+        trigger.mask = 2;
+        trigger.sensor = true;
+        Runtime r;
+        std::vector<ContactEvent> events;
+        r.onContact = [&](Scene&, const ContactEvent& e) { events.push_back(e); };
+        r.step(s);
+        r.step(s);
+        require(r.sensorCount() == 1 && r.contactCount() == 1, "sensor count during overlap");
+        trigger.mask = 0;
+        r.step(s);
+        require(!r.sensorCount() && !r.contactCount(), "filter change left a stale sensor");
+        trigger.mask = 2;
+        r.step(s);
+        trigger.sensor = false;
+        r.step(s);
+        require(r.sensorCount() == 0 && r.contactCount() == 1, "sensor became solid");
+        trigger.sensor = true;
+        r.step(s);
+        trigger.enabled = false;
+        r.step(s);
+        require(events.size() == 9, "sensor lifecycle event count");
+        auto expect = [&](int at, uint64_t tick, ContactPhase phase, bool sensor) {
+            const auto& e = events.at(at);
+            require(e.tick == tick && e.phase == phase && e.contact.sensor == sensor && e.contact.a == 4 &&
+                        e.contact.b == 10 && e.contact.normalImpulse == 0 &&
+                        std::abs(e.contact.depth - .25f) < 1e-6f,
+                    "sensor lifecycle identity or geometry");
+        };
+        expect(0, 0, ContactPhase::Enter, true);
+        expect(1, 1, ContactPhase::Stay, true);
+        expect(2, 2, ContactPhase::Exit, true);
+        expect(3, 3, ContactPhase::Enter, true);
+        expect(4, 4, ContactPhase::Exit, true);
+        expect(5, 4, ContactPhase::Enter, false);
+        expect(6, 5, ContactPhase::Exit, false);
+        expect(7, 5, ContactPhase::Enter, true);
+        expect(8, 6, ContactPhase::Exit, true);
+        r.reset();
+        require(r.sensorCount() == 0, "sensor reset");
+    }
+}
+
+void transientSensor() {
+    for (auto mode : {Dimension::Flat, Dimension::Layered, Dimension::Space})
+        for (bool mobileSensor : {false, true}) {
+            auto s = empty();
+            s.dimension = mode;
+            s.physics.continuous = true;
+            s.entities = {make(1, Body::Kinematic, -10), make(2, Body::Static, 0)};
+            s.entities[mobileSensor ? 0 : 1].sensor = true;
+            s.entities[0].velocity.x = 6000;
+            s.entities[0].collider = Collider::Sphere;
+            s.entities[1].size = {.002f, 4, 4};
+            Runtime r;
+            std::vector<ContactEvent> events;
+            r.onContact = [&](Scene&, const ContactEvent& e) { events.push_back(e); };
+            require(r.advance(s, 2. / 120) == 2, "sensor replay tick count");
+            require(events.size() == 2 && events[0].tick == 0 && events[0].phase == ContactPhase::Enter &&
+                        events[1].tick == 1 && events[1].phase == ContactPhase::Exit &&
+                        events[0].contact.sensor && events[1].contact.sensor &&
+                        events[0].contact.normalImpulse == 0 && events[1].contact.normalImpulse == 0,
+                    "transient sensor must exit on the next absent tick");
+            require(std::abs(events[0].contact.point.x + .001f) < 1e-5f &&
+                        events[1].contact.point.x == events[0].contact.point.x,
+                    "sensor crossing point");
+            require(s.entities[0].position.x == 90 && !r.contactCount() && !r.sensorCount(),
+                    "sensor blocked kinematic motion");
+        }
+}
+
 void resetAndRecovery() {
     Scene s = empty();
     s.entities = {make(1, Body::Static, 0), make(2, Body::Dynamic, 1)};
@@ -168,6 +246,63 @@ void timing() {
     require(r.advance(s, 9.0) == 15, "catch-up limit");
 }
 
+void physicsTelemetry() {
+    auto s = empty();
+    s.physics.continuous = true;
+    auto bar = make(1, Body::Kinematic, 0);
+    bar.rotateBody = bar.sensor = true;
+    bar.size = {4, .02f, .1f};
+    bar.rotation.z = -30;
+    bar.angularVelocity.z = 7200;
+    auto target = make(2, Body::Static, 1.5f);
+    target.collider = Collider::Sphere;
+    target.size = {.1f, .1f, .1f};
+    s.entities = {bar, target};
+    Runtime r;
+    uint64_t observed = 0;
+    r.afterStep = [&](Scene&, const Tick&) {
+        observed += r.physics.stats.angularSweeps;
+        require(r.physicsTotals().angularSweeps == observed, "aggregate updated after tick callback");
+    };
+    require(r.advance(s, 4. / 120) == 4 && observed >= 2 && !r.physicsTotals().firstTick,
+            "rotating search accounting during catch-up");
+    s.entities[0].enabled = false;
+    r.step(s);
+    require(!r.physics.stats.angularSweeps && r.physicsTotals().angularSweeps == observed,
+            "empty tick discarded past searches");
+    r.reset();
+    require(!r.physicsTotals().angularSweeps && !r.physicsTotals().firstTick,
+            "reset retained physics totals");
+    r.afterStep = {};
+    s.entities[0] = bar;
+    s.physics.hz = 1;
+    s.entities[0].angularVelocity.z = 36000;
+    s.entities[1].body = Body::Dynamic;
+    s.entities[1].position.x = 2.05025f;
+    s.entities[1].velocity.y = .001f;
+    r.step(s);
+    require(r.physicsTotals().angularSweepTicks == 1 && r.physicsTotals().firstTick == 1 &&
+                !r.physicsTotals().substepTicks && !r.physicsTotals().spinTicks &&
+                !r.physicsTotals().sweepTicks,
+            "unresolved sensor search was not counted separately");
+    s.entities[0].enabled = false;
+    r.step(s);
+    require(!r.physics.stats.angularSweepLimit && r.physicsTotals().angularSweepTicks == 1 &&
+                r.physicsTotals().firstTick == 1,
+            "later clean tick erased a prior limit");
+    PhysicsTotals totals;
+    PhysicsStats stats;
+    totals.record(stats, 1);
+    stats.substepLimit = stats.sweepLimit = true;
+    totals.record(stats, 2);
+    stats.substepLimit = false;
+    stats.spinLimit = true;
+    totals.record(stats, 3);
+    require(totals.firstTick == 2 && totals.substepTicks == 1 && totals.sweepTicks == 2 &&
+                totals.spinTicks == 1 && totals.angularSweepTicks == 0,
+            "aggregate first tick or overlapping flags");
+}
+
 float replay(int fps) {
     Scene s = empty();
     s.entities.push_back(make(1, Body::Dynamic, 0));
@@ -194,8 +329,11 @@ int main() {
     try {
         inputs();
         contactLifecycle();
+        sensorLifecycle();
+        transientSensor();
         resetAndRecovery();
         timing();
+        physicsTelemetry();
         require(replay(30) == replay(144), "frame rate changed the replay");
         std::cout << checks << " runtime checks passed\n";
         return 0;

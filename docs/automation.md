@@ -60,3 +60,9 @@ An array uses the `test`, `add`, `replace` and `remove` operations of JSON Patch
 To append an entity, use `add` at `/entities/-` with a complete or partial entity object including a new positive ID. Directions, colors and transforms are arrays of three components. Rotation is in degrees. Size is full extent in metres. See [native physics](native-physics.md) for collision shapes, units and limitations.
 
 New relative asset references resolve from the input scene's directory. Inspection and stdout scene output use expanded paths. A file saved via `--out` rebases asset references to the destination where possible. Validation checks scene structure and path syntax. It does not decode media or guarantee that referenced files exist. Edit documents are data only. Commands do not evaluate scripts.
+
+## Rendering reports and simulation limits
+
+The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, frame count, output dimensions and byte count. The `lastFrame` object describes the last submitted scene. It does not average frame duration. A software device can be forced with `--warp`. The [rendering reference](lighting.md) defines the memory, geometry, shadow and lighting counters.
+
+When `step` writes a file, the report separates counts of affected ticks under `limits` from the final solver state under `lastTick`. Check `angularSweepTicks`, `sweepTicks`, `spinTicks` and `substepTicks` before assuming a complete sweep. The final contact list identifies non-impulsive `sensor` events. The [CLI evidence](evidence/cli.txt) includes both successful and intentionally invalid commands.

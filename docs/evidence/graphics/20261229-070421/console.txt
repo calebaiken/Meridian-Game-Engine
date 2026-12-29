@@ -1,0 +1,112 @@
+test-qa-rigging.exe
+PASS Reflected parent
+PASS Rotating skin
+PASS Clip labels
+PASS Optional channel order and duration
+PASS Compressed skin track fallback
+PASS Strided sparse cubic
+  tick 3480 at 29 s, phase 0
+PASS Fixed tick wrap
+PASS Short loop
+PASS Signed byte keys
+PASS Sparse signed short keys
+PASS Culled and shared phases
+  green behind red, animated 123, static 123
+PASS Transparency
+PASS Missing link
+PASS WARP device and renderer
+156 assertions passed, 0 cases failed
+test-rig.exe
+302 model animation checks passed
+test-runtime.exe
+135 runtime checks passed
+test-rig-render.exe
+19 GPU animation checks passed (hardware)
+test-rig-render.exe --warp
+19 GPU animation checks passed (WARP)
+test-cinematic.exe
+18 WARP frames, 24 fps, H.264 + AAC. Peak mean luma error 0.6475
+Object-motion luma difference, input 28.5958, decoded 28.9572
+18 WARP frames, 24 fps, H.264 + AAC. Peak mean luma error 0.145
+Two-joint GLB at 2x, loop at frame 12. 11007 analytical probes, 0 preview and 0 H.264 mismatches
+test-materials.exe
+UV1 sample 0 0 255
+26 material and image checks passed (hardware)
+test-materials.exe --warp
+UV1 sample 0 0 255
+26 material and image checks passed (WARP)
+test-lighting.exe
+14 lighting and surface checks passed (hardware)
+test-lighting.exe --warp
+14 lighting and surface checks passed (WARP)
+test-radiance.exe
+581 Radiance HDR and diffuse lighting checks passed
+test-qa-radiance.exe
+PASS Eight axis orders
+PASS Modern and legacy packets
+PASS Truncated and overlong packets
+PASS Constant sky and axis hemispheres
+PASS Arbitrary RGB sky
+  Red response toward glare 8097.31, opposite 453.827
+PASS Directional HDR glare
+PASS Invalid light values
+  Max scaled quadrature refinement 1.84733e-08, SH error 3.05829e-07
+461 Radiance assertions passed, 0 cases failed
+test-prefilter.exe
+DFG first evaluation 68.6308 ms, 32768 bytes
+Maximum direct hemisphere DFG discrepancy 2.76053e-06
+2048 x 1024 bright-source bake 858.759 ms
+Mip 0 powers 1 / 1, peaks 2647.43 / 1293.13, relative seam error 0
+Mip 1 powers 1 / 1, peaks 47.4209 / 44.213, relative seam error 0
+Mip 2 powers 1 / 1, peaks 3.53532 / 3.46044, relative seam error 0
+Mip 3 powers 1 / 1, peaks 0.939336 / 0.9222, relative seam error 0
+Mip 4 powers 1 / 1, peaks 0.457583 / 0.446369, relative seam error 0
+Mip 5 powers 1 / 1, peaks 0.311948 / 0.293815, relative seam error 0
+1572480 RGB cube bytes
+4 x 2 hemisphere bake 835.878 ms
+150 GGX reflection checks passed
+test-qa-prefilter.exe
+PASS Face orientation and roughness mapping
+PASS Input bounds
+  Maximum dipole error 0.005014347, edge mismatch 0.005518766, mean error 1.727604e-08
+PASS Directional moments and twelve edges
+  Mip 0 source energy ratio 1, mean cosine 0.9997788, broad peak 1004.41
+  Mip 1 source energy ratio 1, mean cosine 0.9873529, broad peak 813.9261
+  Mip 2 source energy ratio 1, mean cosine 0.9173346, broad peak 355.1699
+  Mip 3 source energy ratio 1, mean cosine 0.8137871, broad peak 148.1412, point approximation error 0.006190527
+  Mip 4 source energy ratio 1, mean cosine 0.7246678, broad peak 81.38782, point approximation error 0.003719789
+  Mip 5 source energy ratio 1, mean cosine 0.6646484, broad peak 56.43911, point approximation error 0.003766998
+  Maximum constant error 0, relative source energy error 6.856192e-09
+PASS Bright source energy and broadening
+  Maximum absolute DFG error 2.879461e-06, reference refinement 8.621189e-06
+PASS Split-sum BRDF table
+499 GGX assertions passed, 0 cases failed
+test-qa-sky.exe
+D3D11 sky checks on hardware
+PASS Inactive modes
+  Sky payload 559136 bytes, background RGB 179 131 71
+PASS Background and memory
+  DFG row 32 metal red 172, reference 173
+  DFG row 47 metal red 148, reference 149
+  DFG row 63 metal red 98, reference 99
+PASS Surface energy and isolation
+PASS Orientation and targeted reload
+PASS Fallback and recovery
+PASS Packed polar readback
+  Largest RGB code difference 2
+165 sky assertions passed, 0 cases failed
+test-qa-sky.exe --warp
+D3D11 sky checks on WARP
+PASS Inactive modes
+  Sky payload 559136 bytes, background RGB 179 131 71
+PASS Background and memory
+  DFG row 32 metal red 173, reference 173
+  DFG row 47 metal red 148, reference 149
+  DFG row 63 metal red 98, reference 99
+PASS Surface energy and isolation
+PASS Orientation and targeted reload
+PASS Fallback and recovery
+PASS Packed polar readback
+  Largest RGB code difference 2
+165 sky assertions passed, 0 cases failed
+16 runs, 0 nonzero exits

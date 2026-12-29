@@ -267,6 +267,286 @@ void rayQueries() {
     require(hit && hit->id == 2 && hit->point.z == 1, "layered ray projection");
 }
 
+void collisionFilters() {
+    constexpr uint32_t high = 1u << 30;
+    for (auto mode : {Dimension::Flat, Dimension::Layered, Dimension::Space})
+        for (int solver = 0; solver < 3; ++solver)
+            for (int reject = 0; reject < 3; ++reject) {
+                Scene s = scene(
+                    {body(8, Body::Dynamic, {-1.1f, 0, 0}, Collider::Sphere), body(2, Body::Static, {})});
+                s.dimension = mode;
+                s.physics.continuous = solver == 2;
+                auto& mover = s.entities[0];
+                auto& wall = s.entities[1];
+                mover.velocity.x = 24;
+                mover.category = high | 4;
+                mover.mask = reject == 1 ? 1 : 2;
+                wall.rotateBody = solver == 1;
+                wall.category = 2;
+                wall.mask = reject == 2 ? 0 : high;
+                Physics p;
+                p.step(s);
+                require(p.contacts.size() == (reject ? 0u : 1u), "asymmetric collision mask");
+                near(mover.position.x, reject ? -.9f : -1.f, "masked wall displacement");
+                near(mover.velocity.x, reject ? 24.f : 0.f, "masked wall impulse");
+                require(p.stats.sweepEvents == (solver == 2 && !reject ? 1u : 0u),
+                        "masked collision spent an impact slot");
+            }
+
+    Scene s = scene({body(1, Body::Static, {1, 0, 0}), body(2, Body::Static, {2, 0, 0}),
+                     body(3, Body::Static, {4, 0, 0}, Collider::Sphere)});
+    s.entities[0].mask = 0;
+    s.entities[1].category = high;
+    s.entities[1].mask = 2;
+    s.entities[1].sensor = true;
+    s.entities[1].rotateBody = true;
+    s.entities[1].rotation.z = 45;
+    Physics p;
+    auto ray = [&](QueryFilter filter) { return p.raycast(s, {}, {1, 0, 0}, 10, filter); };
+    const auto hit = p.raycast(s, {}, {1, 0, 0}, 10);
+    require(hit && hit->sensor && hit->id == 2, "default ray sensor eligibility");
+    near(hit->distance, 2 - std::sqrt(.5f), "rotated sensor ray distance");
+    const auto solid = ray({.includeSensors = false});
+    require(solid && solid->id == 3 && !solid->sensor, "solid-only ray");
+    require(!ray({.category = 4, .mask = high}) && !ray({.mask = 0}) &&
+                !ray({.ignore = 2, .includeSolids = false}),
+            "query membership and exclusions");
+    require(ray({.category = 2, .mask = high, .includeSolids = false}).has_value(), "sensor-only ray");
+    const auto saved = serializeScene(s);
+    auto restored = parseScene(saved);
+    require(restored.entities[0].mask == 0 && restored.entities[1].category == high &&
+                restored.entities[1].mask == 2 && restored.entities[1].sensor,
+            "sensor schema round trip");
+}
+
+void sensorGeometry() {
+    for (auto mode : {Dimension::Flat, Dimension::Layered, Dimension::Space}) {
+        Scene s = scene({body(9, Body::Static, {}), body(2, Body::Static, {.8f, .8f, 0}, Collider::Sphere),
+                         body(7, Body::Kinematic, {-.8f, -.8f, 0}, Collider::Sphere)});
+        s.dimension = mode;
+        auto& area = s.entities[0];
+        area.size = {4, .1f, 1};
+        area.rotation.z = 45;
+        area.rotateBody = area.sensor = true;
+        area.category = 2;
+        area.mask = 1;
+        if (mode != Dimension::Space)
+            area.position.z = 10;
+        Physics p;
+        auto hits = p.overlaps(s, 9, {.includeSolids = false});
+        require(hits.size() == 2 && hits[0].a == 2 && hits[1].a == 7 && hits[0].sensor && hits[1].sensor,
+                "ordered static and kinematic overlap queries");
+        require(p.contacts.empty() && p.overlaps(s, 9, {.includeSensors = false}).empty() &&
+                    p.overlaps(s, 9, {.ignore = 7}).size() == 1 && p.overlaps(s, 42).empty(),
+                "overlap filtering or query side effect");
+        p.step(s);
+        require(p.contacts.size() == 1 && p.contacts[0].a == 7 && p.contacts[0].b == 9 &&
+                    p.contacts[0].sensor && p.contacts[0].normalImpulse == 0,
+                "static pair raised automatic event");
+        require(p.contactsFor(s, 7, {.mask = 2}).size() == 1 && p.contactsFor(s, 9, {.mask = 2}).empty() &&
+                    p.contactsFor(s, 9, {.includeSolids = false}).size() == 1 &&
+                    p.contactsFor(s, 7, {.ignore = 9}).empty(),
+                "contact query must filter the other body");
+        area.mask = 0;
+        require(p.overlaps(s, 7).empty(), "overlap ignored mask update");
+        area.mask = 1;
+        area.rotation.z = -45;
+        require(p.overlaps(s, 9).empty(), "rotated sensor used broad-phase geometry");
+        area.enabled = false;
+        require(p.overlaps(s, 9).empty(), "disabled sensor query");
+    }
+}
+
+void passiveSensors() {
+    // A spinning trigger alone must not select a different solver, change
+    // adaptive subdivision or absorb any part of an existing support load.
+    for (int solver = 0; solver < 3; ++solver) {
+        Scene reference = scene({body(1, Body::Static, {0, -.5f, 0}), body(2, Body::Dynamic, {0, .5f, 0})});
+        reference.physics.gravity.y = -9.81f;
+        reference.physics.angularDamping = 0;
+        reference.physics.continuous = solver == 2;
+        reference.entities[0].size = {20, 1, 20};
+        reference.entities[1].rotateBody = solver == 1;
+        reference.entities[1].velocity.x = 4;
+        auto observed = reference;
+        auto& sensor = observed.entities.emplace_back(body(3, Body::Dynamic, {0, .5f, 0}));
+        sensor.sensor = sensor.rotateBody = true;
+        sensor.size = {4, 4, 4};
+        sensor.angularVelocity.z = 120;
+        auto& remote = observed.entities.emplace_back(body(4, Body::Kinematic, {100, 0, 0}));
+        remote.sensor = true;
+        remote.size = {.01f, .01f, .01f};
+        remote.velocity.x = 6000;
+        Physics a, b;
+        a.step(reference);
+        b.step(observed);
+        require(a.stats.substeps == b.stats.substeps && a.stats.sweepEvents == b.stats.sweepEvents &&
+                    !b.stats.substepLimit && !b.stats.sweepLimit,
+                "sensor changed solid integration");
+        require(b.contacts.size() == 3 && b.contacts[1].sensor && b.contacts[2].sensor &&
+                    b.contacts[1].normalImpulse == 0 && b.contacts[2].normalImpulse == 0,
+                "sensor exerted impulse");
+        near(b.contacts[0].normalImpulse, a.contacts.at(0).normalImpulse, "sensor diverted support load",
+             1e-6f);
+        near(observed.entities[2].velocity.y, -9.81f / 120, "dynamic sensor gravity");
+        near(observed.entities[2].rotation.z, 1, "dynamic sensor free spin");
+        observed.entities.resize(2);
+        require(serializeScene(reference) == serializeScene(observed), "sensor changed a solid trajectory");
+    }
+}
+
+void sensorCrossings() {
+    Scene s = scene({body(1, Body::Dynamic, {-10, 0, 0}, Collider::Sphere), body(2, Body::Static, {})});
+    s.physics.continuous = true;
+    s.physics.maxSubsteps = 1;
+    s.entities[0].size = {.1f, .1f, .1f};
+    s.entities[0].velocity.x = 6000;
+    s.entities[0].restitution = 1;
+    s.entities[1].size = {.002f, 5, 5};
+    // Cross a dense row twice, then a sensor behind the starting point.
+    // No part of the reflected path reaches the sensor behind the wall.
+    for (int i = 0; i < 82; ++i) {
+        const float x = i < 80 ? -9.f + i * .1f : (i == 80 ? -20.f : 6.f);
+        auto& zone = s.entities.emplace_back(body(i + 3, Body::Static, {x, 0, 0}));
+        zone.sensor = zone.rotateBody = true;
+        zone.rotation.z = 30;
+        zone.size = {.002f, 1, 1};
+    }
+    Physics p;
+    p.step(s);
+    require(p.stats.sweepEvents == 1 && !p.stats.sweepLimit, "sensors spent sweep budget");
+    require(p.contacts.size() == 82 && p.contacts.back().b == 83 &&
+                p.contactsFor(s, 1, {.includeSolids = false}).size() == 81,
+            "blocked or reflected sensor path");
+    require(p.overlaps(s, 1).empty(), "instantaneous query retained a crossing");
+    near(s.entities[0].velocity.x, -6000, "sensor interrupted rebound");
+    near(s.entities[0].position.x, -40.102f, "sensor consumed sweep time");
+}
+
+void angularCrossings() {
+    // A 90 degree turn with both endpoint poses clear. The old fixed-frame
+    // sweep missed every one of these combinations, including rotating solids.
+    for (const auto dim : {Dimension::Flat, Dimension::Layered, Dimension::Space})
+        for (bool sensor : {true, false})
+            for (auto shape : {Collider::Sphere, Collider::Box}) {
+                const float x = 1.5f / std::sqrt(2.f);
+                auto s = scene({body(1, Body::Kinematic, {}), body(2, Body::Dynamic, {x, x, 0}, shape)});
+                s.dimension = dim;
+                s.physics.continuous = true;
+                s.physics.maxSubsteps = 1;
+                auto& bar = s.entities[0];
+                auto& target = s.entities[1];
+                bar.sensor = sensor;
+                bar.rotateBody = true;
+                bar.size = {4, .02f, .1f};
+                bar.angularVelocity.z = 10800;
+                target.size = {.1f, .1f, .1f};
+                target.restitution = 1;
+                target.friction = bar.friction = 0;
+                if (dim != Dimension::Space)
+                    target.position.z = 17;
+                Physics p;
+                require(p.overlaps(s, 1).empty(), "angular fixture starts touching");
+                p.step(s);
+                require(p.contacts.size() == 1 && p.contacts.front().sensor == sensor,
+                        "rotating bar missed target");
+                require(p.stats.angularSweeps > 0 && !p.stats.angularSweepLimit && !p.stats.sweepLimit &&
+                            p.stats.sweepEvents == (sensor ? 0u : 1u),
+                        "angular crossing budget");
+                const auto& hit = p.contacts.front();
+                // Contact begins when the target's support in the face normal
+                // reaches the arm's upper face. Solve this scalar equation
+                // independently of the conservative advancement.
+                double lo = 0, hi = std::numbers::pi / 4;
+                for (int k = 0; k < 48; ++k) {
+                    auto angle = .5 * (lo + hi);
+                    auto c = std::cos(angle), sn = std::sin(angle);
+                    const double radius = shape == Collider::Sphere ? .05 : .05 * (c + sn);
+                    if (x * (c - sn) > radius + .01)
+                        lo = angle;
+                    else
+                        hi = angle;
+                }
+                const double c = std::cos(hi), sn = std::sin(hi);
+                const double arm = x * (c + sn) + (shape == Collider::Sphere ? 0 : .05 * (c - sn));
+                const float impulse = sensor ? 0.f : float(2 * arm * 60 * std::numbers::pi);
+                near(hit.normal.x, float(-sn), "rotating face normal X", 2e-6f);
+                near(hit.normal.y, float(c), "rotating face normal Y", 2e-6f);
+                near(hit.normalImpulse, impulse, "speed at rotating contact", .002f);
+                near(target.velocity.x, -float(sn) * impulse, "rotating impulse X", .002f);
+                near(target.velocity.y, float(c) * impulse, "rotating impulse Y", .002f);
+                near(bar.rotation.z, 90, "spin trajectory split at contact");
+                if (sensor)
+                    require(target.position.x == x && target.position.y == x && p.overlaps(s, 1).empty(),
+                            "angular sensor changed a trajectory or cached an overlap");
+            }
+}
+
+void angularControls() {
+    for (float offset : {-.0002f, .0002f}) {
+        const float distance = std::hypot(2.f, .01f) + .05f + offset;
+        Scene s =
+            scene({body(1, Body::Kinematic, {}), body(2, Body::Static, {distance, 0, 0}, Collider::Sphere)});
+        auto& bar = s.entities[0];
+        bar.rotateBody = bar.sensor = true;
+        bar.size = {4, .02f, .1f};
+        bar.rotation.z = -30;
+        bar.angularVelocity.z = 7200;
+        s.entities[1].size = {.1f, .1f, .1f};
+        s.physics.continuous = true;
+        Physics p;
+        p.step(s);
+        require(p.contacts.size() == (offset < 0 ? 1u : 0u) && !p.stats.angularSweepLimit,
+                "rotating corner grazing threshold");
+    }
+    // An arbitrary non-principal free spin uses the energy-based speed
+    // envelope, with the same integration for trial and committed poses.
+    Scene s = scene({body(1, Body::Dynamic, {}), body(2, Body::Static, {1, 1, 0}, Collider::Sphere)});
+    s.physics.angularDamping = 0;
+    s.physics.continuous = true;
+    s.entities[0].size = {4, .02f, .08f};
+    s.entities[0].angularVelocity = {20, 5, 10800};
+    s.entities[0].rotateBody = s.entities[0].sensor = true;
+    s.entities[1].size = {.2f, .2f, .2f};
+    Physics p;
+    p.step(s);
+    require(p.contacts.size() == 1 && !p.stats.angularSweepLimit && !p.stats.spinLimit,
+            "asymmetric rotating box missed sphere");
+    s.entities[0].collider = Collider::Sphere;
+    p.step(s);
+    require(p.stats.angularSweeps == 0, "sphere spin triggered angular sweep");
+}
+
+void angularLimits() {
+    // Repeated near misses over 100 turns with drifting centers exceed
+    // the per-pair search limit. No overlap should be manufactured.
+    for (bool sensor : {true, false}) {
+        auto s =
+            scene({body(1, Body::Kinematic, {}), body(2, Body::Dynamic, {2.05025f, 0, 0}, Collider::Sphere)});
+        auto& bar = s.entities[0];
+        bar.rotateBody = true;
+        bar.sensor = sensor;
+        bar.size = {4, .02f, .1f};
+        bar.rotation.z = -30;
+        bar.angularVelocity.z = 36000;
+        s.entities[1].size = {.1f, .1f, .1f};
+        s.entities[1].velocity.y = .001f;
+        s.physics.hz = 1;
+        s.physics.continuous = true;
+        s.physics.maxSubsteps = 1;
+        Physics p;
+        p.step(s);
+        require(p.contacts.empty() && !p.stats.sweepLimit && !p.stats.sweepEvents &&
+                    p.stats.angularSweepLimit,
+                "angular limit did not bound repeated near misses");
+        if (sensor)
+            near(s.entities[1].position.y, .001f, "sensor limit held solid motion", 1e-8f);
+        else
+            require(s.entities[1].position.y < .001f,
+                    "solid angular limit failed to hold unsupported travel");
+    }
+}
+
 void advancedSchemaAndForces() {
     Scene s = scene({body(1, Body::Dynamic, {}), body(2, Body::Static, {3, 0, 0})});
     auto& a = s.entities[0];
@@ -777,6 +1057,38 @@ void rigidBenchmark() {
               << " ms, p95 " << ms[569] << " ms per tick\n";
 }
 
+void angularBenchmark() {
+    Scene s = scene({});
+    s.physics.continuous = true;
+    for (int i = 0; i < 128; ++i) {
+        auto& arm = s.entities.emplace_back(body(i * 2 + 1, Body::Kinematic, {10.f * i, 0, 0}));
+        arm.rotateBody = arm.sensor = true;
+        arm.size = {4, .02f, .1f};
+        arm.angularVelocity.z = 7200;
+        auto& target =
+            s.entities.emplace_back(body(i * 2 + 2, Body::Static, {10.f * i + 1.5f, 0, 0}, Collider::Sphere));
+        target.size = {.1f, .1f, .1f};
+    }
+    Physics p;
+    using Clock = std::chrono::steady_clock;
+    std::vector<double> ms;
+    ms.reserve(600);
+    for (int k = 0; k < 720; ++k) {
+        for (int i = 0; i < 128; ++i)
+            s.entities[2 * i].rotation.z = -30;
+        const auto start = Clock::now();
+        p.step(s);
+        const double elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+        if (k >= 120)
+            ms.push_back(elapsed);
+        if (p.contacts.size() != 128 || p.stats.angularSweepLimit || p.stats.angularSweeps != 128)
+            throw std::runtime_error("angular benchmark missed an interaction");
+    }
+    std::sort(ms.begin(), ms.end());
+    std::cout << "128 rotating sensors crossing spheres, 600 ticks. Median " << (ms[299] + ms[300]) * .5
+              << " ms, p95 " << ms[569] << " ms per tick\n";
+}
+
 void benchmark() {
     Scene s;
     uint32_t id = 1;
@@ -815,6 +1127,13 @@ int main(int argc, char** argv) {
         stackReactions();
         kinematics();
         rayQueries();
+        collisionFilters();
+        sensorGeometry();
+        passiveSensors();
+        sensorCrossings();
+        angularCrossings();
+        angularControls();
+        angularLimits();
         advancedSchemaAndForces();
         freeSpin();
         orientedContacts();
@@ -827,6 +1146,7 @@ int main(int argc, char** argv) {
         if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
             benchmark();
             rigidBenchmark();
+            angularBenchmark();
         }
         std::cout << checks << " physics checks passed\n";
         return 0;

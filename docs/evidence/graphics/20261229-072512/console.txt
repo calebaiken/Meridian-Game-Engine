@@ -1,0 +1,57 @@
+test-lighting.exe
+43 lighting and surface checks passed (hardware)
+test-lighting.exe --warp
+43 lighting and surface checks passed (WARP)
+test-qa-lights.exe
+D3D11 tiled lighting on hardware
+  Field 259x131 lit 8590, seam 4294, partial tile 605, maximum code error 2
+  Field 259x131 lit 27973, seam 6650, partial tile 561, maximum code error 2
+PASS Partial tiles and 128 overlapping lights
+  Field 181x125 lit 730, seam 189, partial tile 0, maximum code error 2
+  Field 177x127 lit 936, seam 214, partial tile 0, maximum code error 2
+PASS Rotated spot falloff
+  Atlas center red and green by ID 145 0, new ID 0 145, farther 147 0
+PASS Atlas selection and priority
+  Hidden GLB shadow over HDR, red 15 128 15 128
+PASS Animated off-screen caster over HDR
+  338934 channel comparisons, maximum code error 2
+61 tiled lighting assertions passed, 0 cases failed
+test-qa-lights.exe --warp
+D3D11 tiled lighting on WARP
+  Field 259x131 lit 8590, seam 4294, partial tile 605, maximum code error 2
+  Field 259x131 lit 27973, seam 6650, partial tile 561, maximum code error 2
+PASS Partial tiles and 128 overlapping lights
+  Field 181x125 lit 730, seam 189, partial tile 0, maximum code error 2
+  Field 177x127 lit 936, seam 214, partial tile 0, maximum code error 2
+PASS Rotated spot falloff
+  Atlas center red and green by ID 145 0, new ID 0 145, farther 147 0
+PASS Atlas selection and priority
+  Hidden GLB shadow over HDR, red 15 128 15 128
+PASS Animated off-screen caster over HDR
+  338934 channel comparisons, maximum code error 2
+61 tiled lighting assertions passed, 0 cases failed
+test-qa-bloom.exe
+D3D11 bloom on hardware
+PASS Opt-in and inactive styles
+  259x131 bloom 45996 bytes in 11 passes
+  1x1 bloom 4 bytes in 1 passes
+PASS Odd dimensions, DC gain and release
+  Maximum uniform color error 1
+PASS Peak extraction before exposure
+  Red profile 38 38 39 39 39 40 41 41 42 43 44 45 47 48 51 54 57 62 67 76 88 102 117 153 239 240 240 240 240 240 240 239 152 114 98 83 69 59 53 47 42 38 35 32 30 28 27 26 25 25 24 23 22 22 22 21 21 21 20 20 20 20 20 20
+  16384 spatial probes, peak difference from unquantized profile 2
+PASS Moving stripe and screen boundaries
+123 bloom assertions passed, 0 cases failed
+test-qa-bloom.exe --warp
+D3D11 bloom on WARP
+PASS Opt-in and inactive styles
+  259x131 bloom 45996 bytes in 11 passes
+  1x1 bloom 4 bytes in 1 passes
+PASS Odd dimensions, DC gain and release
+  Maximum uniform color error 1
+PASS Peak extraction before exposure
+  Red profile 38 38 39 39 39 40 41 41 42 43 44 45 47 49 51 54 57 62 67 76 88 102 117 153 239 240 240 240 240 240 240 239 152 114 98 83 69 58 52 47 42 38 35 32 30 28 27 26 26 25 24 23 22 22 22 21 21 21 20 20 20 20 20 20
+  16384 spatial probes, peak difference from unquantized profile 2
+PASS Moving stripe and screen boundaries
+123 bloom assertions passed, 0 cases failed
+6 runs, 0 nonzero exits

@@ -82,9 +82,9 @@ bool vectorTool(const char* id, ToolGlyph glyph, const char* tip, bool active) {
         dl->PathLineTo({x + 5.5f, y - 3});
         dl->PathArcTo({x, y + 1}, 5.5f, 0, XM_PI, 18);
         dl->PathLineTo({x - 5.5f, y - 3});
-        dl->PathStroke(color, 0, 3);
+        dl->PathStroke(color, 0, 2.2f);
         for (float dx : {-5.5f, 5.5f})
-            dl->AddRectFilled({x + dx - 1.5f, y - 8}, {x + dx + 1.5f, y - 5}, color);
+            dl->AddRectFilled({x + dx - 1.1f, y - 8}, {x + dx + 1.1f, y - 5}, color);
     } else {
         for (float dx : {-1.f, 1.f})
             for (float dy : {-1.f, 1.f}) {
@@ -102,6 +102,7 @@ bool vectorTool(const char* id, ToolGlyph glyph, const char* tip, bool active) {
 } // namespace
 void Studio::beginTransform(int mode, int axis, ImVec2 mouse) {
     drag = {};
+    firstPick = {};
     if (liveEdit)
         commit();
     drag.wasDirty = dirty;
@@ -273,13 +274,13 @@ void Studio::screen() {
             if (button(tabs[i], narrow ? 0 : 86, i == workspace ? 1 : 0, 29))
                 switchWorkspace(i);
         }
-        I::SameLine(I::GetWindowWidth() - (narrow ? 183 : 215));
+        I::SameLine(I::GetWindowWidth() - (narrow ? 195 : 215));
         auto d = scene.dimension;
         if (choice("##dimension", d, dimensions, narrow ? 62 : 70))
             changeDimension(d);
         hint("Dimension   •   XY, layered XY or full XYZ");
         I::SameLine();
-        if (choice("##style", scene.style, styles, narrow ? 104 : 127))
+        if (choice("##style", scene.style, styles, narrow ? 116 : 127))
             commit("Shading changed");
         hint("Visual style   •   Independent of scene dimension");
         I::EndDisabled();
@@ -299,10 +300,15 @@ void Studio::screen() {
         origin.y += (h - rh) * .5f;
     }
     const bool editing = !playing && !simulating && !writer;
-    if (!writer && (rw != viewWidth || rh != viewHeight || repaint)) {
-        viewWidth = rw;
-        viewHeight = rh;
-        drawViewport(rw, rh);
+    const auto density = I::GetIO().DisplayFramebufferScale;
+    const int pixelWidth = std::max(1, int(std::lround(rw * density.x)));
+    const int pixelHeight = std::max(1, int(std::lround(rh * density.y)));
+    if ((shot.pending || lightingShot.pending) && !writer && pendingPNG.empty())
+        renderShotPreview(lightingShot.pending);
+    if (!writer && (pixelWidth != viewWidth || pixelHeight != viewHeight || repaint)) {
+        viewWidth = pixelWidth;
+        viewHeight = pixelHeight;
+        drawViewport(pixelWidth, pixelHeight);
     }
     auto dl = I::GetWindowDrawList();
     ImVec2 end = {origin.x + rw, origin.y + rh};
@@ -317,6 +323,22 @@ void Studio::screen() {
     }
     if (renderer.view())
         dl->AddImage((ImTextureID)renderer.view(), origin, end);
+    // A bright sky or emissive surface can be lighter than the UI text.
+    // Back just the message, keeping the rest of the shot unobstructed.
+    auto overlay = [&](ImVec2 p, int tint, const char* text) {
+        const float available = std::max(1.f, end.x - p.x - 15);
+        const auto size = I::CalcTextSize(text);
+        const ImVec2 a{p.x - 6, p.y - 3};
+        const ImVec2 b{p.x + std::min(available, size.x) + 6, p.y + I::GetTextLineHeight() + 3};
+        dl->AddRectFilled(a, b, ink(bg, .86f), 4);
+        if (size.x <= available && size.y <= I::GetTextLineHeight())
+            dl->AddText(p, ink(tint), text);
+        else {
+            fittedText(p, available, tint, text);
+            if (I::IsMouseHoveringRect(a, b))
+                I::SetTooltip("%s", text);
+        }
+    };
     // Reserve a strip above the navigation area for the tools.
     float shelf = film || !editing ? 0 : 52;
     if (editing && !film) {
@@ -590,8 +612,9 @@ void Studio::screen() {
                     select(picked, toggle || append);
                     scrollToSelection = selection != 0;
                 }
-                if (!tool && I::IsMouseDoubleClicked(0) && selection)
+                if (!tool && !toggle && !append && I::IsMouseDoubleClicked(0) && firstPick.viewport == picked)
                     focus();
+                firstPick.viewport = !tool && !toggle && !append ? picked : 0;
                 if (tool && !toggle && selection && picked) {
                     beginTransform(tool, hit == 3 ? -1 : hit, mouse);
                     if (drag.mode) {
@@ -719,37 +742,35 @@ void Studio::screen() {
                     std::snprintf(info, sizeof(info), "Scale   %.3f ×", factor);
                 }
                 applyTransform(move, degrees, resize);
-                auto a = ImVec2{origin.x + 14, end.y - 51};
-                dl->AddRectFilled({a.x - 5, a.y - 2}, {a.x + I::CalcTextSize(info).x + 7, a.y + 19},
-                                  ink(field, .9f), 3);
-                dl->AddText(a, ink(gold), info);
+                overlay({origin.x + 15, end.y - 55}, gold, info);
             }
             if (closing)
                 endTransform();
         }
         dl->PopClipRect();
-        if (viewMoved && released) {
+        if (viewMoved && (released || (!io.MouseDown[1] && !io.MouseDown[2]))) {
             commit("Camera moved");
             viewMoved = false;
         }
         if (!film && rh > 160) {
             auto text = flat ? "Right drag to pan    /    Wheel to zoom"
                              : "Right drag to orbit    /    Middle drag to pan    /    Wheel to zoom";
-            I::PushFont(ui, 15);
+            I::PushFont(ui, 17);
             if (I::CalcTextSize(text).x < rw - 36)
-                dl->AddText({origin.x + 15, end.y - 28}, ink(cream, .78f), text);
+                overlay({origin.x + 15, end.y - 28}, cream, text);
             I::PopFont();
         }
     }
     if (simulating) {
         char data[128];
-        std::snprintf(data, sizeof(data), "%s    %.2f s    /    %zu contacts",
-                      paused ? "Paused" : "Simulating", runtime.time(), runtime.contactCount());
-        dl->AddText({origin.x + 15, origin.y + 13}, ink(gold), data);
+        const size_t contacts = runtime.contactCount();
+        std::snprintf(data, sizeof(data), "%s    %.2f s    /    %zu contact%s",
+                      paused ? "Paused" : "Simulating", runtime.time(), contacts, contacts == 1 ? "" : "s");
+        overlay({origin.x + 15, origin.y + 13}, gold, data);
         dl->AddRect(origin, end, ink(rose), 0, 0, 2);
     }
     if (!renderer.warning().empty()) {
-        dl->AddText({origin.x + 15, origin.y + 64}, ink(rose), renderer.warning().c_str(), nullptr);
+        overlay({origin.x + 15, origin.y + 64}, rose, renderer.warning().c_str());
     }
     if (!wideView && film) {
         I::SetCursorPos({12, I::GetWindowHeight() - 150});
@@ -800,15 +821,21 @@ void Studio::timeline() {
     auto p = I::GetCursorScreenPos();
     auto dl = I::GetWindowDrawList();
     float start = p.x + 67, len = w - 100;
-    I::PushFont(ui, 13);
-    dl->AddText({p.x, p.y + 26}, ink(muted), selected ? "Object" : "Camera");
-    dl->AddText({p.x, p.y + 59}, ink(muted), "Audio");
+    I::PushFont(ui, 15);
+    dl->AddText({p.x + 8, p.y + 26}, ink(muted), selected ? "Object" : "Camera");
+    dl->AddText({p.x + 8, p.y + 59}, ink(muted), "Audio");
     dl->AddRectFilled({start, p.y + 20}, {start + len, p.y + 49}, ink(field), 4);
     dl->AddRectFilled({start, p.y + 53}, {start + len, p.y + 82}, ink(field), 4);
-    for (int i = 0; i <= 8; i++) {
-        float x = start + i * len / 8;
+    const auto digits = scene.duration < 100 ? "99.000" : scene.duration < 1000 ? "999.000" : "3600.000";
+    const int divisions = len < 8 * (I::CalcTextSize(digits).x + 8) ? 4 : 8;
+    for (int i = 0; i <= divisions; i++) {
+        float x = start + i * len / divisions;
         char s[32];
-        std::snprintf(s, sizeof(s), "%.1f", scene.duration * i / 8);
+        auto count = std::snprintf(s, sizeof(s), "%.3f", scene.duration * i / divisions);
+        while (count > 0 && s[count - 1] == '0')
+            s[--count] = 0;
+        if (count > 0 && s[count - 1] == '.')
+            s[--count] = 0;
         dl->AddText({x - I::CalcTextSize(s).x / 2, p.y}, ink(muted), s);
         dl->AddLine({x, p.y + 19}, {x, p.y + 82}, ink(edge));
     }
@@ -855,7 +882,50 @@ void Studio::timeline() {
     I::EndDisabled();
 }
 
+void Studio::footer(float w) {
+    const auto corner = I::GetWindowPos();
+    const float y = corner.y + (foot - 17) * .5f;
+    float x = corner.x + 16;
+    I::PushFont(bold, 17);
+    auto* state = dirty ? "Modified" : "Ready";
+    I::GetWindowDrawList()->AddText({x, y}, ink(dirty ? gold : success), state);
+    x += I::CalcTextSize(state).x + 18;
+    I::PopFont();
+
+    I::PushFont(ui, 17);
+    auto stats = renderer.stats();
+    const auto full = viewportError.empty() ? renderSummary(stats, scene.physics.hz, false)
+                                            : std::string("Viewport unavailable");
+    const auto summary = viewportError.empty() && I::CalcTextSize(full.c_str()).x > w * .53f
+                             ? renderSummary(stats, scene.physics.hz, true)
+                             : full;
+    const float span = std::min(I::CalcTextSize(summary.c_str()).x, w * .62f);
+    const float right = corner.x + w - 16 - span;
+    fittedText({right, y}, span, viewportError.empty() ? muted : rose, summary);
+    if (summary != full && I::IsMouseHoveringRect({right, y}, {right + span, y + 17}))
+        I::SetTooltip("%s", full.c_str());
+
+    // Allocate the remaining row by measured text width. Keep the status readable
+    // even for long scene names and expose the full strings on hover.
+    const float room = std::max(0.f, right - x - 40);
+    const float name = std::min(I::CalcTextSize(scene.name.c_str()).x,
+                                std::max(room * .48f, room - I::CalcTextSize(status.c_str()).x));
+    bool shortened = fittedText({x, y}, name, cream, scene.name);
+    shortened |= fittedText({x + name + 18, y}, room - name, muted, status);
+    if (shortened && I::IsMouseHoveringRect({x, y}, {right - 12, y + 17}))
+        I::SetTooltip("%s\n%s", scene.name.c_str(), status.c_str());
+    I::PopFont();
+}
+
 void Studio::frame(double dt) {
+    // ImGui counts clicks globally, even across a scene reload or a focus change.
+    // Only a plain pick in the same view can start a double-click to frame.
+    const auto& io = I::GetIO();
+    if (io.AppFocusLost || I::IsMouseClicked(1) || I::IsMouseClicked(2) ||
+        (I::IsMouseClicked(0) && !I::IsMouseDoubleClicked(0)))
+        firstPick = {};
+    if (io.AppFocusLost && (drag.mode || viewMoved))
+        cancelGesture();
     if (!pendingPNG.empty())
         exportPNG();
     actions();
@@ -891,24 +961,7 @@ void Studio::frame(double dt) {
         I::EndDisabled();
         I::End();
         box("Footer", 0, h - foot, w, foot, 0x18161c);
-        I::SetCursorPos({16, 6});
-        I::PushFont(ui, 15);
-        I::PushClipRect({0, h - foot}, {w - 516, h}, true);
-        txt(dirty ? gold : success, dirty ? "Modified" : "Ready");
-        I::SameLine(0, 18);
-        I::Text("%s%s", scene.name.c_str(), dirty ? " *" : "");
-        I::SameLine(0, 20);
-        txt(muted, status.c_str());
-        I::PopClipRect();
-        I::SetCursorPos({w - 502, 6});
-        if (viewportError.empty()) {
-            auto stats = renderer.stats();
-            I::TextDisabled("%u visible   /   %u draws   /   %llu tris   /   %d x %d   /   %d Hz physics",
-                            stats.visible, stats.draws, stats.triangles, stats.width, stats.height,
-                            scene.physics.hz);
-        } else
-            txt(rose, "Viewport unavailable");
-        I::PopFont();
+        footer(w);
         I::End();
     }
     I::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});

@@ -1,0 +1,64 @@
+{
+  "utc": "2026-12-29T06:56:08.588087+00:00",
+  "sha256": {
+    "build/out/Release/test-physics.exe": "4f9c0e06abc4fa3ece1328c1d0cedb29c20bef2033e98f647034754d17ed663b",
+    "build/out/Release/test-qa-dynamics.exe": "27d6e6c9851a2815da54391215bcc1f52afa96e9cc730f5f1b7e5831b843ac90",
+    "build/out/Release/test-qa-rotation.exe": "d615fc0653bd7032b4515199b40ed9a49421f894788cec2d95ed76e7ecbb143e",
+    "build/out/Release/test-qa-sensors.exe": "6522e7e55818ee67386b653e83c4dee249dc9abf140c7886ec5ef293dae0592c",
+    "build/out/Release/test-runtime.exe": "b7bb75eb987d68878eac27262cdd3932784c180cb08dfe06e4ddddfa93d53650",
+    "engine/collision.hpp": "dd9b32a322665d81be4c482c0e6c8dea1cc390d00dfacbdb9cdbe596103f504f",
+    "engine/dynamics.cpp": "f906251ffe15eb6ee4f83c4af8e630fea3572b7efd365513680c8e268e687fb3",
+    "engine/physics.cpp": "f70650b01483226e631b9a17f8bdbf15c33425a2aadd4c6891aa50ed399497d3",
+    "engine/physics.hpp": "40bfb3d9ea1867e02d19ab6df266015816ac44261e8ca42726b6f525c373bb40",
+    "engine/rigid_body.hpp": "9da5f1e7f48870d72d145c559b0c15dd20315b85f56dfee855eee9c4e0662a45",
+    "engine/runtime.cpp": "5996d8dd68e65640263747c4fdb018a2b30695e7322de3524bdff630d8313792",
+    "engine/runtime.hpp": "5c3741d4c21f9fbc8741a1601d5106aee6e87cd8357faa384e0781f706da220f",
+    "engine/scene.cpp": "61b7acf3d0a745d84956df0c77c721c9fb8b699270e5bee04b3b91584441b0e5",
+    "engine/scene.hpp": "ebe28eade31618fdfcc62bb03bbb5285f6662aa28ffd95beea269b333e2487e1",
+    "tests/physics.cpp": "4c6636455e95dd514e965c4903fdaea10d54833646809d83b7021e4911f07a63",
+    "tests/qa-dynamics.cpp": "0cf80cc16901bd73ec90bed006419eda94179ed294d09ac2be1a5b4d54ebc499",
+    "tests/qa-rotation.cpp": "6a80a73f40ac3184cb2b0e7826e9aa695d482a44c7c76ca27f7f067b431ce7b5",
+    "tests/qa-sensors.cpp": "0fc904e7dc0d7fb9cf5026a5012b16fdcc50d09719fa9bc3836d6ba7a4e20484",
+    "tests/runtime.cpp": "7204d0c65942b1ddd8ef4f117d57b8e7f4d903c0e01872f9d89e61ae56486c1c"
+  },
+  "checks": [
+    {
+      "binary": "test-physics.exe",
+      "args": [],
+      "exit": 0,
+      "output": "100 s free spin, max relative momentum error 5.46044e-06, energy error 4.82585e-06\n2D 10 s offset stack, maximum height error 0 m, vertical speed 2.43615e-18 m/s\n3D 10 s offset stack, maximum height error 0 m, vertical speed 3.42448e-18 m/s\n40,000 shape pairs. 4820 overlaps, 4111 swept hits, max impact depth 1.22125e-15 m\n580 physics checks passed\n"
+    },
+    {
+      "binary": "test-runtime.exe",
+      "args": [],
+      "exit": 0,
+      "output": "135 runtime checks passed\n"
+    },
+    {
+      "binary": "test-qa-dynamics.exe",
+      "args": [],
+      "exit": 0,
+      "output": "Free top 60 Hz, axis error 0.00321036, angular speed vector error 0.00722799 rad/s\nFree top 120 Hz, axis error 0.000803783, angular speed vector error 0.00180907 rad/s\nFree top 240 Hz, axis error 0.000200236, angular speed vector error 0.0004527 rad/s\n144 mechanics checks, 0 failures\n"
+    },
+    {
+      "binary": "test-qa-dynamics.exe",
+      "args": [
+        "--accuracy"
+      ],
+      "exit": 0,
+      "output": "Free top 60 Hz, axis error 0.00321036, angular speed vector error 0.00722799 rad/s\nFree top 120 Hz, axis error 0.000803783, angular speed vector error 0.00180907 rad/s\nFree top 240 Hz, axis error 0.000200236, angular speed vector error 0.0004527 rad/s\n153 mechanics checks, 0 failures\n"
+    },
+    {
+      "binary": "test-qa-sensors.exe",
+      "args": [],
+      "exit": 0,
+      "output": "928 sensor checks, 0 failures\n"
+    },
+    {
+      "binary": "test-qa-rotation.exe",
+      "args": [],
+      "exit": 0,
+      "output": "Peak angular contact errors, normal 3.71146e-07, point 1.02832e-07 m, normal impulse 2.54144e-05 N s\n767 rotation checks, 0 failures\n"
+    }
+  ]
+}

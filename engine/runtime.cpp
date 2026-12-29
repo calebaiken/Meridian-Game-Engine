@@ -71,12 +71,23 @@ void Runtime::ensureIdle() const {
         throw std::logic_error("Cannot advance or reset the runtime from a tick callback");
 }
 
+void PhysicsTotals::record(const PhysicsStats& stats, std::uint64_t completedTick) {
+    substepTicks += stats.substepLimit;
+    sweepTicks += stats.sweepLimit;
+    spinTicks += stats.spinLimit;
+    angularSweepTicks += stats.angularSweepLimit;
+    angularSweeps += stats.angularSweeps;
+    if (!firstTick && (stats.substepLimit || stats.sweepLimit || stats.spinLimit || stats.angularSweepLimit))
+        firstTick = completedTick;
+}
+
 void Runtime::reset() {
     ensureIdle();
     physics.reset();
     previous_.clear();
     input.actions_.clear();
     ticks_ = rateTicks_ = 0;
+    totals_ = {};
     clockHz_ = 0;
     time_ = remainder_ = rateStart_ = clockError_ = 0;
 }
@@ -100,6 +111,11 @@ int Runtime::advance(Scene& scene, double seconds) {
 void Runtime::step(Scene& scene) {
     ensureIdle();
     runTick(scene, period(scene));
+}
+
+std::size_t Runtime::sensorCount() const {
+    return std::count_if(physics.contacts.begin(), physics.contacts.end(),
+                         [](const Contact& c) { return c.sensor; });
 }
 
 void Runtime::advanceClock(int hz) {
@@ -140,6 +156,7 @@ void Runtime::runTick(Scene& scene, double dt) {
             physics.step(scene);
         }
         advanceClock(rate);
+        totals_.record(physics.stats, ticks_);
         scene.sampleTime = time_;
         if (onContact)
             dispatch(scene, tick.index);
@@ -161,6 +178,10 @@ void Runtime::dispatch(Scene& scene, std::uint64_t index) {
         if (j == current.size() || (i < previous_.size() && earlier(previous_[i], current[j]))) {
             onContact(scene, {ContactPhase::Exit, previous_[i++], index});
         } else if (i == previous_.size() || earlier(current[j], previous_[i])) {
+            onContact(scene, {ContactPhase::Enter, current[j++], index});
+        } else if (previous_[i].sensor != current[j].sensor) {
+            // End the old type of interaction before announcing the new one.
+            onContact(scene, {ContactPhase::Exit, previous_[i++], index});
             onContact(scene, {ContactPhase::Enter, current[j++], index});
         } else {
             onContact(scene, {ContactPhase::Stay, current[j++], index});

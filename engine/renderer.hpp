@@ -8,6 +8,7 @@ struct ID3D11DeviceContext;
 struct ID3D11ShaderResourceView;
 
 namespace meridian {
+struct Model;
 
 // Visibility counts enabled entities intersecting the camera frustum. Draws
 // and triangles count geometry submissions before rasterization, excluding
@@ -20,7 +21,14 @@ struct RenderStats {
     uint64_t uploadBytes = 0;
     // Logical payload, excluding resource padding, heaps and driver memory.
     uint64_t assetBytes = 0;
-    uint32_t assetLoads = 0;
+    uint32_t assetLoads = 0, mapLoads = 0, materialUpdates = 0;
+    uint32_t skyLoads = 0;
+    uint64_t skyBytes = 0;
+    uint32_t localLights = 0, culledLights = 0, lightTileReferences = 0;
+    uint32_t shadowFaces = 0, shadowFaceDraws = 0, unshadowedByBudget = 0;
+    uint64_t lightGridBytes = 0, shadowAtlasBytes = 0;
+    uint64_t bloomBytes = 0, targetBytes = 0;
+    uint32_t bloomPasses = 0;
     uint32_t posesEvaluated = 0;
     uint64_t animatedBytes = 0, rigBytes = 0;
 };
@@ -36,6 +44,10 @@ class Renderer {
 
     void init(ID3D11Device*, ID3D11DeviceContext*);
     void clearAssets();
+    void reloadAsset(const std::string& path);
+    // Seed the same path cache used by draw from a validated import. No file
+    // I/O, no retained copy of the decoded bind mesh, and no change on failure.
+    void primeModel(const std::string& path, const Model& decoded);
     void draw(const Scene&, int width, int height, bool grid, uint32_t selected = 0,
               const std::unordered_set<uint32_t>* group = nullptr);
     ID3D11ShaderResourceView* view() const;

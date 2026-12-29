@@ -1,6 +1,7 @@
 #include "engine/files.hpp"
 #include "engine/media.hpp"
 #include "engine/renderer.hpp"
+#include "rig-fixtures.hpp"
 #include <d3d11.h>
 #include <mfapi.h>
 #include <mfidl.h>
@@ -16,6 +17,7 @@ using namespace meridian;
 using Microsoft::WRL::ComPtr;
 constexpr int width = 320, height = 180, fps = 24, count = 18;
 constexpr LONGLONG ticks = 10'000'000;
+enum class Subject { Camera, Skin };
 using Image = std::array<int, (width / 4) * (height / 4)>;
 using Sequence = std::vector<Image>;
 
@@ -31,12 +33,13 @@ void check(HRESULT hr, const char* message) {
 struct Fixture {
     fs::path dir = fs::temp_directory_path() / (L"meridian-film-" + std::to_wstring(GetCurrentProcessId()) +
                                                 L"-" + std::to_wstring(GetTickCount64()));
-    fs::path sound = dir / L"silence.wav", movie = dir / L"capture.mp4";
+    fs::path sound = dir / L"silence.wav", movie = dir / L"capture.mp4", model = dir / L"skin.glb";
     Fixture() { expect(fs::create_directory(dir), "Temporary file collision"); }
     ~Fixture() {
         std::error_code ec;
         fs::remove(movie, ec);
         fs::remove(sound, ec);
+        fs::remove(model, ec);
         fs::remove(dir, ec);
     }
     void writeSilence() const {
@@ -79,20 +82,8 @@ double error(const Image& a, const Image& b) {
     return double(sum) / a.size();
 }
 
-Sequence record(const Fixture& fixture) {
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> context;
-    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
-    check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
-                            nullptr, &context),
-          "WARP");
-    Renderer renderer;
-    renderer.init(device.Get(), context.Get());
-    Scene scene;
+void cameraScene(Scene& scene) {
     scene.style = Style::Cinematic;
-    scene.duration = float(count) / fps;
-    scene.environment.shadows = false;
-    scene.audio.push_back({utf8(fixture.sound.wstring()), 0, 0, scene.duration, 1});
     for (int n = 0; n < 2; ++n) {
         auto& e = scene.entities.emplace_back();
         e.id = n + 1;
@@ -112,6 +103,41 @@ Sequence record(const Fixture& fixture) {
     setTransformKey(moving, 12.f / fps);
     moving.position.y += 1.5f;
     setTransformKey(moving, 17.f / fps);
+}
+
+void skinScene(Scene& scene, const Fixture& fixture) {
+    rigchecks::skin(false).save(fixture.model);
+    scene.dimension = Dimension::Flat;
+    scene.style = Style::Clean;
+    scene.camera = defaultCamera(scene.dimension);
+    scene.camera.span = 6;
+    scene.environment.background = {0, 0, 0};
+    auto& e = scene.entities.emplace_back();
+    e.id = 23;
+    e.shape = Shape::Model;
+    e.path = utf8(fixture.model.wstring());
+    e.size = {2, 2, .001f};
+    e.color = {1, 1, 1};
+    e.animation = {0, 2, 0, true}; // One-second clip loops at output frame 12.
+}
+
+Sequence record(const Fixture& fixture, Subject subject) {
+    ComPtr<ID3D11Device> device;
+    ComPtr<ID3D11DeviceContext> context;
+    const D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+    check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, &level, 1, D3D11_SDK_VERSION, &device,
+                            nullptr, &context),
+          "WARP");
+    Renderer renderer;
+    renderer.init(device.Get(), context.Get());
+    Scene scene;
+    scene.duration = float(count) / fps;
+    scene.environment.shadows = false;
+    scene.audio.push_back({utf8(fixture.sound.wstring()), 0, 0, scene.duration, 1});
+    if (subject == Subject::Skin)
+        skinScene(scene, fixture);
+    else
+        cameraScene(scene);
     validate(scene);
     MovieWriter writer(utf8(fixture.movie.wstring()), width, height, fps, scene.audio);
     Sequence original;
@@ -119,10 +145,16 @@ Sequence record(const Fixture& fixture) {
         scene.camera = sampleCamera(scene, float(frame) / fps);
         sampleTransforms(scene, float(frame) / fps);
         renderer.draw(scene, width, height, false);
-        if (frame == 12)
-            expect(renderer.pick(scene, .5f, .5f) == 1, "Before motion, object must cover center");
-        if (frame == 17)
-            expect(renderer.pick(scene, .5f, .5f) == 0, "After motion, object must clear center");
+        if (subject == Subject::Skin) {
+            if (frame == 0 || frame == 11 || frame == 12)
+                expect(renderer.pick(scene, 167.5f / width, 72.f / height) == (frame == 11 ? 23u : 0u),
+                       "Skinned preview pick disagrees with the expected loop phase");
+        } else {
+            if (frame == 12)
+                expect(renderer.pick(scene, .5f, .5f) == 1, "Before motion, object must cover center");
+            if (frame == 17)
+                expect(renderer.pick(scene, .5f, .5f) == 0, "After motion, object must clear center");
+        }
         expect(renderer.warning().empty(), "Renderer warning");
         const auto rgba = renderer.pixels();
         expect(rgba.size() == width * height * 4, "Wrong viewport size");
@@ -157,7 +189,7 @@ Image decode(IMFSample* frame) {
     return image;
 }
 
-void verify(const Fixture& fixture, const Sequence& original) {
+Sequence readMovie(const Fixture& fixture, const Sequence& original) {
     constexpr DWORD video = DWORD(MF_SOURCE_READER_FIRST_VIDEO_STREAM);
     constexpr DWORD audio = DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
     ComPtr<IMFSourceReader> reader;
@@ -197,6 +229,12 @@ void verify(const Fixture& fixture, const Sequence& original) {
     }
     expect(decoded.size() == count, "Truncated video");
     expect(worst < 4, "Decoded luma does not match renderer");
+    std::cout << count << " WARP frames, " << fps << " fps, H.264 + AAC. Peak mean luma error " << worst
+              << '\n';
+    return decoded;
+}
+
+void verifyCamera(const Sequence& original, const Sequence& decoded) {
     expect(error(decoded[0], decoded[4]) > 8 && error(decoded[4], decoded[8]) > 8, "Missing pan");
     expect(error(decoded[8], decoded[11]) < 3 && error(decoded[11], decoded[12]) > 8 &&
                error(decoded[12], decoded[0]) < 3,
@@ -207,8 +245,55 @@ void verify(const Fixture& fixture, const Sequence& original) {
     constexpr size_t center = (height / 8) * (width / 4) + width / 8;
     expect(decoded[12][center] - decoded[17][center] > 60,
            "Object did not clear the center of the decoded frame");
-    std::cout << count << " WARP frames, " << fps << " fps, H.264 + AAC. Peak mean luma error " << worst
-              << '\n';
+}
+
+// Independent of the pose sampler. A 2-unit change of the child joint moves
+// vertex B by 2t and C by 2t * 191/255. Vertex A stays fixed at (-1,-1).
+// The orthographic camera projects one unit onto 30 px. Omit a 1.5 px band
+// around edges where rasterization and H.264 quantization can change coverage.
+void verifySkin(const Sequence& preview, const Sequence& decoded) {
+    int probes = 0, previewErrors = 0, decodedErrors = 0;
+    for (int frame = 0; frame < count; ++frame) {
+        const double phase = (frame % 12) / 12.;
+        const double by = -1 + 2 * phase, cy = 1 + 2 * phase * 191 / 255.;
+        int foreground = 0, misses = 0;
+        size_t index = 0;
+        for (int y = 2; y < height; y += 4) {
+            const double py = (90 - (y + .5)) / 30;
+            for (int x = 2; x < width; x += 4, ++index) {
+                const double u = (x + .5 - 130) / 60;
+                if (u < .025 || u > .975)
+                    continue;
+                const double lower = std::lerp(-1., by, u), upper = std::lerp(cy, by, u);
+                if (std::abs(py - lower) < .05 || std::abs(py - upper) < .05)
+                    continue;
+                const bool covered = lower < py && py < upper;
+                foreground += covered;
+                previewErrors += covered != (preview[frame][index] > 120);
+                misses += covered != (decoded[frame][index] > 120);
+                ++probes;
+            }
+        }
+        expect(foreground >= 80, "Insufficient analytical skin probes");
+        expect(misses <= 2, "Decoded skin silhouette disagrees with the analytical joint pose");
+        decodedErrors += misses;
+    }
+    expect(!previewErrors, "Preview silhouette disagrees with the analytical joint pose");
+    expect(preview[0] == preview[12] && error(decoded[0], decoded[12]) < 3,
+           "The animated skin failed to return to the first pose");
+    std::cout << "Two-joint GLB at 2x, loop at frame 12. " << probes << " analytical probes, "
+              << previewErrors << " preview and " << decodedErrors << " H.264 mismatches\n";
+}
+
+void run(Subject subject) {
+    Fixture fixture;
+    fixture.writeSilence();
+    const auto original = record(fixture, subject);
+    const auto decoded = readMovie(fixture, original);
+    if (subject == Subject::Skin)
+        verifySkin(original, decoded);
+    else
+        verifyCamera(original, decoded);
 }
 } // namespace
 
@@ -217,9 +302,8 @@ int main() {
         return 2;
     try {
         meridian::Media media;
-        Fixture fixture;
-        fixture.writeSilence();
-        verify(fixture, record(fixture));
+        run(Subject::Camera);
+        run(Subject::Skin);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         CoUninitialize();

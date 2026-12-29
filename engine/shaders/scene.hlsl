@@ -1,14 +1,11 @@
-#pragma once
-
-// Compiled from memory at startup. Keep these cbuffers in lockstep with
-// Frame and Instance in renderer.cpp. Matrices use DirectXMath row vectors.
-namespace meridian {
-inline constexpr char rendererShaders[] = R"HLSL(
+// Scene and material layouts must agree with the C++ structures. DirectXMath uses row vectors.
 cbuffer Frame : register(b0) {
     row_major float4x4 vp, invVP, lightVP;
     float4 eyeExposure, sunIntensity, backgroundAmbient;
     float4 resolution; // source XY, destination ZW
     float4 projection; // _11, _22, _33, _43
+    float4 sunlight, fog;
+    float4 post; // bloom intensity, scene threshold, reserved, reserved
     uint dimension, style, selected, flags;
 };
 static const uint Flat=0, Space=2, Pixel32=1, Cartoon=3, Realistic=4, Cinematic=5;
@@ -30,6 +27,7 @@ Texture2D<uint> sceneID : register(t3);
 Texture2D<float> sceneDepth : register(t4);
 SamplerComparisonState shadowSampler : register(s1);
 SamplerState screenSampler : register(s2);
+#include "sky.hlsli"
 
 struct Vertex {
     float3 position:POSITION; float4 normal:NORMAL; float4 tangent:TANGENT;
@@ -97,29 +95,55 @@ void shadowPS(Surface i, bool front:SV_IsFrontFace) {
     if(alphaMode!=0)clip(baseColor(i).a-(alphaMode==1?materialParams.w:.38));
 }
 
-// Comparison sampling gives four depth tests per lookup. Fade at the shadow
-// camera's border instead of clamping the shadow at the edge of the map.
-float visibility(float3 p,float NoL) {
+// Project the geometric receiver plane into the orthographic sun map.
+// Its slope is independent of smooth normals and normal-map perturbations.
+float visibility(float3 p) {
     if(!(flags&2)) return 1;
     float3 light=mul(float4(p,1),lightVP).xyz;
+    float3 plane=cross(ddx(light),ddy(light));
     float2 uv=light.xy*float2(.5,-.5)+.5;
     float edge=max(abs(light.x),abs(light.y));
     if(edge>=1 || light.z<=0 || light.z>=1) return 1;
-    float z=light.z-(.000055+.00021*(1-NoL));
     uint w,h;
     shadowMap.GetDimensions(w,h);
+    float2 texel=1.0/float2(w,h);
+    // dz/du and dz/dv include the NDC-to-UV scale and vertical flip.
+    // Cap their summed magnitude for nearly edge-on or degenerate receivers.
+    float2 slope=plane.xy*float2(-2,2)*sign(plane.z)/max(abs(plane.z),1e-14);
+    slope*=texel*min(1,6/max(1,abs(slope.x)+abs(slope.y)));
+    // Hardware PCF compares four depths to one reference. Each neighbor
+    // lies within one texel per axis. The sun rasterizer already supplies
+    // at least the larger slope component, capped at .001 in depth.
+    float2 magnitude=abs(slope);
+    float margin=magnitude.x+magnitude.y-min(.001,max(magnitude.x,magnitude.y));
+    float z=light.z-margin-.000008;
     float v=0;
     [unroll] for(int x=-1;x<=1;x++) {
-        [unroll] for(int y=-1;y<=1;y++)
-            v+=shadowMap.SampleCmpLevelZero(shadowSampler,uv+float2(x,y)*1.22/w,z);
+        [unroll] for(int y=-1;y<=1;y++) {
+            float2 offset=float2(x,y)*1.22;
+            v+=shadowMap.SampleCmpLevelZero(shadowSampler,uv+offset*texel,z+dot(offset,slope));
+        }
     }
     return lerp(v/9,1,smoothstep(.84,1,edge));
 }
 float3 toDisplay(float3 c) {
     return lerp(12.92*c,1.055*pow(max(c,0),1/2.4)-.055,step(.0031308,c));
 }
+float3 fromDisplay(float3 c) {
+    return lerp(c/12.92,pow(max((c+.055)/1.055,0),2.4),step(.04045,c));
+}
+bool filmic(){ return dimension!=Flat && style>=Realistic; }
+// Unlit artwork and the editor backdrop specify output colors. Invert the
+// display curve so the single final transform preserves those colors.
+float3 displayLinearToScene(float3 y) {
+    y=saturate(y);
+    if (!filmic())return y/eyeExposure.w;
+    float3 a=2.51-2.43*y,b=.03-.59*y;
+    return (sqrt(b*b+.56*a*y)-b)/(2*a*eyeExposure.w);
+}
 float3 tonemap(float3 c) {
     c*=eyeExposure.w;
+    if(!filmic())return toDisplay(saturate(c));
     return toDisplay(saturate(c*(2.51*c+.03)/(c*(2.43*c+.59)+.14)));
 }
 float3 fresnel(float3 f0,float cosine) {
@@ -127,8 +151,7 @@ float3 fresnel(float3 f0,float cosine) {
 }
 // Cook-Torrance with a GGX normal distribution and height-correlated Smith
 // visibility. The analytic sky and broad light lobes approximate reflections.
-float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float metal,float ao) {
-    float3 l=sunIntensity.xyz;
+float3 directLobe(float3 base,float3 n,float3 v,float3 l,float nl,float rough,float metal) {
     float3 h=normalize(l+v+1e-7);
     float nv=max(.0001,saturate(dot(n,v))), nh=saturate(dot(n,h));
     rough=clamp(rough,.055,1);
@@ -138,7 +161,15 @@ float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float me
     float G=.5/max(.0001,nl*sqrt(nv*nv*(1-a2)+a2)+nv*sqrt(nl*nl*(1-a2)+a2));
     float3 f0=lerp(.04,base,metal), f=fresnel(f0,dot(v,h));
     float3 diffuse=base*(1-metal);
-    float3 direct=((1-f)*diffuse/PI+D*G*f)*nl*lit*sunIntensity.w*float3(1,.92,.82);
+    return ((1-f)*diffuse/PI+D*G*f)*nl;
+}
+#include "lights.hlsli"
+float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float metal,float ao) {
+    float3 direct=directLobe(base,n,v,sunIntensity.xyz,nl,rough,metal)*lit*sunIntensity.w*sunlight.rgb;
+    float3 f0=lerp(.04,base,metal);
+    float3 diffuse=base*(1-metal);
+    float nv=max(.0001,saturate(dot(n,v)));
+    rough=clamp(rough,.055,1);
     float3 r=reflect(-v,n);
     float3 ground=float3(.17,.128,.131),sky=float3(.57,.72,1.02);
     float3 hemisphere=lerp(ground,sky,.5+.5*n.y);
@@ -147,6 +178,10 @@ float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float me
     float horizon=exp(-abs(r.y)*8);
     reflected+=(peak*5+horizon*.75)*(1-.72*rough);
     float3 ambient=hemisphere*diffuse+reflected*fresnel(f0,nv)*(1-.58*rough);
+    [branch] if ((flags&32u)!=0) {
+        float3 irradiance=skyDiffuse(n)*diffuse*(1-fresnel(f0,nv));
+        ambient=irradiance+skySpecular(r,nv,rough,f0);
+    }
     return direct+ambient*backgroundAmbient.w*ao;
 }
 Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
@@ -160,7 +195,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     emission+=base*i.metalEmission.y;
     float3 outColor;
     if(unlit || dimension==Flat) {
-        outColor=toDisplay((base+emission)*eyeExposure.w);
+        outColor=filmic()?displayLinearToScene(base*eyeExposure.w)+emission:base+emission;
     } else {
         float3 v=normalize(eyeExposure.xyz-i.wp);
         float3 n=normalize(i.normal);
@@ -174,25 +209,30 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
         }
         if(dot(v,i.normal)<0)n=-n;
         float nl=saturate(dot(n,sunIntensity.xyz));
-        float lit=visibility(i.wp,nl);
+        float lit=visibility(i.wp);
         float3 color;
+        float rough=i.tint.w,metal=i.metalEmission.x;
         if(style>=Realistic) {
             float2 mr=materialParams.xy;
             if(maps&4)mr*=mapMetalRough.Sample(mapSampler[2],texUV(i.uv,2)).bg;
             float ao=1;
             if(maps&8)ao=lerp(1,mapOcclusion.Sample(mapSampler[3],texUV(i.uv,3)).r,materialParams.z);
-            color=pbr(base,n,v,nl,lit,mr.y*i.tint.w,max(mr.x,i.metalEmission.x),ao);
+            rough=mr.y*i.tint.w;
+            metal=max(mr.x,i.metalEmission.x);
+            color=pbr(base,n,v,nl,lit,rough,metal,ao);
         } else if(style==Cartoon) {
             float band=nl*lit;
             float3 paint=band<.18?float3(.24,.22,.35):band<.57?float3(.63,.59,.64):float3(1,.94,.88);
-            color=base*paint*(.55*backgroundAmbient.w+.26*sunIntensity.w);
+            color=base*paint*(.55*backgroundAmbient.w+.26*sunIntensity.w*sunlight.rgb);
             color+=.14*step(.76,1-dot(v,n));
-        } else color=base*(backgroundAmbient.w+.30*nl*lit*sunIntensity.w);
-        color+=emission;
-        outColor=style>=Realistic?tonemap(color):toDisplay(color*eyeExposure.w);
+        } else color=base*(backgroundAmbient.w+.30*nl*lit*sunIntensity.w*sunlight.rgb);
+        color+=emission+localContribution(int2(i.position.xy),i.wp,n,v,base,rough,metal);
+        outColor=color;
     }
+    if(fog.w>0 && dimension!=Flat)
+        outColor=lerp(fog.rgb,outColor,exp(-fog.w*distance(eyeExposure.xyz,i.wp)));
     Shaded s;
-    s.color=float4(outColor,alphaMode==2?texel.a:1);
+    s.color=float4(min(outColor,64000),alphaMode==2?texel.a:1);
     s.id=i.id;
     return s;
 }
@@ -209,9 +249,11 @@ float4 backdropPS(Fullscreen input):SV_Target {
     float2 ndc=input.uv*float2(2,-2)+float2(-1,1);
     float3 bg=backgroundAmbient.rgb;
     bg=bg*(1.03+.16*ndc.y-.08*dot(ndc,ndc))+float3(.013,.01,.022)*(1-saturate(length(ndc)));
-    if(!(flags&1)) return float4(bg,1);
+    if(!(flags&65))return float4(displayLinearToScene(fromDisplay(bg)),1);
     float4 a=mul(float4(ndc,0,1),invVP), b=mul(float4(ndc,.9,1),invVP);
     float3 origin=a.xyz/a.w, dir=normalize(b.xyz/b.w-origin);
+    float3 background=flags&64u?min(skyBackground(dir),64000):displayLinearToScene(fromDisplay(bg));
+    if(!(flags&1))return float4(background,1);
     bool ground=dimension==Space;
     float denom=ground?dir.y:dir.z;
     float t=-(ground?origin.y:origin.z)/(abs(denom)>.00001?denom:.00001);
@@ -226,8 +268,15 @@ float4 backdropPS(Fullscreen input):SV_Target {
     float3 ink=bg+grid*float3(.15,.139,.145);
     ink=lerp(ink,ground?float3(.25,.46,.73):float3(.31,.67,.52),axis.x*.81);
     ink=lerp(ink,float3(.76,.31,.39),axis.y*.86);
-    if(ground && t>0) ink*=.69+.31*visibility(hit,saturate(sunIntensity.y));
-    return float4(lerp(bg,ink,fade),1);
+    if(ground) {
+        float sunlightVisibility=visibility(hit);
+        if(t>0) ink*=.69+.31*sunlightVisibility;
+    }
+    float3 paint=displayLinearToScene(fromDisplay(ink));
+    if(flags&64u) {
+        fade*=max(grid,max(axis.x,axis.y));
+    }
+    return float4(lerp(background,paint,fade),1);
 }
 
 int2 clampPixel(int2 p) { return clamp(p,int2(0,0),int2(resolution.xy)-1); }
@@ -265,6 +314,7 @@ float occlusion(int2 p) {
     return 1-min(.48,sum*.090);
 }
 
+#include "bloom.hlsli"
 float4 finishPS(Fullscreen input):SV_Target {
     int2 p=clampPixel(int2(input.uv*resolution.xy));
     uint id=objectAt(p);
@@ -272,7 +322,10 @@ float4 finishPS(Fullscreen input):SV_Target {
     float3 c;
     if(retro) {
         float steps=style==0?15:63;
-        c=round(colorAt(p)*steps)/steps;
+        // Resolve the palette to integer display codes before the final
+        // UNORM write. Fractional codes near a half can vary by adapter.
+        float3 index=round(tonemap(colorAt(p))*steps);
+        c=round(index*255.0/steps)/255.0;
     } else {
         if(resolution.y>resolution.w*1.12) {
             // Four bilinear samples integrate the supersampled image.
@@ -283,6 +336,8 @@ float4 finishPS(Fullscreen input):SV_Target {
                    sceneColor.SampleLevel(screenSampler,input.uv+float2(-off.x,off.y),0).rgb);
         } else c=sceneColor.SampleLevel(screenSampler,input.uv,0).rgb;
         if(id && dimension!=Flat && style==Cinematic) c*=occlusion(p);
+        [branch] if(post.x>0) c+=post.x*bloomColor.SampleLevel(screenSampler,input.uv,0);
+        c=tonemap(c);
     }
     if(selected || style==Cartoon) {
         int d=max(1,(int)round(1.48*resolution.y/resolution.w));
@@ -298,5 +353,3 @@ float4 finishPS(Fullscreen input):SV_Target {
     }
     return float4(c,1);
 }
-)HLSL";
-} // namespace meridian

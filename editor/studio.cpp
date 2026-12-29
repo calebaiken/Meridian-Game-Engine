@@ -19,11 +19,21 @@ constexpr wchar_t sounds[] = L"Audio files\0*.wav;*.mp3;*.flac;*.m4a\0\0";
 constexpr wchar_t movies[] = L"MPEG-4 movie\0*.mp4\0\0";
 constexpr int frameRates[] = {24, 30, 60};
 constexpr int heights[] = {480, 720, 1080, 1440, 2160};
+constexpr size_t objectLimit = 100000;
+constexpr const char* objectLimitMessage = "Scene limit reached (100,000 objects).";
 constexpr const char* lightLimit = "This edit would enable more than 128 lights. Hide another light first.";
 bool activeLight(const Entity& e) {
     return e.enabled && e.light.kind != LightKind::Off;
 }
 } // namespace
+DisplayScale DisplayScale::fit(unsigned dpi, int w, int h) {
+    if (w < 1 || h < 1)
+        return {};
+    const float native = (dpi ? dpi : 96u) / 96.f;
+    // The work area can be smaller than a normally scaled minimum client.
+    const float room = std::min(float(w) / minWidth, float(h) / minHeight);
+    return {std::min(native, std::max(.5f, room))};
+}
 std::string Studio::choose(bool write, const wchar_t* types, const wchar_t* ext) {
     wchar_t file[32768]{};
     OPENFILENAMEW d{sizeof(d)};
@@ -167,6 +177,7 @@ void Studio::loaded(Scene s, const std::string& name) {
     liveEdit = viewMoved = false;
     lastZoom = -1;
     drag = {};
+    firstPick = {};
     chosen.clear();
     anchor = 0;
     scrollToSelection = false;
@@ -175,6 +186,7 @@ void Studio::loaded(Scene s, const std::string& name) {
     history.clear();
     future.clear();
     selection = 0;
+    inspectedLight = 0;
     clipIndex = -1;
     time = 0;
     workspace = 0;
@@ -233,6 +245,7 @@ void Studio::switchWorkspace(int next) {
     if (liveEdit)
         commit();
     workspace = next;
+    firstPick = {};
     repaint = true;
     if (next == 2)
         select(0);
@@ -352,9 +365,9 @@ void Studio::setVisibility(uint32_t id) {
             e.enabled = value;
     commit(value ? "Objects shown" : "Objects hidden");
 }
-void Studio::add(Entity e) {
-    if (scene.entities.size() >= 100000)
-        return alert("Scene limit reached (100,000 objects).");
+void Studio::add(Entity e, bool frameOnAdd) {
+    if (scene.entities.size() >= objectLimit)
+        return alert(objectLimitMessage);
     e.id = nextId(scene);
     switchWorkspace(0);
     select(e.id);
@@ -368,7 +381,9 @@ void Studio::add(Entity e) {
         e.position.z = 0;
     scene.entities.push_back(std::move(e));
     filter.clear();
-    commit("Object added");
+    if (frameOnAdd)
+        frameSelection();
+    commit(frameOnAdd ? "Asset imported" : "Object added");
 }
 void Studio::addLight(LightKind kind) {
     if (std::count_if(scene.entities.begin(), scene.entities.end(), activeLight) >= 128)
@@ -421,7 +436,7 @@ void Studio::duplicate() {
         return;
     if (lights > 128)
         return alert(lightLimit);
-    if (scene.entities.size() + source.size() > 100000)
+    if (scene.entities.size() + source.size() > objectLimit)
         return alert("The duplicates would exceed 100,000 objects in this scene.");
     uint32_t next = nextId(scene);
     float offset = std::min(limit, (maxX - minX) * 1.15f);
@@ -480,14 +495,16 @@ void Studio::import(const std::string& file) {
             commit("Sound added at playhead");
             return;
         }
+        // Reject before decoding or replacing a shared model in the renderer.
+        if (scene.entities.size() >= objectLimit)
+            return alert(objectLimitMessage);
         Entity e;
         e.name = utf8(src.stem().wstring());
         e.path = file;
         e.color = {1, 1, 1};
         if (ext == L".glb") {
             auto m = loadModel(file);
-            rigPath.clear();
-            renderer.clearAssets();
+            cacheImportedModel(file, m);
             e.size = m.size;
             // Leave the embedded material factors intact on import.
             e.roughness = 1;
@@ -499,8 +516,7 @@ void Studio::import(const std::string& file) {
             e.shape = Shape::Sprite;
         } else
             throw std::runtime_error("Import GLB, PNG, JPEG, BMP or a WAV, MP3, FLAC or M4A audio file.");
-        add(e);
-        focus();
+        add(std::move(e), true);
     } catch (const std::exception& e) {
         alert(e.what());
     }
@@ -545,7 +561,7 @@ bool Studio::placeCamera(Camera& c, Vec3 target, Vec3 offset, bool frame) {
     }
     return false;
 }
-void Studio::focus() {
+void Studio::frameSelection() {
     auto& active = workspace == 2 ? motion : scene;
     Vec3 lo{1e30f, 1e30f, 1e30f}, hi{-1e30f, -1e30f, -1e30f};
     bool found = false;
@@ -582,6 +598,9 @@ void Studio::focus() {
         placeCamera(c, target, offset, true);
         c.span = std::clamp(radius * 2.4f / std::min(1.f, aspect), .01f, 10000.f);
     }
+}
+void Studio::focus() {
+    frameSelection();
     if (workspace == 2)
         repaint = true;
     else

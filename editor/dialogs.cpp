@@ -1,5 +1,6 @@
 #include "editor/controls.hpp"
 #include <cctype>
+#include <numeric>
 namespace meridian {
 using namespace controls;
 void Studio::palette() {
@@ -141,17 +142,20 @@ void Studio::palette() {
         commandIndex = (commandIndex + delta + int(filtered.size())) % int(filtered.size());
         if (enter)
             activate = commandIndex;
+        I::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, {0, .5f});
         for (int i = 0; i < int(filtered.size()); ++i) {
             auto& entry = *filtered[i];
             bool selected = i == commandIndex;
             if (I::Selectable(entry.label, selected, 0, {0, 26}))
                 activate = i;
             auto rect = I::GetItemRectMax();
-            I::GetWindowDrawList()->AddText({rect.x - 12 - I::CalcTextSize(entry.shortcut).x, rect.y - 26},
+            const float baseline = (I::GetItemRectMin().y + rect.y - I::GetFontSize()) * .5f;
+            I::GetWindowDrawList()->AddText({rect.x - 12 - I::CalcTextSize(entry.shortcut).x, baseline},
                                             ink(selected ? gold : muted), entry.shortcut);
             if (selected && (delta || changedQuery || I::IsWindowAppearing()))
                 I::SetScrollHereY(.5f);
         }
+        I::PopStyleVar();
     }
     I::EndChild();
     I::TextDisabled("Up/down to choose    •    Enter to run    •    Esc to close");
@@ -263,6 +267,77 @@ void Studio::palette() {
         break;
     }
 }
+void Studio::renderShotPreview(bool lighting) {
+    // Before screen() binds the viewport texture to ImGui, draw the requested
+    // aspect once. Keep only the small color view alive across the resize.
+    auto& tile = lighting ? lightingShot : shot;
+    tile.pending = false;
+    repaint = true;
+    try {
+        if (lighting) {
+            // Keep the authored lens, camera keys, and selection intact, including on a failed draw.
+            auto layered = scene;
+            layered.dimension = Dimension::Layered;
+            renderer.draw(layered, tile.width, tile.height, false);
+        } else
+            renderer.draw(workspace == 2 ? motion : scene, tile.width, tile.height, false);
+        if (renderer.warning().empty()) {
+            tile.texture = renderer.view();
+            tile.stats = renderer.stats();
+        } else
+            tile.error = renderer.warning();
+    } catch (const std::exception& e) {
+        tile.error = e.what();
+    }
+}
+
+void Studio::showShotPreview(ShotPreview& tile, int targetWidth, int targetHeight, float h, bool changing) {
+    const float density = I::GetIO().DisplayFramebufferScale.x;
+    const float w = width();
+    // Reuse the thumbnail across presets with the same aspect. Use exact integer
+    // multiples when possible, including every standard portrait and landscape size.
+    const int maxW = std::min({int((w - 6) * density), 768, viewWidth - 1});
+    const int maxH = std::min({int(h * density), 360, viewHeight - 1});
+    const int ratio = std::gcd(targetWidth, targetHeight);
+    const int x = targetWidth / ratio, y = targetHeight / ratio;
+    const int multiples = std::min(maxW / x, maxH / y);
+    // Projection fixes the vertical field of view. For a custom, irreducible
+    // ratio, round the width up and trim the extra columns symmetrically.
+    const int pixelsY = multiples ? y * multiples : std::min(maxH, maxW * y / x);
+    const int pixelsX = (pixelsY * x + y - 1) / y;
+    const bool narrow = pixelsX < 2 || pixelsY < 2;
+    if (narrow)
+        tile = {};
+    const bool same = tile.width == pixelsX && tile.height == pixelsY && tile.revision == revision;
+    if (!changing && !same && !narrow) {
+        tile = {};
+        tile.width = pixelsX;
+        tile.height = pixelsY;
+        tile.pending = true;
+        tile.revision = revision;
+    }
+    const auto p = I::GetCursorScreenPos();
+    auto* dl = I::GetWindowDrawList();
+    dl->AddRectFilled(p, {p.x + w, p.y + h}, ink(bg), 4);
+    if (!narrow && same && tile.texture) {
+        const float factor = std::min((w - 6) / targetWidth, h / targetHeight);
+        const float iw = targetWidth * factor, ih = targetHeight * factor;
+        ImVec2 a{p.x + (w - iw) * .5f, p.y + (h - ih) * .5f};
+        const float crop = .5f * (1.f - float(pixelsY * x) / (pixelsX * y));
+        dl->AddImage((ImTextureID)tile.texture.Get(), a, {a.x + iw, a.y + ih}, {crop, 0}, {1 - crop, 1});
+    } else {
+        const char* message = narrow               ? "Aspect too narrow for a preview"
+                              : changing           ? "Release to update the preview"
+                              : tile.error.empty() ? "Preparing preview…"
+                                                   : "Preview unavailable";
+        const auto size = I::CalcTextSize(message);
+        dl->AddText({p.x + (w - size.x) * .5f, p.y + (h - size.y) * .5f}, ink(muted), message);
+    }
+    I::Dummy({w, h});
+    if (same && !tile.error.empty())
+        hint(tile.error.c_str());
+}
+
 void Studio::modals() {
     auto launch = [&](const char* title, bool& request) {
         if (request) {
@@ -270,10 +345,10 @@ void Studio::modals() {
             request = false;
         }
     };
-    auto modal = [&](const char* title) {
+    auto modal = [&](const char* title, float preferredWidth = 440.f) {
         auto d = I::GetIO().DisplaySize;
         I::SetNextWindowPos({d.x * .5f, d.y * .5f}, ImGuiCond_Appearing, {.5f, .5f});
-        I::SetNextWindowSize({std::min(440.f, d.x - 24), 0});
+        I::SetNextWindowSize({std::min(preferredWidth, d.x - 24), 0});
         I::SetNextWindowSizeConstraints({0, 0}, {d.x - 24, d.y - 24});
         return I::BeginPopupModal(title, nullptr,
                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize);
@@ -284,6 +359,7 @@ void Studio::modals() {
     launch("Keyboard & controls", showHelp);
     launch("Export movie", showExport);
     launch("Export frame", showStill);
+    launch("2.5D lighting preview", showLighting);
     launch("Commands", showCommands);
     if (modal("Commands")) {
         if (esc)
@@ -292,6 +368,25 @@ void Studio::modals() {
             palette();
         I::EndPopup();
     }
+    const float previewHeight = std::clamp(I::GetIO().DisplaySize.y - 242.f, 120.f, 320.f);
+    const float previewWidth =
+        std::clamp(34.f + previewHeight * viewWidth / std::max(1, viewHeight), 478.f, 700.f);
+    if (modal("2.5D lighting preview", previewWidth)) {
+        note("Your scene stays in 2D. Sprites remain unlit in this preview.");
+        showShotPreview(lightingShot, std::max(1, viewWidth), std::max(1, viewHeight), previewHeight);
+        if (lightingShot.texture) {
+            lightStats(lightingShot.stats);
+            if (lightingShot.stats.visible == 0)
+                note("Aim the light at a visible surface to see its effect.");
+        } else if (!lightingShot.error.empty())
+            note(lightingShot.error.c_str());
+        else
+            I::Dummy({width(), I::GetTextLineHeight()});
+        if (button("Back to 2D", -1, 1) || esc)
+            close();
+        I::EndPopup();
+    } else if (lightingShot.width)
+        lightingShot = {};
     if (modal("Export frame")) {
         static const char* presets[] = {"640 × 360",   "1280 × 720",  "1920 × 1080",
                                         "2560 × 1440", "3840 × 2160", "1080 × 1920",
@@ -311,17 +406,24 @@ void Studio::modals() {
         }
         if (integer("Width", stillWidth, 1, 8192))
             stillPreset = 8;
+        const bool editingWidth = I::IsItemActive();
         if (integer("Height", stillHeight, 1, 8192))
             stillPreset = 8;
+        const bool changing = editingWidth || I::IsItemActive();
         if (workspace == 2)
             I::Text("Sequence    /    %.3f s", time);
         else
             I::TextUnformatted("Scene camera");
-        note("Lossless PNG with no grid, selection outlines or editing controls. Change the aspect ratio to "
-             "reframe the shot.");
-        bool allowed = stillWidth > 0 && stillHeight > 0 && uint64_t(stillWidth) * stillHeight <= 16777216;
-        if (!allowed)
-            txt(rose, "Choose up to 16 megapixels.");
+        const bool allowed = stillWidth > 0 && stillHeight > 0 && stillWidth <= 8192 && stillHeight <= 8192 &&
+                             uint64_t(stillWidth) * stillHeight <= 16777216;
+        if (allowed) {
+            showShotPreview(shot, stillWidth, stillHeight, 180, changing);
+            note("Framing preview. The full-size PNG omits grids and editor overlays.");
+        } else {
+            shot = {};
+            I::Dummy({width(), 180});
+            txt(rose, "Choose up to 8,192 pixels per side and 16 MP total.");
+        }
         if (button("Cancel", 96, 3) || esc)
             close();
         I::SameLine();
@@ -335,7 +437,8 @@ void Studio::modals() {
         }
         I::EndDisabled();
         I::EndPopup();
-    }
+    } else if (shot.width)
+        shot = {};
     if (modal("New scene")) {
         static Dimension d;
         static Style style;
@@ -368,12 +471,12 @@ void Studio::modals() {
         I::EndPopup();
     }
     if (modal("Keyboard & controls")) {
-        section("VIEWPORT");
+        section("Viewport");
         note("Left click to pick. Right drag to orbit, middle drag to pan, wheel to zoom. In 2D either drag "
              "pans.");
         note("Q selects, W moves, E rotates and R scales. Drag the object to transform it. Hold Shift while "
              "moving for vertical motion. Use F to frame the selection, G for grid and F11 for full view.");
-        section("EDITING");
+        section("Editing");
         note("Ctrl + P opens commands. Ctrl + F searches the hierarchy. Ctrl + click toggles selection. "
              "Shift + click selects a range. Drag across empty space with Q to select centers.");
         note("H hides or shows, Ctrl + L locks or unlocks. X toggles snapping. Right-click the magnet to "
@@ -384,7 +487,7 @@ void Studio::modals() {
              " •     Esc    Stop");
         note("Drag a numeric field or Ctrl + click to type. Vector fields follow X, Y, Z order. Scene units "
              "are meters.");
-        section("SIMULATION AND CINEMATICS");
+        section("Simulation and cinematics");
         note("F5 runs physics on a copy. Space pauses or resumes. In Cinematic, select the camera or an "
              "object, set a pose and press K to store it. Shift + K creates a cut. Space previews.");
         if (button("Done", -1, 1) || esc)

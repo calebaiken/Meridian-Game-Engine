@@ -1,0 +1,33 @@
+Meridian 0.2.0 | Windows x64 Release | CTest
+Log recorded 2026-12-29 07:52:42 UTC
+27 passed, 0 failed, 0 skipped
+CLI output and binary hashes match cli.txt.
+
+ #  Test                    Result  Seconds
+ 1  scene                   PASS     7.48
+ 2  physics                 PASS     1.04
+ 3  runtime                 PASS     0.30
+ 4  media                   PASS     2.09
+ 5  render                  PASS     2.53
+ 6  materials               PASS     1.02
+ 7  rig                     PASS     2.24
+ 8  rig-render              PASS     0.51
+ 9  cinematic               PASS     1.84
+10  editor                  PASS    12.15
+11  qa-workbench            PASS    20.25
+12  qa-dynamics             PASS     0.85
+13  qa-sensors              PASS     0.99
+14  qa-rigging              PASS     2.68
+15  lighting                PASS     1.49
+16  radiance                PASS     3.42
+17  qa-radiance             PASS     5.62
+18  prefilter               PASS    11.47
+19  qa-prefilter            PASS     4.82
+20  qa-rotation             PASS     0.24
+21  qa-sky                  PASS     6.99
+22  qa-lights               PASS     2.12
+23  qa-bloom                PASS     0.98
+24  shading                 PASS     0.66
+25  qa-shading              PASS     1.44
+26  cli                     PASS    14.77
+27  qa-dynamics-accuracy    PASS     0.18

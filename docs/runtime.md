@@ -21,8 +21,10 @@ struct Host {
                 std::cout << "Action at tick " << tick.index << '\n';
         };
         runtime.onContact = [](meridian::Scene&, const meridian::ContactEvent& event) {
-            if (event.phase == meridian::ContactPhase::Enter)
-                std::cout << "Contact " << event.contact.a << " / " << event.contact.b << '\n';
+            if (event.phase == meridian::ContactPhase::Enter) {
+                const auto& pair = event.contact;
+                std::cout << (pair.sensor ? "Sensor " : "Contact ") << pair.a << " / " << pair.b << '\n';
+            }
         };
         runtime.afterStep = [](meridian::Scene&, const meridian::Tick& tick) {
             if (tick.input.released("primary"))
@@ -50,6 +52,16 @@ All three callbacks are optional. Set them once before entering the host loop. K
 
 `runtime.advance(scene, seconds)` returns the number of ticks run. It retains fractional time and accepts up to 0.25 seconds per frame. A long stall drops excess wall time. For headless execution or replay, use `runtime.step(scene)` once per desired tick. A manual tick leaves accumulated frame time untouched.
 
+## Solver diagnostics
+
+`runtime.physics.stats` describes one tick. `runtime.physicsTotals()` retains cumulative diagnostics since the most recent `reset()`, including earlier ticks inside a single catch-up call. The runtime records them before contact and after-step callbacks. A frame that completes no ticks leaves them unchanged.
+
+* `substepTicks`, `sweepTicks`, `spinTicks` and `angularSweepTicks` count ticks affected by the corresponding [solver limits](native-physics.md#work-limits-and-diagnostics). Several limits may occur during one tick.
+* `angularSweeps` totals rotating pair searches, including sensor checks and rejected candidates.
+* `firstTick` is the one-based number of the first completed tick with any limit. Zero means no limit. Callbacks use zero-based `tick.index`, so the same tick has index `firstTick - 1`.
+
+Hosts driving `Physics::step` directly can create `meridian::PhysicsTotals totals` and call `totals.record(solver.stats, completedTick)` once per completed tick, starting at 1. The CLI step report with `--out` exposes these totals under `limits`, using JSON null for an absent first tick.
+
 ## Actions
 
 Call `input.set(name, down)` on each transition. Sending the same state repeatedly is safe. Query `tick.input.held(name)`, `pressed(name)` and `released(name)` inside callbacks. Names are case-sensitive, and unknown actions return false.
@@ -61,6 +73,10 @@ For repeatable runs, deliver recorded actions at the same tick boundaries. Match
 ## Contacts and lifecycle
 
 `event.tick` identifies the tick. A new pair emits `ContactPhase::Enter`, a continuing pair emits `Stay`, and a missing pair emits `Exit` with its last known geometry. Disabling or removing an entity therefore generates an exit on the next tick. Reordering scene entities preserves identity. Avoid assigning a removed object's ID to a new body while its previous contact is active.
+
+Sensors use this same callback. Test `event.contact.sensor` to identify them. Changing a mask to reject a pair produces an exit on the next step. Changing an overlapping pair between solid and sensor behavior emits an exit with the old status followed by an enter with the new status on that step. `runtime.contactCount()` counts all reported pairs, and `runtime.sensorCount()` counts the sensor subset.
+
+The runtime reports each observed pair once per tick, even if it crosses a volume repeatedly. A complete pass through a sensor during a continuous tick emits an enter on that tick and an exit on the next tick with no observation. An overlap extending into the following tick may first produce a stay. Use `runtime.physics.overlaps(scene, id)` for the instantaneous pose or `runtime.physics.contactsFor(scene, id)` for the latest tick. Both accept an optional `QueryFilter`. Automatic static-static events are skipped. Discrete steps can miss brief crossings.
 
 Contact callbacks process the completed physics result. Changes to scene entities made in those callbacks first affect collision detection on the next tick. Do not retain references to ticks, input snapshots or events. Keep the callback bindings and `runtime.physics` intact while callbacks run. Use `runtime.physics.raycast` for read-only spatial queries, and see [native physics](native-physics.md) for collider behavior and limits.
 

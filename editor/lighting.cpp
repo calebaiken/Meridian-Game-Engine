@@ -1,13 +1,50 @@
 #include "editor/controls.hpp"
 #include "engine/assets.hpp"
+#include "engine/radiance.hpp"
 
 namespace meridian {
 using namespace controls;
 namespace {
 constexpr wchar_t images[] = L"Surface maps\0*.png;*.jpg;*.jpeg;*.bmp\0\0";
+constexpr wchar_t panoramas[] = L"Radiance HDR panorama\0*.hdr\0\0";
 constexpr const char* kinds[] = {"None", "Point", "Spot"};
 constexpr const char* coverage[] = {"Opaque", "Cutout", "Blend"};
 } // namespace
+void Studio::setSky(const std::string& file) {
+    auto& sky = scene.environment.sky;
+    if (file.empty() && sky.empty())
+        return;
+    try {
+        // Validate the entire stream before evicting a working environment.
+        // The temporary image is released before the renderer allocates its copy.
+        if (!file.empty()) {
+            loadRadiance(file);
+            renderer.reloadAsset(file);
+        }
+        if (file == sky) {
+            repaint = true;
+            status = "HDR environment reloaded";
+            return;
+        }
+        if (!sky.empty())
+            renderer.reloadAsset(sky);
+        sky = file;
+        commit(sky.empty() ? "HDR environment cleared" : "HDR environment linked");
+    } catch (const std::exception& ex) {
+        alert(ex.what());
+    }
+}
+
+void Studio::previewLighting() {
+    const float right = I::GetCursorPosX() + width();
+    I::AlignTextToFramePadding();
+    txt(muted, "2D is unlit");
+    I::SameLine(right - 124);
+    if (button("Preview 2.5D", 124, 1))
+        showLighting = true;
+    hint("View the current camera in perspective without changing the scene or its camera keys.");
+}
+
 void Studio::lightingControls(Entity* object) {
     if (!object) {
         auto& env = scene.environment;
@@ -15,17 +52,76 @@ void Studio::lightingControls(Entity* object) {
         if (I::CollapsingHeader("Atmosphere and lens")) {
             changed(number("Fog density", env.fog, .0005f, 0, 10, "%.4f"));
             changed(tint("Fog color", env.fogColor));
-            changed(number("Bloom", env.bloom, .005f, 0, 3));
+            const bool bypass = scene.dimension == Dimension::Flat || scene.style <= Style::Pixel32;
+            I::BeginDisabled(bypass);
+            changed(number("Bloom", env.bloom, .005f, 0, 3, "%.3f"));
+            hint("Set Bloom above zero to spread bright highlights. Zero turns it off.");
             changed(number("Threshold", env.threshold, .01f, 0, 100));
-            hint("Scene brightness above which light spills into neighboring pixels");
+            hint("Only the part above the threshold contributes. The peak is the largest of red, green and "
+                 "blue.");
+            I::EndDisabled();
+            if (bypass)
+                note("2D and pixel styles bypass bloom. Your values are kept.");
+            else
+                note("Bloom is off at zero. Threshold uses the peak RGB channel in scene-linear light, "
+                     "before exposure.");
+        }
+        if (I::CollapsingHeader("HDR environment")) {
+            const bool linked = !env.sky.empty();
+            if (linked) {
+                const auto name = utf8(fs::path(wide(env.sky)).filename().wstring());
+                fittedText(I::GetCursorScreenPos(), width(), cream, name);
+                I::Dummy({width(), I::GetTextLineHeight()});
+                hint(env.sky.c_str());
+            }
+            if (button(linked ? "Replace HDR…" : "Import HDR…", linked ? width() - 78 : -1, 3)) {
+                const auto file = choose(false, panoramas, L"hdr");
+                if (!file.empty())
+                    setSky(file);
+            }
+            hint("Choose a Radiance .hdr panorama. Select the same file to reload it.");
+            if (linked) {
+                I::SameLine();
+                if (button("Clear", 71, 3))
+                    setSky({});
+                hint("Unlink the panorama and keep the lighting settings");
+            }
+            if (env.sky.empty())
+                note("Use an equirectangular Radiance .hdr panorama.");
+            else {
+                changed(number("Sky gain", env.skyGain, .01f, 0, 1000, "%.3f×"));
+                hint("Multiply environment brightness. 1× preserves the panorama exposure.");
+                changed(number("Rotation", env.skyYaw, .25f, -36000, 36000, "%.1f°"));
+                hint("Rotate the panorama and its lighting around the vertical axis");
+                if (I::Checkbox("Show sky", &env.showSky))
+                    commit("Sky visibility changed");
+                hint("Turn off to use the backdrop while keeping environment lighting");
+            }
+            if (scene.dimension == Dimension::Flat ||
+                (scene.style != Style::Realistic && scene.style != Style::Cinematic))
+                note("To preview, choose Realistic or Cinematic in a 2.5D or 3D scene.");
+        }
+        if (scene.dimension == Dimension::Flat)
+            previewLighting();
+        else if (viewportError.empty()) {
+            const auto stats = renderer.stats();
+            if (stats.localLights || stats.culledLights)
+                lightStats(stats);
         }
         return;
     }
     auto& light = object->light;
     if (light.kind == LightKind::Off && !I::CollapsingHeader("Local light"))
         return;
-    if (light.kind != LightKind::Off)
-        section("LOCAL LIGHT");
+    const bool emitter = lightOnly(*object);
+    if (!emitter && light.kind != LightKind::Off)
+        section("Local light");
+    if (light.kind != LightKind::Off) {
+        if (scene.dimension == Dimension::Flat)
+            previewLighting();
+        else if (viewportError.empty())
+            lightStats(renderer.stats());
+    }
     label("Emitter");
     auto kind = light.kind;
     if (choice("##light", kind, kinds)) {
@@ -38,21 +134,25 @@ void Studio::lightingControls(Entity* object) {
     }
     if (light.kind == LightKind::Off)
         return;
-    if (scene.dimension == Dimension::Flat)
-        note("Lighting is visible in 2.5D and 3D.");
-    changed(tint("Light color", light.color));
     changed(number("Intensity", light.intensity, .1f, 0, 1000000));
     hint("Relative radiant intensity at one metre before angular and range falloff");
+    if (light.kind == LightKind::Spot) {
+        changed(number("Inner cone", light.inner, .1f, 0, light.outer - .02f, "%.1f°"));
+        hint("The beam stays at full strength inside this half-angle around local +Z.");
+        changed(number("Outer cone", light.outer, .1f, light.inner + .02f, 89, "%.1f°"));
+        hint("The beam fades to zero at this half-angle. Rotate the light to aim its local +Z axis.");
+        if (emitter)
+            changed(vec("Orientation   (°)", object->rotation, .35f));
+    }
+    changed(tint("Light color", light.color));
+    if (emitter)
+        changed(vec("Position   (m)", object->position));
     changed(number("Range", light.range, .05f, .05f, 20000, "%.2f m"));
     changed(number("Radius", light.radius, .002f, .001f, 100, "%.3f m"));
     hint("Limits intensity near the center of the light");
-    if (light.kind == LightKind::Spot) {
-        changed(number("Inner cone", light.inner, .1f, 0, light.outer - .02f, "%.1f°"));
-        changed(number("Outer cone", light.outer, .1f, light.inner + .02f, 89, "%.1f°"));
-        hint("Half-angle around local +Z. Rotate the object to aim the spotlight.");
-    }
     if (I::Checkbox("Local shadows", &light.shadows))
         commit("Light shadows changed");
+    hint("Requires Cast shadows in World. A point light uses six shadow faces and a spot light uses one.");
     if (I::Checkbox("Hide source mesh", &light.hideMesh))
         commit("Light visibility changed");
 }
@@ -121,7 +221,7 @@ void Studio::surfaceControls(Entity& e) {
                     try {
                         loadImage(file);
                         path = file;
-                        renderer.clearAssets();
+                        renderer.reloadAsset(file);
                         commit("Texture linked");
                     } catch (const std::exception& ex) {
                         alert(ex.what());

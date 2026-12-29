@@ -8,8 +8,27 @@
 namespace meridian {
 using namespace dynamics;
 namespace {
+std::optional<Contact> measure(const State& a, const State& b, int dim) {
+    // Callers order the states by entity ID so all normal directions match
+    // the solver and Runtime. Measuring geometry never applies an impulse.
+    for (int i = 0; i < dim; ++i)
+        if (std::abs(a.position[i] - b.position[i]) > a.extent[i] + b.extent[i] + contactSlop)
+            return {};
+    Patch patch;
+    if (!manifold(a, b, dim, patch))
+        return {};
+    return Contact{a.id,
+                   b.id,
+                   patch.normal.floats(),
+                   float(patch.depth),
+                   patch.center.floats(),
+                   uint32_t(patch.count),
+                   0,
+                   a.sensor || b.sensor};
+}
+
 struct Interval {
-    double left, right;
+    double left, right, angularPadding;
     uint32_t index, nextMobile;
 };
 struct Point {
@@ -91,6 +110,11 @@ struct Physics::Workspace {
     std::vector<Interval> ranges;
     std::vector<Point> points;
     std::vector<Constraint> contacts;
+    struct Crossing {
+        uint32_t a, b;
+        double time;
+    };
+    std::vector<Crossing> crossings;
     struct Support {
         uint32_t top, base;
         size_t constraint;
@@ -105,13 +129,16 @@ struct Physics::Workspace {
 
     // Sweep sorted intervals along the widest center spread. A stationary
     // interval jumps past other stationary entries. A nonzero horizon expands
-    // all bounds by relative translation before time-of-impact tests.
+    // all bounds by relative translation and the maximum support growth
+    // due to rotation before time-of-impact tests.
     template <class F> void pairs(double horizon, F visit) {
         ranges.clear();
         for (uint32_t i = 0; i < bodies.size(); ++i) {
             const State& a = bodies[i];
-            double x = a.position[sweep], end = x + a.velocity[sweep] * horizon, r = a.extent[sweep];
-            ranges.push_back({std::min(x, end) - r, std::max(x, end) + r, i, 0});
+            const double padding = horizon > 0 ? a.sweepPadding(horizon, dim) : 0;
+            double x = a.position[sweep], end = x + a.velocity[sweep] * horizon,
+                   r = a.extent[sweep] + padding;
+            ranges.push_back({std::min(x, end) - r, std::max(x, end) + r, padding, i, 0});
         }
         std::sort(ranges.begin(), ranges.end(), [&](const Interval& x, const Interval& y) {
             if (x.left != y.left)
@@ -142,8 +169,9 @@ struct Physics::Workspace {
                 bool reject = false;
                 for (int k = 0; k < dim; ++k)
                     if (k != sweep) {
-                        double offset = b.position[k] - a.position[k],
-                               span = a.extent[k] + b.extent[k] + contactSlop;
+                        double offset = b.position[k] - a.position[k], span = a.extent[k] + b.extent[k] +
+                                                                              contactSlop + x.angularPadding +
+                                                                              y.angularPadding;
                         if (std::abs(offset) <= span)
                             continue;
                         if (horizon == 0 ||
@@ -152,7 +180,7 @@ struct Physics::Workspace {
                             break;
                         }
                     }
-                if (!reject) {
+                if (!reject && collisionAllowed(a, b)) {
                     if (a.id < b.id)
                         visit(x.index, y.index);
                     else
@@ -346,6 +374,11 @@ struct Physics::Workspace {
         contacts.clear();
         points.clear();
         pairs(0, [&](uint32_t i, uint32_t j) {
+            if (bodies[i].sensor || bodies[j].sensor) {
+                if (auto hit = measure(bodies[i], bodies[j], dim))
+                    result.push_back(*hit);
+                return;
+            }
             Patch patch;
             if (manifold(bodies[i], bodies[j], dim, patch))
                 prepare(i, j, patch);
@@ -382,33 +415,71 @@ struct Physics::Workspace {
         for (auto& a : bodies)
             a.driftSpin(dt, dim);
     }
-    void continuousStep(std::vector<Contact>& result, int passes, double dt, PhysicsStats& stats) {
+    bool continuousStep(std::vector<Contact>& result, int passes, double dt, PhysicsStats& stats) {
         // First resolve touching contacts. Advance both translation and spin
         // to each candidate time, then re-test at the advanced orientation.
         // Only the remaining interval uses the new post-contact velocities.
         solve(result, passes);
         double remaining = dt;
         while (remaining > 0) {
-            double earliest = miss;
+            double earliest = miss, solidLimit = miss, sensorLimit = miss;
+            crossings.clear();
             pairs(remaining, [&](uint32_t i, uint32_t j) {
-                earliest = std::min(earliest, impactTime(bodies[i], bodies[j], dim, remaining));
+                const auto& a = bodies[i];
+                const auto& b = bodies[j];
+                double time;
+                if (a.turningBox() || b.turningBox()) {
+                    if (stats.angularSweeps < std::numeric_limits<uint32_t>::max())
+                        ++stats.angularSweeps;
+                    auto outcome = angularImpact(a, b, dim, remaining);
+                    if (outcome.limited) {
+                        auto& limit =
+                            a.sensor || b.sensor || (!a.invMass && !b.invMass) ? sensorLimit : solidLimit;
+                        limit = std::min(limit, outcome.time);
+                        return;
+                    }
+                    time = outcome.time;
+                } else
+                    time = impactTime(a, b, dim, remaining);
+                if (time == miss)
+                    return;
+                if (a.sensor || b.sensor)
+                    crossings.push_back({i, j, time});
+                else
+                    earliest = std::min(earliest, time);
             });
-            if (earliest == miss) {
-                move(remaining);
-                turn(remaining);
-                solve(result, passes);
-                break;
-            }
-            if (stats.sweepEvents >= 64) {
+            if (earliest != miss && earliest <= solidLimit && stats.sweepEvents >= 64) {
                 stats.sweepLimit = true;
-                break;
+                return false;
             }
-            move(earliest);
-            turn(earliest);
-            remaining -= earliest;
+            // Observe only the path actually travelled before the next
+            // collision. A wall can block or deflect a later crossing.
+            // Sensor hits consume neither simulation time nor impact slots.
+            const bool hold = solidLimit < earliest && solidLimit < remaining;
+            const double travel = std::min({remaining, earliest, solidLimit});
+            // A sensor's uncertainty is diagnostic only. For an unresolved
+            // solid, advance no further than the time proved safe. An earlier
+            // collision invalidates later predictions, including limits.
+            stats.angularSweepLimit |= hold || sensorLimit < travel;
+            for (const auto& x : crossings) {
+                if (x.time >= travel)
+                    continue; // The endpoint is checked by solve().
+                if (auto hit =
+                        measure(poseAt(bodies[x.a], x.time, dim), poseAt(bodies[x.b], x.time, dim), dim))
+                    result.push_back(*hit);
+            }
+            if (hold && travel <= 0)
+                return false;
+            move(travel);
+            turn(travel);
+            remaining -= travel;
             solve(result, passes);
-            ++stats.sweepEvents;
+            if (hold)
+                return false;
+            if (earliest != miss)
+                ++stats.sweepEvents;
         }
+        return true;
     }
 };
 
@@ -429,6 +500,11 @@ Physics& Physics::operator=(const Physics& p) {
     return *this;
 }
 
+std::optional<Contact> Physics::overlap(const Entity& a, const Entity& b, int dim) {
+    const State sa(a, 0, dim), sb(b, 0, dim);
+    return a.id < b.id ? measure(sa, sb, dim) : measure(sb, sa, dim);
+}
+
 void Physics::rigidStep(Scene& scene, int dim, double dt) {
     if (!workspace_)
         workspace_ = std::make_unique<Workspace>();
@@ -444,6 +520,7 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
     const int passes = std::clamp(settings.iterations, 1, 64);
     double increments = 1;
     V lo, hi;
+    bool haveSolid = false;
     for (uint32_t idx = 0; idx < scene.entities.size(); ++idx) {
         const auto& e = scene.entities[idx];
         if (!e.enabled || e.body == Body::None)
@@ -453,8 +530,12 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
             a.velocity = (a.velocity + w.gravity * dt) * drag;
             a.omega = a.omega * spinDrag;
         }
-        if (w.bodies.size() == 1)
+        if (a.sensor)
+            continue; // Independent motion must not drive solid integration.
+        if (!haveSolid) {
             lo = hi = a.position;
+            haveSolid = true;
+        }
         V speed = a.basis.local(a.velocity);
         double shortest = std::min(a.half.x, a.half.y);
         for (int i = 0; i < dim; ++i) {
@@ -478,10 +559,11 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
     stats.substepLimit = increments > limit;
     stats.substeps = uint32_t(std::ceil(std::min(increments, double(limit))));
     double interval = dt / stats.substeps;
-    for (uint32_t i = 0; i < stats.substeps && !stats.sweepLimit; ++i) {
-        if (settings.continuous)
-            w.continuousStep(contacts, passes, interval, stats);
-        else {
+    for (uint32_t i = 0; i < stats.substeps; ++i) {
+        if (settings.continuous) {
+            if (!w.continuousStep(contacts, passes, interval, stats))
+                break;
+        } else {
             w.turn(interval);
             w.move(interval);
             w.solve(contacts, passes);

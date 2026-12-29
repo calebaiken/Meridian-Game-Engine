@@ -9,7 +9,7 @@ void Studio::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
     renderer.init(device, ctx);
     auto& io = I::GetIO();
     auto& style = I::GetStyle();
-    style.FontSizeBase = 17;
+    style.FontSizeBase = 18;
     style.WindowPadding = {14, 12};
     style.ItemSpacing = {7, 7};
     style.FramePadding = {8, 6};
@@ -54,11 +54,22 @@ void Studio::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
         return fs::exists(file) ? io.Fonts->AddFontFromFileTTF(utf8(file.wstring()).c_str(), size)
                                 : io.Fonts->AddFontDefault();
     };
-    ui = font(L"segoeui.ttf", 17);
+    ui = font(L"segoeui.ttf", 18);
     bold = font(L"seguisb.ttf", 17);
     serif = font(L"georgia.ttf", 22);
     symbols = font(L"segmdl2.ttf", 15);
     io.FontDefault = ui;
+}
+
+void Studio::section(const char* title) {
+    I::PushStyleVar(ImGuiStyleVar_ItemSpacing, {I::GetStyle().ItemSpacing.x, 6});
+    I::Spacing();
+    I::Separator();
+    I::Spacing();
+    I::PopStyleVar();
+    I::PushFont(bold, 17);
+    txt(gold, title);
+    I::PopFont();
 }
 
 void Studio::header(float w) {
@@ -69,11 +80,14 @@ void Studio::header(float w) {
     I::PushFont(serif, 23);
     txt(cream, "Meridian");
     I::PopFont();
-    I::SetCursorPos({182, 13});
+    const bool compact = w < 1180;
+    const float fileX = compact ? 170.f : 182.f;
+    I::SetCursorPos({fileX, 13});
     I::BeginDisabled(locked);
     if (button("File    ", 63))
         I::OpenPopup("File");
-    I::GetWindowDrawList()->AddTriangleFilled({226, 26}, {234, 26}, {230, 31}, ink(muted));
+    I::GetWindowDrawList()->AddTriangleFilled({fileX + 44, 26}, {fileX + 52, 26}, {fileX + 48, 31},
+                                              ink(muted));
     if (I::BeginPopup("File")) {
         if (I::MenuItem("Commands…", "Ctrl+P"))
             showCommands = true;
@@ -118,13 +132,13 @@ void Studio::header(float w) {
     I::PopFont();
     hint("Redo  •  Ctrl + Y");
     I::EndDisabled();
-    if (w >= 1160) {
+    if (!compact) {
         I::SameLine(0, 14);
-        if (button("Commands    Ctrl P", 144, 3, 32))
+        if (button("Commands    Ctrl P", 150, 3, 32))
             showCommands = true;
         hint("Find a command  •  Ctrl + P");
-    } else if (w >= 900) {
-        I::SameLine(0, 3);
+    } else if (w >= 890) {
+        I::SameLine();
         if (button("##commands", 32, 3, 32))
             showCommands = true;
         auto p = I::GetItemRectMin();
@@ -182,7 +196,7 @@ void Studio::header(float w) {
 }
 
 void Studio::sidebar(float w) {
-    I::PushFont(bold, 16);
+    I::PushFont(bold, 19);
     I::AlignTextToFramePadding();
     txt(cream, "Hierarchy");
     I::PopFont();
@@ -219,18 +233,21 @@ void Studio::sidebar(float w) {
         }
     }
     I::BeginChild("Objects", {0, -177});
-    I::PushFont(symbols, 14);
+    I::PushFont(symbols, 16);
     txt(gold, "\uE714");
     I::PopFont();
     I::SameLine();
+    I::PushFont(ui, 19);
+    I::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, {0, .5f});
     if (I::Selectable("Scene camera", selection == 0, 0, {0, 24})) {
         select(0);
         if (workspace != 2)
             switchWorkspace(0);
     }
+    I::PopStyleVar();
     if (scene.entities.empty()) {
         pad(11);
-        I::PushFont(ui, 15);
+        I::PushFont(ui, 17);
         note("No objects yet. Add a primitive below, or drop in a model or sprite.");
         I::PopFont();
     }
@@ -310,8 +327,9 @@ void Studio::sidebar(float w) {
                     rangeSelect(i, io.KeyCtrl);
                 else
                     select(e.id, io.KeyCtrl);
-                if (I::IsMouseDoubleClicked(0))
+                if (!io.KeyCtrl && !io.KeyShift && I::IsMouseDoubleClicked(0) && firstPick.hierarchy == e.id)
                     focus();
+                firstPick.hierarchy = !io.KeyCtrl && !io.KeyShift && I::IsMouseReleased(0) ? e.id : 0;
             }
             if (i == jump)
                 I::SetScrollHereY();
@@ -331,9 +349,7 @@ void Studio::sidebar(float w) {
             dl->AddCircleFilled({r.x + 13, r.y + 15}, lightOnly(e) ? 2.6f : 4.f, swatch);
             if (lightOnly(e))
                 dl->AddCircle({r.x + 13, r.y + 15}, 5.4f, swatch, 12, 1.2f);
-            dl->PushClipRect({r.x + 22, r.y}, {r.x + nameWidth + 3, r.y + 30}, true);
-            dl->AddText({r.x + 23, r.y + 7}, ink(e.enabled ? cream : muted), e.name.c_str());
-            dl->PopClipRect();
+            fittedText({r.x + 23, r.y + 6}, nameWidth - 23, e.enabled ? cream : muted, e.name);
             if (I::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
                 I::SetTooltip("%s\n%s   •   #%u\nCtrl + click to toggle, Shift + click for a range",
                               e.name.c_str(), objectKind(e), e.id);
@@ -369,8 +385,9 @@ void Studio::sidebar(float w) {
         duplicate();
     if (erase)
         remove();
+    I::PopFont();
     I::EndChild();
-    section("CREATE");
+    section("Create");
     float cell = (width() - 7) * .5f;
     for (int i = 0; i < 4; i++) {
         if (i % 2)
@@ -386,7 +403,7 @@ void Studio::sidebar(float w) {
 void Studio::settings() {
     if (workspace == 1) {
         auto& p = scene.physics;
-        section("WORLD");
+        section("World");
         changed(vec("Gravity   (m/s²)", p.gravity, .05f, -1000, 1000));
         changed(number("Damping", p.damping, .005f, 0, 100, "%.3f"));
         changed(integer("Tick rate", p.hz, 1, 1000));
@@ -405,7 +422,7 @@ void Studio::settings() {
         return;
     }
     if (workspace == 2) {
-        section("SEQUENCE");
+        section("Sequence");
         float minimum = scene.keys.empty() ? .25f : std::max(.25f, scene.keys.back().time);
         for (const auto& e : scene.entities)
             if (!e.keys.empty())
@@ -416,7 +433,7 @@ void Studio::settings() {
         }
         changed(false);
         if (auto* pose = find(motion, selection)) {
-            section("OBJECT TRACK");
+            section("Object track");
             I::TextUnformatted(pose->name.c_str());
             I::BeginDisabled(pose->locked);
             repaint |= vec("Position   (m)", pose->position);
@@ -429,7 +446,7 @@ void Studio::settings() {
         }
         auto& a = scene.audio;
         if (!a.empty()) {
-            section("SOUND");
+            section("Sound");
             for (size_t i = 0; i < a.size(); i++) {
                 I::PushID(int(i));
                 auto name = utf8(fs::path(wide(a[i].path)).filename().wstring());
@@ -459,7 +476,7 @@ void Studio::settings() {
     }
     if (workspace == 2 && selection)
         return;
-    section("CAMERA");
+    section("Camera");
     auto& c = workspace == 2 ? motion.camera : scene.camera;
     auto cameraEdit = [&](bool live) {
         if (workspace == 2)
@@ -485,7 +502,7 @@ void Studio::settings() {
              "transform.");
         return;
     }
-    section("RENDERING");
+    section("Rendering");
     changed(number("Scale", scene.renderScale, .01f, .25f, 2, "%.2f x"));
     hint("Internal resolution multiplier, independent of export dimensions");
     auto& env = scene.environment;
@@ -512,7 +529,7 @@ void Studio::groupInspector() {
         for (int k = 0; k < 3; k++)
             sum[k] += e.position[k];
     }
-    section("SELECTION");
+    section("Selection");
     I::Text("%zu objects    /    %zu locked", chosen.size(), chosen.size() - targets.size());
     const float half = (width() - 7) * .5f;
     if (button("Frame", half, 3))
@@ -525,7 +542,7 @@ void Studio::groupInspector() {
         return;
     }
     if (workspace == 1) {
-        section("PHYSICS BODIES");
+        section("Physics bodies");
         label("Set motion");
         auto type = targets.front()->body;
         if (choice("##setBody", type, bodyNames)) {
@@ -535,7 +552,7 @@ void Studio::groupInspector() {
         }
         note("Select a single body to edit its mass and collision settings.");
     } else {
-        section("TRANSFORM");
+        section("Transform");
         Vec3 pivot{};
         for (int i = 0; i < 3; ++i)
             pivot[i] = float(sum[i] / targets.size());
@@ -558,7 +575,7 @@ void Studio::groupInspector() {
             }
         }
         note("Move, rotate or scale in the viewport. Locked objects stay fixed.");
-        section("SURFACE");
+        section("Surface");
         auto color = targets.front()->color;
         bool recolor = tint("Set color", color);
         if (recolor)
@@ -566,7 +583,7 @@ void Studio::groupInspector() {
                 obj->color = color;
         changed(recolor);
     }
-    section("ACTIONS");
+    section("Actions");
     if (button("Duplicate", half, 3))
         duplicate();
     I::SameLine();
@@ -574,14 +591,20 @@ void Studio::groupInspector() {
         remove();
 }
 void Studio::inspector() {
-    I::PushFont(bold, 16);
+    I::PushFont(bold, 19);
     I::AlignTextToFramePadding();
     txt(cream, workspace == 1 ? "Physics" : workspace == 2 ? "Cinematic" : "Inspector");
     I::PopFont();
     auto* e = find(scene, selection);
+    // A long mesh inspector and a light share the same scrolling window.
+    // Return to the emitter controls once, then respect scrolling on this light.
+    const auto source = workspace == 0 && chosen.size() == 1 && e && lightOnly(*e) ? e->id : 0;
+    if (source && source != inspectedLight)
+        I::SetScrollY(0);
+    inspectedLight = source;
     if (e && workspace != 2) {
-        I::SameLine(width() + I::GetCursorPosX() - 51);
-        if (button("World", 59, 0, 27)) {
+        I::SameLine(width() + I::GetCursorPosX() - 63);
+        if (button("World", 63, 0, 29)) {
             select(0);
             e = nullptr;
         }
@@ -595,25 +618,30 @@ void Studio::inspector() {
         return;
     }
     if (e->locked) {
-        section("LOCKED");
+        section("Locked");
         if (button("Unlock editing", -1, 1))
             setLocked(e->id);
         hint("Unlock this object  •  Ctrl + L");
     }
     I::BeginDisabled(e->locked);
     if (workspace == 0) {
-        section("OBJECT");
+        const bool emitter = lightOnly(*e);
+        section(emitter ? "Local light" : "Object");
+        if (emitter) {
+            I::SameLine();
+            I::TextDisabled(" /  ID %u", e->id);
+        }
         bool live = edit("##name", e->name, "Object name");
         if (I::IsItemDeactivatedAfterEdit() && e->name.empty())
             e->name = std::string(objectKind(*e)) + " " + std::to_string(e->id);
         changed(live);
-        I::TextDisabled("%s   /   ID %u", objectKind(*e), e->id);
-        section("TRANSFORM");
-        changed(vec("Position   (m)", e->position));
-        changed(vec("Rotation   (°)", e->rotation, .35f));
-        changed(vec("Size   (m)", e->size, .01f, .001f, 100000));
-        if (!lightOnly(*e)) {
-            section("SURFACE");
+        if (!emitter) {
+            I::TextDisabled("%s   /   ID %u", objectKind(*e), e->id);
+            section("Transform");
+            changed(vec("Position   (m)", e->position));
+            changed(vec("Rotation   (°)", e->rotation, .35f));
+            changed(vec("Size   (m)", e->size, .01f, .001f, 100000));
+            section("Surface");
             if (e->shape == Shape::Cylinder || e->shape == Shape::Sphere)
                 changed(integer("Segments", e->segments, 6, 128));
             changed(tint("Color", e->color));
@@ -628,7 +656,7 @@ void Studio::inspector() {
         if (!e->path.empty())
             note(utf8(fs::path(wide(e->path)).filename().wstring()).c_str());
     }
-    section("PHYSICS BODY");
+    section("Physics body");
     label("Motion");
     if (choice("##body", e->body, bodyNames))
         commit();
@@ -636,6 +664,11 @@ void Studio::inspector() {
         label("Collider");
         if (choice("##collider", e->collider, colliders))
             commit();
+        if (workspace == 0 && lightOnly(*e)) {
+            changed(vec("Collider size   (m)", e->size, .01f, .001f, 100000));
+            if (e->light.kind == LightKind::Point)
+                changed(vec("Collider rotation   (°)", e->rotation, .35f));
+        }
         if (e->body != Body::Static)
             changed(vec("Velocity   (m/s)", e->velocity));
         if (e->body == Body::Dynamic)

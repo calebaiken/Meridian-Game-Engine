@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "name": "Meridian light calibration",
+  "dimension": "3D",
+  "style": "cinematic",
+  "camera": {
+    "position": [3.8, 2.7, -12.2],
+    "target": [0, 0.95, 0],
+    "fov": 28
+  },
+  "environment": {
+    "background": [0.06, 0.06, 0.07],
+    "exposure": 1,
+    "ambient": 0.18,
+    "sun": [-0.53, 0.91, -0.5],
+    "intensity": 0.45,
+    "sunColor": [1, 0.94, 0.87],
+    "shadows": true
+  },
+  "entities": [
+    {
+      "id": 1,
+      "name": "Matte neutral floor",
+      "shape": "box",
+      "position": [0, -0.06, 0],
+      "size": [28, 0.12, 20],
+      "color": [0.4, 0.38, 0.39],
+      "roughness": 0.9,
+      "metallic": 0
+    },
+    {
+      "id": 2,
+      "name": "Back wall",
+      "shape": "box",
+      "position": [0, 3.92, 4],
+      "size": [28, 8, 0.1],
+      "color": [0.23, 0.21, 0.235],
+      "roughness": 0.93,
+      "metallic": 0
+    },
+    {
+      "id": 3,
+      "name": "Rough dielectric",
+      "shape": "sphere",
+      "position": [-2.5, 1, 0],
+      "size": [2, 2, 2],
+      "color": [0.74, 0.72, 0.69],
+      "roughness": 0.84,
+      "metallic": 0,
+      "segments": 80
+    },
+    {
+      "id": 4,
+      "name": "Polished copper",
+      "shape": "sphere",
+      "position": [0, 1, 0],
+      "size": [2, 2, 2],
+      "color": [0.965, 0.655, 0.42],
+      "roughness": 0.22,
+      "metallic": 1,
+      "segments": 80
+    },
+    {
+      "id": 5,
+      "name": "Pigmented gloss",
+      "shape": "sphere",
+      "position": [2.5, 1, 0],
+      "size": [2, 2, 2],
+      "color": [0.31, 0.56, 0.64],
+      "roughness": 0.32,
+      "metallic": 0.05,
+      "segments": 80
+    },
+    {
+      "id": 6,
+      "name": "Warm key",
+      "position": [-4, 5, -2.5],
+      "rotation": [51, 30, 0],
+      "light": {
+        "kind": "spot",
+        "color": [1, 0.84, 0.675],
+        "intensity": 78,
+        "range": 12,
+        "inner": 22,
+        "outer": 41,
+        "radius": 0.1,
+        "shadows": true,
+        "hideMesh": true
+      }
+    },
+    {
+      "id": 7,
+      "name": "Cool fill",
+      "position": [3.4, 3, -3.5],
+      "rotation": [0, 0, 0],
+      "light": {
+        "kind": "point",
+        "color": [0.68, 0.795, 1],
+        "intensity": 22,
+        "range": 8,
+        "inner": 22,
+        "outer": 35,
+        "radius": 0.1,
+        "shadows": true,
+        "hideMesh": true
+      }
+    },
+    {
+      "id": 8,
+      "name": "Rim",
+      "position": [1.4, 4.3, 1.5],
+      "rotation": [54, -149, 0],
+      "light": {
+        "kind": "spot",
+        "color": [0.89, 0.91, 1],
+        "intensity": 45,
+        "range": 10,
+        "inner": 24,
+        "outer": 43,
+        "radius": 0.1,
+        "shadows": true,
+        "hideMesh": true
+      }
+    }
+  ]
+}

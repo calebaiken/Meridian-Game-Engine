@@ -107,14 +107,15 @@ struct Basis {
 };
 
 struct State {
-    uint32_t index, id;
+    uint32_t index, id, category, mask;
     Body kind;
-    bool round, rotate, spinLimit = false, turned = false;
+    bool round, rotate, sensor, spinLimit = false, turned = false;
     double invMass, friction, restitution, angle = 0;
     V position, velocity, omega, half, extent, inertia, invInertia;
     Basis basis;
     State(const Entity& e, uint32_t idx, int dim)
-        : index(idx), id(e.id), kind(e.body), round(e.collider == Collider::Sphere), rotate(e.rotateBody),
+        : index(idx), id(e.id), category(e.category), mask(e.mask), kind(e.body),
+          round(e.collider == Collider::Sphere), rotate(e.rotateBody), sensor(e.sensor),
           invMass(e.body == Body::Dynamic ? 1.0 / std::max(double(e.mass), 1e-8) : 0), friction(e.friction),
           restitution(e.restitution), position(xyz(e.position, dim)),
           velocity(kind == Body::Static ? V{} : xyz(e.velocity, dim)), half(xyz(e.size, dim) * .5) {
@@ -176,6 +177,22 @@ struct State {
         if (rotate)
             omega += angularDelta(cross(arm, impulse));
     }
+    bool turningBox() const { return !round && norm2(omega) >= 1e-30; }
+    bool constantSpin(int dim) const {
+        if (dim == 2 || !invMass || round)
+            return true;
+        const V w = basis.local(omega), l = hadamard(inertia, w);
+        return norm2(cross(l, w)) <= 1e-26 * norm2(l) * norm2(w);
+    }
+    // A rectangular body's torque-free invariants bound its spin throughout
+    // a flight. Three times the initial tip speed also covers interpolation
+    // within the short implicit midpoint pieces used for a precessing box.
+    double sweepPadding(double dt, int dim) const {
+        if (!turningBox())
+            return 0;
+        const double angle = length(omega) * dt * (constantSpin(dim) ? 1. : 3.);
+        return length(half) * std::min(1., angle);
+    }
     void driftSpin(double dt, int dim) {
         if (!rotate || kind == Body::Static || norm2(omega) < 1e-30)
             return;
@@ -183,10 +200,20 @@ struct State {
         if (dim == 2) {
             angle += omega.z * dt;
             basis.turn(omega, dt);
-        } else if (!invMass || round)
+        } else if (constantSpin(dim))
             basis.turn(omega, dt);
-        else
-            freeSpin(dt, 0);
+        else {
+            // Split only non-principal free rotation. Each piece starts at
+            // the same state in a trial pose and in the committed motion.
+            // This makes sampling a prefix of the flight deterministic.
+            for (int k = 0; dt > 0 && k < 64; ++k) {
+                const double h = std::min(dt, .25 / std::max(length(omega), 1e-18));
+                freeSpin(h, 0);
+                dt -= h;
+            }
+            if (dt > 0)
+                spinLimit = true;
+        }
         refreshBounds(dim);
     }
 
@@ -195,10 +222,6 @@ struct State {
     // the midpoint equation preserves both quadratic invariants on convergence.
     void freeSpin(double dt, int refine) {
         const V w = basis.local(omega), l = hadamard(inertia, w);
-        if (norm2(cross(l, w)) <= 1e-26 * norm2(l) * norm2(w)) {
-            basis.turn(omega, dt);
-            return;
-        }
         V mid = l;
         const double h = dt * .5;
         for (int it = 0; it < 9; ++it) {

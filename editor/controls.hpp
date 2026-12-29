@@ -71,21 +71,64 @@ inline void note(const char* t) {
     I::PopTextWrapPos();
     I::PopStyleColor();
 }
-inline void section(const char* title) {
-    I::Spacing();
-    I::Separator();
-    I::Spacing();
-    I::PushFont(nullptr, 14);
-    txt(gold, title);
-    I::PopFont();
+// ImFont measures complete UTF-8 glyphs, so a compact label never ends mid-character.
+inline bool fittedText(ImVec2 p, float limit, int tint, const std::string& text) {
+    const char* begin = text.c_str();
+    const auto* end = begin + std::strcspn(begin, "\r\n");
+    auto* dl = I::GetWindowDrawList();
+    auto fg = I::GetColorU32(color(tint));
+    if (!*end && I::CalcTextSize(begin, end).x <= limit) {
+        dl->AddText(p, fg, begin, end);
+        return false;
+    }
+    const float available = limit - I::CalcTextSize("…").x;
+    if (available >= 0) {
+        const char* tail = begin;
+        float offset = I::GetFont()->CalcTextSizeA(I::GetFontSize(), available, 0, begin, end, &tail).x;
+        dl->AddText(p, fg, begin, tail);
+        dl->AddText({p.x + offset, p.y}, fg, "…");
+    }
+    return true;
+}
+inline std::string renderSummary(const RenderStats& stats, int hz, bool compact) {
+    char text[180];
+    std::snprintf(text, sizeof(text),
+                  compact ? "%u visible  /  %u %s  /  %llu %s  /  %d × %d  /  %d Hz"
+                          : "%u visible    /    %u %s    /    %llu %s    /    %d × %d    /    %d Hz physics",
+                  stats.visible, stats.draws, stats.draws == 1 ? "draw" : "draws", stats.triangles,
+                  stats.triangles == 1 ? "tri" : "tris", stats.width, stats.height, hz);
+    return text;
+}
+inline void lightStats(const RenderStats& stats) {
+    I::TextColored(color(muted), "%u light%s  /  %u shadow face%s", stats.localLights,
+                   stats.localLights == 1 ? "" : "s", stats.shadowFaces, stats.shadowFaces == 1 ? "" : "s");
+    hint("Visible local lights in this view. A spot light uses one shadow face and a point light uses six.");
+    if (stats.unshadowedByBudget) {
+        I::TextColored(color(rose), "%u shadow%s skipped", stats.unshadowedByBudget,
+                       stats.unshadowedByBudget == 1 ? "" : "s");
+        hint("The shadow budget favors nearer lights. Skipped lights still illuminate surfaces.");
+    }
 }
 inline void label(const char* t, float fraction = .38f) {
-    auto x = I::GetCursorPosX() + width() * fraction;
+    const float available = width();
+    const float name = std::max(available * fraction, I::CalcTextSize(t).x + 8);
+    const auto x = I::GetCursorPosX() + name;
     I::AlignTextToFramePadding();
     txt(muted, t);
-    I::SameLine(x);
+    if (available - name >= 92)
+        I::SameLine(x);
     I::SetNextItemWidth(-1);
 }
+struct FieldBorder {
+    FieldBorder() {
+        I::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
+        I::PushStyleColor(ImGuiCol_Border, color(0x716677));
+    }
+    ~FieldBorder() {
+        I::PopStyleColor();
+        I::PopStyleVar();
+    }
+};
 template <class E, size_t N>
 bool choice(const char* id, E& value, const char* const (&options)[N], float w = -1) {
     int x = int(value);
@@ -100,6 +143,7 @@ inline bool number(const char* t, float& value, float speed, float min, float ma
                    const char* format = "%.2f") {
     I::PushID(t);
     label(t);
+    FieldBorder border;
     bool edit = I::DragFloat("##value", &value, speed, min, max, format, ImGuiSliderFlags_AlwaysClamp);
     I::PopID();
     return edit;
@@ -107,6 +151,7 @@ inline bool number(const char* t, float& value, float speed, float min, float ma
 inline bool integer(const char* t, int& value, int min, int max) {
     I::PushID(t);
     label(t);
+    FieldBorder border;
     bool edit = I::DragInt("##value", &value, 1, min, max, "%d", ImGuiSliderFlags_AlwaysClamp);
     I::PopID();
     return edit;
@@ -116,22 +161,21 @@ inline bool vec(const char* t, Vec3& value, float speed = .025f, float lo = -100
     txt(muted, t);
     constexpr const char* axes[] = {"X", "Y", "Z"};
     constexpr int colors[] = {0xf99baa, 0x8bddaf, 0x97bfff};
-    const float start = I::GetCursorPosX();
-    const float cell = std::floor((width() - 8) / 3.f);
-    const float fieldWidth = std::max(1.f, cell - 14);
+    const float cell = std::floor((width() - 12) / 3.f);
+    const float fieldWidth = std::max(1.f, cell - 15);
     bool live = false;
     // Preserve one deactivation event for undo, like ImGui's DragFloat3.
+    FieldBorder border;
     I::BeginGroup();
     I::PushStyleVar(ImGuiStyleVar_FramePadding, {3, I::GetStyle().FramePadding.y});
-    I::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 1);
-    I::PushStyleColor(ImGuiCol_Border, color(0x716677));
     for (int i = 0; i < 3; ++i) {
-        const float x = start + i * (cell + 4);
+        // SameLine offsets are relative to the group, which already includes panel padding.
+        const float x = i * (cell + 6);
         if (i)
             I::SameLine(x);
         I::AlignTextToFramePadding();
         txt(colors[i], axes[i]);
-        I::SameLine(x + 14);
+        I::SameLine(x + 15);
         // Compact long signed or scientific values without rounding the stored coordinate.
         const char* format = "%.4g";
         for (auto candidate : {"%.4g", "%.3g", "%.2g", "%.1g"}) {
@@ -149,8 +193,7 @@ inline bool vec(const char* t, Vec3& value, float speed = .025f, float lo = -100
             I::SetTooltip("%s   %.9g\nDrag to adjust or Ctrl + click to type", axes[i], value[i]);
         I::PopID();
     }
-    I::PopStyleColor();
-    I::PopStyleVar(2);
+    I::PopStyleVar();
     I::EndGroup();
     I::PopID();
     return live;
@@ -158,6 +201,7 @@ inline bool vec(const char* t, Vec3& value, float speed = .025f, float lo = -100
 inline bool tint(const char* t, Vec3& value) {
     I::PushID(t);
     label(t);
+    FieldBorder border;
     float a[3] = {value.x, value.y, value.z};
     bool live = I::ColorEdit3("##rgb", a, ImGuiColorEditFlags_DisplayHex | ImGuiColorEditFlags_NoOptions);
     if (live)
@@ -168,16 +212,30 @@ inline bool tint(const char* t, Vec3& value) {
 inline bool edit(const char* id, std::string& text, const char* placeholder, bool* accepted = nullptr) {
     char buf[161]{};
     memcpy(buf, text.data(), std::min(text.size(), sizeof(buf) - 1));
+    FieldBorder border;
     I::SetNextItemWidth(-1);
     const bool result = I::InputTextWithHint(id, placeholder, buf, sizeof(buf),
                                              accepted ? ImGuiInputTextFlags_EnterReturnsTrue : 0);
     if (accepted)
         *accepted = result;
-    if (accepted ? text != buf : result) {
+    const bool changed = accepted ? text != buf : result;
+    if (changed)
         text = buf;
-        return true;
+    // Keep the complete string in the native input, including on first click.
+    // Only its idle presentation is shortened. Active fields scroll to the caret.
+    const auto padding = I::GetStyle().FramePadding;
+    const float space = I::GetItemRectSize().x - 2 * padding.x;
+    if (!accepted && !I::IsItemActive() && I::IsItemVisible() && I::CalcTextSize(buf).x > space) {
+        const auto p = I::GetItemRectMin(), q = I::GetItemRectMax();
+        const float radius = I::GetStyle().FrameRounding;
+        auto* dl = I::GetWindowDrawList();
+        dl->AddRectFilled(p, q, ink(field), radius);
+        dl->AddRect(p, q, I::GetColorU32(ImGuiCol_Border), radius);
+        fittedText({p.x + padding.x, p.y + padding.y}, space, cream, text);
+        if (I::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled | ImGuiHoveredFlags_DelayNormal))
+            I::SetTooltip("%s", text.c_str());
     }
-    return false;
+    return changed;
 }
 inline void box(const char* id, float x, float y, float w, float h, int tint = panel, bool scroll = false) {
     I::SetNextWindowPos({x, y});

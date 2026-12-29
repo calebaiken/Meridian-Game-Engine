@@ -95,11 +95,17 @@ The sampler runs on the CPU. One model plays a single clip at a time. There is n
 ## Reproduce the checks
 
 ```powershell
-ctest --test-dir build -C Release -R 'rig|runtime|materials' --output-on-failure
+ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic' --output-on-failure
 .\build\out\Release\test-rig-render.exe --warp
 .\build\out\Release\test-rig.exe --benchmark
 ```
 
-The CPU tests generate numerical GLB inputs and exercise inverse binds, parent motion, handedness, morph-before-skin ordering, serialization and rejected inputs. They also cover one simulated hour at 120 Hz, alternating rates, adjacent single-precision keys, escaped labels and signed morph weights. Extension checks exercise named errors and core fallbacks. The compression fixtures contain opaque alternative bytes to verify that only core data is used. They do not test a compression codec.
+The CPU tests generate numerical GLB inputs and exercise inverse binds, parent motion, handedness, morph-before-skin ordering, serialization and rejected inputs. They also cover one simulated hour at 120 Hz, alternating rates, adjacent single-precision keys, escaped labels and signed morph weights. Extension checks cover named errors, a pointer-only clip before a core clip and longer optional tracks surrounding a shorter core timeline. The compression fixtures place opaque alternative bytes beside core geometry and joint animation outputs. They check fallback behavior. They do not test a compression codec.
 
 The render tests check object IDs, pixels, animated bounds, independent phases and the displacement of a cast shadow. The benchmark times full CPU pose evaluation for 12,000 and 60,000 vertices after eight warm-ups. It excludes file decoding, GPU transfers, rendering and presentation. Use `test-rig.exe --fixtures existing-empty-directory` to retain the three numerical GLBs for independent inspection. Existing files are protected.
+
+The [cinematic test](../tests/cinematic.cpp) renders a generated two-joint GLB into 18 frames at 320 × 180 and 24 fps on D3D11 WARP. It exports a temporary H.264 movie with silent AAC audio, opens it with Windows Media Foundation and checks the decoded frames and timestamps. The one-second clip runs at double speed, so frame 12 must return to the starting pose.
+
+The reference triangle's first vertex stays at (−1, −1). The other two vertices start at (1, −1) and (−1, 1). Their vertical displacements at local clip time `t` are `2t` and `2t × 191/255`. The reference projects these coordinates at 30 pixels per unit independently of the animation sampler. A four-pixel grid tests the silhouette against both preview luma and decoded luma, excluding a narrow band near the edges to allow for rasterization and codec rounding.
+
+On the December 29, 2026 Release run, all 11,007 reference probes matched both images. The largest frame-mean absolute luma error between rendered and decoded images was 0.1592 on an eight-bit scale. This verifies the software renderer and movie writer with the generated skin. Hardware playback, DCC export variants and interactive editor behavior require separate coverage.

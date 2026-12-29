@@ -1,0 +1,17 @@
+Windows PowerShell | x64 Release | 2026-12-29 UTC | exit 0
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File tests/cli.ps1 -Cli build/out/Release/meridian-cli.exe
+powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File tests/cli.ps1 -Cli bin-0.2.0/meridian-cli.exe
+Both invocations returned the same output.
+
+SHA256 launcher and editor 5E93544E628F3BDB6DAF3E37884082810C9CF7695A28D7CC2B4BB96AE1B440C5 4BA4C976E1939204C2228F69A14E215F576480DA3E1CA87DFEC535679D0BAC21
+Checked bridge, schema and default scene
+Checked Unicode paths, nonoverwrite and large redirected JSON
+Checked omitted fields, guarded patch, relative asset rebasing
+Checked errors, guarded edits and invalid tick counts
+Checked fixed ticks and a transient motion limit
+Checked impact limits count affected ticks
+Checked support reaction with and without a distant rotated collider
+Checked WARP frame pixels and PNG nonoverwrite
+Checked WARP movie, PCM fixture and MP4 sample tables
+Checked missing asset mid-export leaves no files
+166 checks across 35 process invocations

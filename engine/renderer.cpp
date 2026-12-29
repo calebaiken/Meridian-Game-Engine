@@ -1,9 +1,11 @@
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
+#include "engine/d3d11/materials.hpp"
+#include "engine/d3d11/lights.hpp"
+#include "engine/d3d11/sky.hpp"
 #include "engine/rig.hpp"
-#include "engine/shaders.hpp"
+#include "meridian/shaders.hpp"
 #include <d3d11.h>
-#include <d3dcompiler.h>
 #include <DirectXMath.h>
 #include <DirectXPackedVector.h>
 #include <wrl/client.h>
@@ -20,30 +22,12 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using namespace DirectX;
 
-void check(HRESULT hr, const char* action) {
-    if (SUCCEEDED(hr))
-        return;
-    char code[32];
-    std::snprintf(code, sizeof(code), " (HRESULT 0x%08X)", unsigned(hr));
-    throw std::runtime_error(std::string("D3D11: ") + action + code);
-}
-
-ComPtr<ID3DBlob> shader(const char* name, const char* profile) {
-    ComPtr<ID3DBlob> code, diagnostic;
-    HRESULT hr =
-        D3DCompile(rendererShaders, sizeof(rendererShaders) - 1, "Meridian", nullptr, nullptr, name, profile,
-                   D3DCOMPILE_ENABLE_STRICTNESS | D3DCOMPILE_OPTIMIZATION_LEVEL3, 0, &code, &diagnostic);
-    if (FAILED(hr) && diagnostic) {
-        throw std::runtime_error(std::string("HLSL ") + name + ": " +
-                                 static_cast<const char*>(diagnostic->GetBufferPointer()));
-    }
-    check(hr, name);
-    return code;
-}
+using namespace d3d;
 
 struct Frame {
     XMFLOAT4X4 vp, invVP, lightVP;
     XMFLOAT4 eyeExposure, sunIntensity, backgroundAmbient, resolution, projection;
+    XMFLOAT4 sunlight, fog, post;
     uint32_t dimension, style, selected, flags;
 };
 // Per-instance stream. The last column of an affine row-vector transform is
@@ -62,13 +46,7 @@ struct GpuVertex {
     PackedVector::XMSHORTN4 normal, tangent;
     float u, v, u1, v1;
 };
-struct MaterialData {
-    XMFLOAT4 colorOpacity, glowNormal, params;
-    uint32_t maps, alpha, twoSided, unlit;
-    XMFLOAT4 uvU[MapCount], uvV[MapCount];
-};
-static_assert(sizeof(Frame) == 288 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
-static_assert(sizeof(MaterialData) == 224);
+static_assert(sizeof(Frame) == 336 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
 
 static_assert(offsetof(Instance, id) == 60 && offsetof(Instance, flags) == 88);
 
@@ -91,14 +69,7 @@ struct Target {
     ComPtr<ID3D11DepthStencilView> dsv;
     ComPtr<ID3D11ShaderResourceView> srv;
     int width = 0, height = 0;
-};
-using ImageView = ComPtr<ID3D11ShaderResourceView>;
-using UploadPool = std::map<std::pair<const Image*, bool>, ImageView>;
-struct GpuMaterial {
-    ComPtr<ID3D11Buffer> constants;
-    std::array<ImageView, MapCount> image;
-    unsigned wrap[MapCount]{};
-    bool blend = false;
+    DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
 };
 struct Part {
     ComPtr<ID3D11Buffer> vertices, indices;
@@ -130,14 +101,17 @@ struct Asset {
 };
 struct Batch {
     const Part* part;
+    const GpuMaterial* material;
     uint32_t count = 0, begin = 0, cursor = 0;
+    uint32_t faces = 0;
 };
 struct Packet {
     Instance data;
-    uint32_t surface = UINT32_MAX, caster = UINT32_MAX;
+    uint32_t surface = UINT32_MAX, caster = UINT32_MAX, local = UINT32_MAX;
 };
 struct Ordered {
     const Part* part;
+    const GpuMaterial* material;
     float depth;
     uint32_t packet;
     uint32_t surface = 0;
@@ -161,11 +135,13 @@ constexpr DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT depthFormat = DXGI_FORMAT_R32_TYPELESS;
 } // namespace
 
-struct Renderer::State {
-    ComPtr<ID3D11Device> device;
-    ComPtr<ID3D11DeviceContext> dc;
+struct Renderer::State : d3d::DeviceContext {
+    d3d::MaterialLibrary library;
+    d3d::Sky sky;
+    d3d::LightGrid lights;
     ComPtr<ID3D11VertexShader> meshVS, shadowVS, fullscreenVS;
     ComPtr<ID3D11PixelShader> surfacePS, shadowPS, backdropPS, finishPS;
+    ComPtr<ID3D11PixelShader> bloomExtractPS, bloomReducePS, bloomExpandPS;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> frameBuffer, instanceBuffer;
     size_t instanceCapacity = 0;
@@ -176,56 +152,34 @@ struct Renderer::State {
     ComPtr<ID3D11RasterizerState> doubleSided, shadowRaster;
     ComPtr<ID3D11DepthStencilState> depthTest;
     ComPtr<ID3D11BlendState> blend;
-    Target color, ids, depth, shadow, output;
+    Target color, ids, depth, shadow, localShadow, output;
+    static constexpr unsigned maxBloomLevels = 6;
+    Target bloom[maxBloomLevels];
     ComPtr<ID3D11Texture2D> idRead, colorRead;
     std::map<AssetKey, Asset> assets;
     std::vector<Packet> packets;
     std::vector<uint32_t> groupIds;
     Pose scratchPose;
     std::vector<GpuVertex> packed;
-    std::vector<Batch> surfaces, casters;
+    std::vector<Batch> surfaces, casters, localCasters;
     std::vector<Ordered> transparent;
     std::string warning;
     RenderStats stats;
 
-    ComPtr<ID3D11Buffer> buffer(UINT bind, size_t bytes, const void* initial = nullptr) {
-        if (!bytes || bytes > UINT32_MAX)
-            throw std::runtime_error("Invalid GPU buffer size");
-        D3D11_BUFFER_DESC desc{};
-        desc.ByteWidth = UINT(bytes);
-        desc.Usage = initial ? D3D11_USAGE_IMMUTABLE : D3D11_USAGE_DYNAMIC;
-        desc.BindFlags = bind;
-        desc.CPUAccessFlags = initial ? 0 : D3D11_CPU_ACCESS_WRITE;
-        D3D11_SUBRESOURCE_DATA data{initial};
-        ComPtr<ID3D11Buffer> result;
-        check(device->CreateBuffer(&desc, initial ? &data : nullptr, &result), "create GPU buffer");
-        return result;
-    }
-    template <class T> void upload(ID3D11Buffer* dest, const T& value) {
-        D3D11_MAPPED_SUBRESOURCE map{};
-        check(dc->Map(dest, 0, D3D11_MAP_WRITE_DISCARD, 0, &map), "update constants");
-        std::memcpy(map.pData, &value, sizeof(value));
-        dc->Unmap(dest, 0);
-    }
     void createPipeline() {
-        auto vertex = [&](auto& dest, const char* name) {
-            auto code = shader(name, "vs_5_0");
-            check(device->CreateVertexShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &dest),
-                  name);
-            return code;
+        auto vertex = [&](auto& dest, const auto& data, const char* name) {
+            check(device->CreateVertexShader(data, sizeof(data), nullptr, &dest), name);
         };
-        auto pixel = [&](auto& dest, const char* name) {
-            auto code = shader(name, "ps_5_0");
-            check(device->CreatePixelShader(code->GetBufferPointer(), code->GetBufferSize(), nullptr, &dest),
-                  name);
+        auto pixel = [&](auto& dest, const auto& data, const char* name) {
+            check(device->CreatePixelShader(data, sizeof(data), nullptr, &dest), name);
         };
-        auto signature = vertex(meshVS, "meshVS");
-        vertex(shadowVS, "shadowVS");
-        vertex(fullscreenVS, "fullscreenVS");
-        pixel(surfacePS, "surfacePS");
-        pixel(shadowPS, "shadowPS");
-        pixel(backdropPS, "backdropPS");
-        pixel(finishPS, "finishPS");
+        vertex(meshVS, shaders::meshVS, "meshVS");
+        vertex(shadowVS, shaders::shadowVS, "shadowVS");
+        vertex(fullscreenVS, shaders::fullscreenVS, "fullscreenVS");
+        pixel(surfacePS, shaders::surfacePS, "surfacePS");
+        pixel(shadowPS, shaders::shadowPS, "shadowPS");
+        pixel(backdropPS, shaders::backdropPS, "backdropPS");
+        pixel(finishPS, shaders::finishPS, "finishPS");
         const D3D11_INPUT_ELEMENT_DESC elements[] = {
             {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D11_INPUT_PER_VERTEX_DATA, 0},
             {"NORMAL", 0, DXGI_FORMAT_R16G16B16A16_SNORM, 0, UINT(offsetof(GpuVertex, normal)),
@@ -244,8 +198,8 @@ struct Renderer::State {
             {"TINT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 64, D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"MATERIAL", 0, DXGI_FORMAT_R32G32_FLOAT, 1, 80, D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"FLAGS", 0, DXGI_FORMAT_R32_UINT, 1, 88, D3D11_INPUT_PER_INSTANCE_DATA, 1}};
-        check(device->CreateInputLayout(elements, UINT(std::size(elements)), signature->GetBufferPointer(),
-                                        signature->GetBufferSize(), &layout),
+        check(device->CreateInputLayout(elements, UINT(std::size(elements)), shaders::meshVS,
+                                        sizeof(shaders::meshVS), &layout),
               "vertex layout");
         frameBuffer = buffer(D3D11_BIND_CONSTANT_BUFFER, sizeof(Frame));
         D3D11_SAMPLER_DESC sample{};
@@ -312,7 +266,7 @@ struct Renderer::State {
         return t;
     }
     void resize(Target& dest, int w, int h, DXGI_FORMAT format) {
-        if (dest.width == w && dest.height == h)
+        if (dest.width == w && dest.height == h && dest.format == format)
             return;
         Target next;
         bool z = format == depthFormat;
@@ -337,64 +291,10 @@ struct Renderer::State {
         check(device->CreateShaderResourceView(next.texture.Get(), &srv, &next.srv), "viewport texture");
         next.width = w;
         next.height = h;
+        next.format = format;
         dest = std::move(next);
     }
 
-    ImageView uploadImage(const Image& image, bool srgb, uint64_t& bytes) {
-        if (image.width <= 0 || image.height <= 0 ||
-            size_t(image.width) * image.height * 4 != image.rgba.size())
-            throw std::runtime_error("Invalid image dimensions");
-        D3D11_TEXTURE2D_DESC desc{};
-        desc.Width = image.width;
-        desc.Height = image.height;
-        desc.ArraySize = desc.SampleDesc.Count = 1;
-        desc.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
-        desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
-        desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
-        ComPtr<ID3D11Texture2D> texture;
-        check(device->CreateTexture2D(&desc, nullptr, &texture), "image texture");
-        dc->UpdateSubresource(texture.Get(), 0, nullptr, image.rgba.data(), image.width * 4, 0);
-        ImageView view;
-        check(device->CreateShaderResourceView(texture.Get(), nullptr, &view), "texture view");
-        dc->GenerateMips(view.Get());
-        unsigned w = image.width, h = image.height;
-        for (;;) {
-            bytes += size_t(w) * h * 4;
-            if (w == 1 && h == 1)
-                break;
-            w = std::max(1u, w / 2);
-            h = std::max(1u, h / 2);
-        }
-        return view;
-    }
-    GpuMaterial uploadMaterial(const Material& src, UploadPool& pool, uint64_t& bytes) {
-        GpuMaterial material;
-        MaterialData m{};
-        m.colorOpacity = {src.color.x, src.color.y, src.color.z, src.opacity};
-        m.glowNormal = {src.emissive.x, src.emissive.y, src.emissive.z, src.normalScale};
-        m.params = {src.metallic, src.roughness, src.occlusionStrength, src.cutoff};
-        m.alpha = uint32_t(src.alpha);
-        m.twoSided = src.doubleSided;
-        m.unlit = src.unlit;
-        material.blend = src.alpha == Alpha::Blend;
-        for (unsigned i = 0; i < MapCount; ++i) {
-            const auto& map = src.maps[i];
-            if (!map.image)
-                continue;
-            m.maps |= 1u << i;
-            m.uvU[i] = {map.u.x, map.u.y, map.u.z, float(map.channel)};
-            m.uvV[i] = {map.v.x, map.v.y, map.v.z, 0};
-            bool srgb = i == Base || i == Emissive;
-            auto& image = pool[{map.image.get(), srgb}];
-            if (!image)
-                image = uploadImage(*map.image, srgb, bytes);
-            material.image[i] = image;
-            material.wrap[i] = unsigned(map.addressU) + 3 * unsigned(map.addressV);
-        }
-        material.constants = buffer(D3D11_BIND_CONSTANT_BUFFER, sizeof(m), &m);
-        bytes += sizeof(m);
-        return material;
-    }
     void packVertices(const std::vector<Vertex>& vertices) {
         packed.clear();
         packed.reserve(vertices.size());
@@ -426,8 +326,21 @@ struct Renderer::State {
             part.indices = buffer(D3D11_BIND_INDEX_BUFFER, mesh.indices.size() * 4, mesh.indices.data());
             bytes += mesh.indices.size() * 4;
         }
-        part.material = uploadMaterial(mesh.material, pool, bytes);
+        part.material = uploadMaterial(*this, mesh.material, pool, bytes);
         return part;
+    }
+    Asset uploadModel(const Model& decoded) {
+        if (decoded.meshes.empty())
+            throw std::runtime_error("Empty model");
+        UploadPool uploaded;
+        Asset created;
+        created.parts.reserve(decoded.meshes.size());
+        for (const auto& mesh : decoded.meshes)
+            created.parts.push_back(uploadMesh(mesh, uploaded, created.bytes));
+        created.model.rig = decoded.rig;
+        created.model.size = decoded.size;
+        created.lastDraw = frameIndex;
+        return created;
     }
     Asset& geometry(const Entity& e) {
         bool curved = e.shape == Shape::Sphere || e.shape == Shape::Cylinder;
@@ -441,13 +354,7 @@ struct Renderer::State {
             ++stats.assetLoads;
             try {
                 if (e.shape == Shape::Model) {
-                    auto model = loadModel(e.path);
-                    for (const auto& mesh : model.meshes)
-                        created.parts.push_back(uploadMesh(mesh, uploaded, created.bytes));
-                    created.model.rig = std::move(model.rig);
-                    created.model.size = model.size;
-                    if (created.parts.empty())
-                        throw std::runtime_error("Empty model");
+                    created = uploadModel(loadModel(e.path));
                 } else {
                     auto mesh = primitive(e.shape, detail);
                     if (e.shape == Shape::Sprite) {
@@ -543,7 +450,7 @@ struct Renderer::State {
     // dynamic vertex buffer. No per-object driver calls or GPU readback.
     void uploadInstances() {
         uint32_t count = 0;
-        for (auto* pass : {&surfaces, &casters})
+        for (auto* pass : {&surfaces, &casters, &localCasters})
             for (auto& batch : *pass) {
                 batch.cursor = batch.begin = count;
                 count += batch.count;
@@ -566,6 +473,8 @@ struct Renderer::State {
                 output[surfaces[p.surface].cursor++] = p.data;
             if (p.caster != UINT32_MAX)
                 output[casters[p.caster].cursor++] = p.data;
+            if (p.local != UINT32_MAX)
+                output[localCasters[p.local].cursor++] = p.data;
         }
         for (const auto& item : transparent)
             output[surfaces[item.surface].cursor++] = packets[item.packet].data;
@@ -584,29 +493,50 @@ struct Renderer::State {
         }
         surfaces.clear();
         casters.clear();
+        localCasters.clear();
         transparent.clear();
         warning.clear();
         stats = {};
         ++frameIndex;
         stats.width = color.width;
         stats.height = color.height;
+        lights.prepare(*this, scene, frame.vp, stats);
+        if (stats.localLights)
+            frame.flags |= 8u;
+        if (scene.dimension != Dimension::Flat && scene.style >= Style::Realistic) {
+            if (sky.bind(*this, scene.environment, stats, warning))
+                frame.flags |= 32u | (scene.environment.showSky ? 64u : 0u);
+        } else {
+            sky.clear();
+        }
         const auto cameraVP = XMLoadFloat4x4(&frame.vp), lightVP = XMLoadFloat4x4(&frame.lightVP);
         for (auto& [key, asset] : assets)
             asset.used = false;
         const XMVECTOR eye = point3(scene.camera.position);
         const XMVECTOR look = direction(point3(scene.camera.target) - eye);
         const bool flat = scene.dimension == Dimension::Flat;
-        auto grouped = [](std::vector<Batch>& groups, Part& part, uint32_t& slot) {
+        library.begin(scene.materials);
+        // Imported and default surfaces cache their batch slots in Part. Only
+        // overrides need a lookup keyed by both geometry and material.
+        struct Slots {
+            uint32_t solid = UINT32_MAX, shadow = UINT32_MAX;
+        };
+        std::map<std::pair<const Part*, uint32_t>, Slots> sharedSlots;
+        // One stream per face mask. An object in six point-light faces is
+        // uploaded once, while each shadow view draws only intersecting batches.
+        std::map<std::tuple<const Part*, const GpuMaterial*, uint32_t>, uint32_t> faceGroups;
+        auto grouped = [](std::vector<Batch>& groups, Part& part, const GpuMaterial* material,
+                          uint32_t& slot) {
             if (slot == UINT32_MAX) {
                 slot = uint32_t(groups.size());
-                groups.push_back({&part});
+                groups.push_back({&part, material});
             }
             ++groups[slot].count;
             return slot;
         };
-        auto ordered = [&](const Part* part) {
-            if (surfaces.empty() || surfaces.back().part != part)
-                surfaces.push_back({part});
+        auto ordered = [&](const Part* part, const GpuMaterial* material) {
+            if (surfaces.empty() || surfaces.back().part != part || surfaces.back().material != material)
+                surfaces.push_back({part, material});
             ++surfaces.back().count;
             return uint32_t(surfaces.size() - 1);
         };
@@ -643,13 +573,20 @@ struct Renderer::State {
             }
             const bool visible = intersects(bounds * cameraVP);
             const bool caster = e.castShadow && (frame.flags & 2) && intersects(bounds * lightVP);
+            uint32_t faces = 0;
+            if (e.castShadow) {
+                for (unsigned j = 0; j < lights.faces(); ++j) {
+                    if (e.id != lights.owner(j) && intersects(bounds * XMLoadFloat4x4(&lights.projection(j))))
+                        faces |= 1u << j;
+                }
+            }
             if (visible)
                 ++stats.visible;
             else
                 ++stats.culled;
             // Static meshes are culled before import. Animated geometry can
             // leave its bind bounds, so cull it after evaluation and before upload.
-            if (!visible && !caster)
+            if (!visible && !caster && !faces)
                 continue;
             auto& asset = source ? *source : geometry(e);
             if (pose)
@@ -669,10 +606,15 @@ struct Renderer::State {
             XMStoreFloat3x4(&object.world, world);
             // An animated mesh can travel far from its bind-space origin.
             float z = XMVectorGetX(XMVector3Dot(bounds.r[3] - eye, look));
+            const auto* shared = e.material && asset.error.empty()
+                                     ? library.resolve(*this, e.material, stats, warning)
+                                     : nullptr;
             for (auto& part : pose ? pose->parts : asset.parts) {
+                auto* slots = shared ? &sharedSlots[{&part, e.material}] : nullptr;
+                const auto* material = shared ? shared : &part.material;
                 object.tintRoughness = {linear(e.color.x), linear(e.color.y), linear(e.color.z), e.roughness};
                 object.metalEmission = {e.metallic, e.emission};
-                if (!asset.error.empty())
+                if (!asset.error.empty() || (e.material && !shared))
                     object.tintRoughness = {1, .008f, .45f, 1};
                 if (packets.size() >= 1'000'000)
                     throw std::runtime_error("More than one million mesh instances in one frame");
@@ -680,17 +622,28 @@ struct Renderer::State {
                 packet.data = object;
                 if (caster) {
                     ++stats.shadowInstances;
-                    packet.caster = grouped(casters, part, part.shadow);
+                    packet.caster = grouped(casters, part, material, slots ? slots->shadow : part.shadow);
+                }
+                if (faces) {
+                    auto [it, added] =
+                        faceGroups.try_emplace({&part, material, faces}, uint32_t(localCasters.size()));
+                    if (added) {
+                        localCasters.push_back({&part, material});
+                        localCasters.back().faces = faces;
+                    }
+                    packet.local = it->second;
+                    ++localCasters[packet.local].count;
                 }
                 if (visible) {
                     ++stats.instances;
                     stats.triangles += part.count / 3;
                     if (flat)
-                        packet.surface = ordered(&part);
-                    else if (part.material.blend)
-                        transparent.push_back({&part, z, uint32_t(packets.size() - 1)});
+                        packet.surface = ordered(&part, material);
+                    else if (material->blend)
+                        transparent.push_back({&part, material, z, uint32_t(packets.size() - 1)});
                     else
-                        packet.surface = grouped(surfaces, part, part.opaque);
+                        packet.surface =
+                            grouped(surfaces, part, material, slots ? slots->solid : part.opaque);
                 }
             }
         }
@@ -722,7 +675,8 @@ struct Renderer::State {
         std::stable_sort(transparent.begin(), transparent.end(),
                          [](auto& a, auto& b) { return a.depth > b.depth; });
         for (auto& item : transparent)
-            item.surface = ordered(item.part);
+            item.surface = ordered(item.part, item.material);
+        library.finish(stats);
         stats.draws = uint32_t(surfaces.size());
         stats.shadowDraws = uint32_t(casters.size());
         uploadInstances();
@@ -755,6 +709,10 @@ struct Renderer::State {
         f.eyeExposure = {cam.position.x, cam.position.y, cam.position.z, env.exposure};
         XMStoreFloat4(&f.sunIntensity, sun);
         f.sunIntensity.w = env.intensity;
+        f.sunlight = {linear(env.sunColor.x), linear(env.sunColor.y), linear(env.sunColor.z), 0};
+        f.fog = {linear(env.fogColor.x), linear(env.fogColor.y), linear(env.fogColor.z), env.fog};
+        const bool allowBloom = scene.dimension != Dimension::Flat && scene.style > Style::Pixel32;
+        f.post = {allowBloom ? env.bloom : 0.f, env.threshold, 0, 0};
         f.backgroundAmbient = {env.background.x, env.background.y, env.background.z, env.ambient};
         f.resolution = {float(color.width), float(color.height), float(output.width), float(output.height)};
         f.dimension = uint32_t(scene.dimension);
@@ -773,17 +731,60 @@ struct Renderer::State {
         dc->PSSetShader(shader, nullptr, 0);
         dc->Draw(3, 0);
     }
-    void drawMeshes(bool casting) {
+    void drawBloom(float amount) {
+        unsigned levels = 0;
+        if (amount > 0) {
+            // Create optional programs lazily. No compilation or disk access on this path.
+            auto ensure = [&](auto& dest, const auto& data) {
+                if (!dest)
+                    check(device->CreatePixelShader(data, sizeof(data), nullptr, &dest), "bloom shader");
+            };
+            ensure(bloomExtractPS, shaders::bloomExtractPS);
+            ensure(bloomReducePS, shaders::bloomReducePS);
+            ensure(bloomExpandPS, shaders::bloomExpandPS);
+            auto pass = [&](Target& dest, const Target& src, ID3D11PixelShader* shader) {
+                // On the change of direction the previous input becomes an output.
+                ID3D11ShaderResourceView* empty = nullptr;
+                dc->PSSetShaderResources(2, 1, &empty);
+                dc->OMSetRenderTargets(1, dest.rtv.GetAddressOf(), nullptr);
+                dc->PSSetShaderResources(2, 1, src.srv.GetAddressOf());
+                viewport(dest);
+                fullscreen(shader);
+                ++stats.bloomPasses;
+            };
+            const Target* source = &color;
+            do {
+                auto& dest = bloom[levels++];
+                resize(dest, (source->width + 1) / 2, (source->height + 1) / 2, DXGI_FORMAT_R11G11B10_FLOAT);
+                stats.bloomBytes += uint64_t(dest.width) * dest.height * 4;
+                pass(dest, *source, source == &color ? bloomExtractPS.Get() : bloomReducePS.Get());
+                source = &dest;
+            } while (levels < maxBloomLevels && (source->width > 1 || source->height > 1));
+            dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
+            for (unsigned i = levels - 1; i > 0; --i)
+                pass(bloom[i - 1], bloom[i], bloomExpandPS.Get());
+            dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        }
+        for (unsigned i = levels; i < maxBloomLevels; ++i)
+            if (bloom[i].texture)
+                bloom[i] = {};
+    }
+    void drawMeshes(bool casting, uint32_t faceBit = 0) {
         dc->IASetInputLayout(layout.Get());
         dc->VSSetShader(casting ? shadowVS.Get() : meshVS.Get(), nullptr, 0);
         dc->PSSetShader(casting ? shadowPS.Get() : surfacePS.Get(), nullptr, 0);
         const UINT stride = sizeof(GpuVertex), perInstance = sizeof(Instance), offset = 0;
         dc->IASetVertexBuffers(1, 1, instanceBuffer.GetAddressOf(), &perInstance, &offset);
-        for (const auto& batch : casting ? casters : surfaces) {
+        for (const auto& batch : faceBit ? localCasters : casting ? casters : surfaces) {
+            if (faceBit) {
+                if (!(batch.faces & faceBit))
+                    continue;
+                ++stats.shadowFaceDraws;
+            }
             auto* part = batch.part;
             dc->IASetVertexBuffers(0, 1, part->vertices.GetAddressOf(), &stride, &offset);
             dc->IASetIndexBuffer(part->indices.Get(), part->indexFormat, 0);
-            auto& mat = part->material;
+            const auto& mat = *batch.material;
             dc->PSSetConstantBuffers(1, 1, mat.constants.GetAddressOf());
             ID3D11ShaderResourceView* resources[MapCount]{};
             ID3D11SamplerState* filtering[MapCount]{};
@@ -796,29 +797,64 @@ struct Renderer::State {
             dc->DrawIndexedInstanced(part->count, batch.count, 0, 0, batch.begin);
         }
     }
+    void drawLocalShadows(Frame& frame) {
+        if (localCasters.empty()) {
+            localShadow = {};
+            return;
+        }
+        const float edge = frame.style == uint32_t(Style::Cinematic)   ? 768.f
+                           : frame.style == uint32_t(Style::Realistic) ? 512.f
+                                                                       : 256.f;
+        resize(localShadow, int(edge) * lights.columns(), int(edge) * lights.rows(), depthFormat);
+        stats.shadowAtlasBytes = uint64_t(localShadow.width) * localShadow.height * 4;
+        dc->RSSetState(shadowRaster.Get());
+        dc->OMSetRenderTargets(0, nullptr, localShadow.dsv.Get());
+        dc->ClearDepthStencilView(localShadow.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+        Frame pass = frame;
+        for (unsigned face = 0; face < lights.faces(); ++face) {
+            D3D11_VIEWPORT rect{
+                edge * (face % lights.columns()), edge * (face / lights.columns()), edge, edge, 0, 1};
+            dc->RSSetViewports(1, &rect);
+            pass.lightVP = lights.projection(face);
+            upload(frameBuffer.Get(), pass);
+            drawMeshes(true, 1u << face);
+        }
+        frame.flags |= 16u;
+        upload(frameBuffer.Get(), frame);
+    }
     void draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
               const std::unordered_set<uint32_t>* group) {
         if (width < 1 || height < 1 || width > 16384 || height > 16384)
-            throw std::runtime_error("Viewport dimensions outside 1..16384");
+            throw std::runtime_error("Viewport width and height must each be 1 to 16,384 pixels.");
         const bool retro = scene.style <= Style::Pixel32;
         const bool cinema = scene.style == Style::Cinematic;
         const bool wantShadows =
             scene.environment.shadows && scene.dimension != Dimension::Flat && !scene.entities.empty();
-        // 12 bytes per internal pixel (color, IDs, depth). Limit working
-        // targets to 96 MiB apart from the light map and final output.
+        // Equal RGB precision keeps neutral colors on the same palette step.
+        // Budget the scene color, object ID and depth targets together.
+        const auto sceneFormat = retro ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R11G11B10_FLOAT;
+        const int bytesPerPixel = retro ? 16 : 12;
+        const int maxPixels = (96 * 1024 * 1024) / bytesPerPixel;
         float scale = std::clamp(scene.renderScale, .25f, 2.f) * (cinema ? 1.5f : 1.f);
         if (retro)
             scale *= std::min(1.f, (scene.style == Style::Pixel16 ? 180.f : 360.f) / height);
-        scale = std::min(
-            {scale, 8192.f / std::max(width, height), std::sqrt(8388608.f / (float(width) * height))});
+        scale = std::min({scale, 8192.f / std::max(width, height),
+                          std::sqrt(float(maxPixels) / (float(width) * height))});
         int w = std::max(1, int(std::lround(width * scale))),
             h = std::max(1, int(std::lround(height * scale)));
-        ID3D11ShaderResourceView* empty[5 + MapCount]{};
+        // The nearest integer dimensions can round past the area limit.
+        if (w * h > maxPixels) {
+            if (w >= h)
+                w = maxPixels / h;
+            else
+                h = maxPixels / w;
+        }
+        ID3D11ShaderResourceView* empty[16]{};
         dc->PSSetShaderResources(0, UINT(std::size(empty)), empty);
         if (output.width != width || output.height != height)
             colorRead.Reset();
         resize(output, width, height, colorFormat);
-        resize(color, w, h, colorFormat);
+        resize(color, w, h, sceneFormat);
         resize(ids, w, h, DXGI_FORMAT_R32_UINT);
         resize(depth, w, h, depthFormat);
         Frame frame = constants(scene, grid, selected, wantShadows);
@@ -851,11 +887,15 @@ struct Renderer::State {
             dc->ClearDepthStencilView(shadow.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
             drawMeshes(true);
         }
+        drawLocalShadows(frame);
         viewport(color);
         dc->RSSetState(doubleSided.Get());
         dc->OMSetRenderTargets(1, color.rtv.GetAddressOf(), nullptr);
         if (shadows)
             dc->PSSetShaderResources(1, 1, shadow.srv.GetAddressOf());
+        lights.bind(*this);
+        if (frame.flags & 16u)
+            dc->PSSetShaderResources(11, 1, localShadow.srv.GetAddressOf());
         fullscreen(backdropPS.Get());
         ID3D11RenderTargetView* targets[] = {color.rtv.Get(), ids.rtv.Get()};
         dc->OMSetRenderTargets(2, targets, depth.dsv.Get());
@@ -864,9 +904,15 @@ struct Renderer::State {
         dc->ClearDepthStencilView(depth.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
         dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
         drawMeshes(false);
-        viewport(output);
         dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        drawBloom(frame.post.x);
+        stats.targetBytes = uint64_t(width) * height * 4 + uint64_t(w) * h * bytesPerPixel +
+                            uint64_t(shadow.width) * shadow.height * 4 + stats.shadowAtlasBytes +
+                            stats.bloomBytes;
+        viewport(output);
         dc->OMSetRenderTargets(1, output.rtv.GetAddressOf(), nullptr);
+        if (frame.post.x > 0)
+            dc->PSSetShaderResources(15, 1, bloom[0].srv.GetAddressOf());
         ID3D11ShaderResourceView* inputs[] = {color.srv.Get(), ids.srv.Get(), depth.srv.Get()};
         dc->PSSetShaderResources(2, 3, inputs);
         fullscreen(finishPS.Get());
@@ -888,8 +934,26 @@ void Renderer::init(ID3D11Device* device, ID3D11DeviceContext* context) {
     state = std::move(fresh);
 }
 void Renderer::clearAssets() {
-    if (state)
+    if (state) {
         state->assets.clear();
+        state->library.clear();
+        state->sky.clear();
+    }
+}
+void Renderer::reloadAsset(const std::string& path) {
+    if (!state || path.empty())
+        return;
+    std::erase_if(state->assets, [&](const auto& entry) { return std::get<2>(entry.first) == path; });
+    state->library.reload(path);
+    state->sky.reload(path);
+}
+void Renderer::primeModel(const std::string& path, const Model& decoded) {
+    if (!state)
+        return;
+    if (path.empty())
+        throw std::runtime_error("A model must have an asset path.");
+    auto ready = state->uploadModel(decoded);
+    state->assets.insert_or_assign(AssetKey{Shape::Model, 0, path}, std::move(ready));
 }
 void Renderer::draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
                     const std::unordered_set<uint32_t>* group) {

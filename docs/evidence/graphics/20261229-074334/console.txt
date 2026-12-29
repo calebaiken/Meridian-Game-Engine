@@ -1,0 +1,32 @@
+test-qa-shading.exe
+D3D11 shading on hardware
+  Pixel32 bar 63 at 254,60 gray 0.50125 bin 32/63 expected 130 observed 129 129 129
+  Pixel32 bar 64 at 258,60 gray 0.514623 bin 32/63 expected 130 observed 129 129 129
+  Pixel32 bar 65 at 262,60 gray 0.517123 bin 33/63 expected 134 observed 133 133 133
+  Pixel32 bar 66 at 266,60 gray 0.530496 bin 33/63 expected 134 observed 133 133 133
+  Pixel32 bar 105 at 422,60 gray 0.834583 bin 53/63 expected 215 observed 214 214 214
+  Pixel32 bar 106 at 426,60 gray 0.847956 bin 53/63 expected 215 observed 214 214 214
+  378 probes at fixed size, 0 tinted, 0 wrong palette bin, 6 code mismatches
+FAIL Same-size retro boundaries | Neutral boundary changed hue or palette bin
+  Tilted receiver 0 changed of 207368, smallest contact drop 86
+PASS Tilted receiver and near contact including readback 179.273 ms
+  Pixel16 card mismatch 0, unequal retro blocks 0, contact drops 51 51 51
+  Pixel32 card mismatch 0, unequal retro blocks 0, contact drops 48 48 48
+  Realistic card mismatch 0, contact drops 81 79 80
+  Cinematic card mismatch 0, contact drops 78 73 80
+PASS Studio calibration including readback 548.29 ms
+432 shading assertions passed, 1 cases failed
+Exit 1
+test-qa-shading.exe --warp
+D3D11 shading on WARP
+  378 probes at fixed size, 0 tinted, 0 wrong palette bin, 0 code mismatches
+PASS Same-size retro boundaries including readback 507.034 ms
+  Tilted receiver 0 changed of 207368, smallest contact drop 86
+PASS Tilted receiver and near contact including readback 1303.54 ms
+  Pixel16 card mismatch 0, unequal retro blocks 0, contact drops 51 51 51
+  Pixel32 card mismatch 0, unequal retro blocks 0, contact drops 48 48 48
+  Realistic card mismatch 0, contact drops 81 79 80
+  Cinematic card mismatch 0, contact drops 78 73 80
+PASS Studio calibration including readback 4000.48 ms
+439 shading assertions passed, 0 cases failed
+2 runs, 1 nonzero exits

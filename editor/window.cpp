@@ -5,10 +5,12 @@
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <shellapi.h>
+#include <windowsx.h>
 #include <wrl/client.h>
 #include <chrono>
 #include <iostream>
 #include <algorithm>
+#include <cmath>
 using Microsoft::WRL::ComPtr;
 using namespace meridian;
 
@@ -18,30 +20,121 @@ namespace {
 Studio* app = nullptr;
 int pendingW = 0, pendingH = 0;
 bool minimized = false, quit = false;
+bool fixedCapture = false;
+DisplayScale units;
+decltype(ImGuiPlatformIO::Platform_SetImeDataFn) nativeIme = nullptr;
+
+void updateScale(HWND hwnd, int width, int height) {
+    if (width > 0 && height > 0)
+        units = fixedCapture ? DisplayScale{} : DisplayScale::fit(GetDpiForWindow(hwnd), width, height);
+}
+void positionIme(ImGuiContext* context, ImGuiViewport* viewport, ImGuiPlatformImeData* data) {
+    auto physical = *data;
+    physical.InputPos.x *= units.density;
+    physical.InputPos.y *= units.density;
+    physical.InputLineHeight *= units.density;
+    nativeIme(context, viewport, &physical);
+}
+// Only adapt the message forwarded to ImGui. Windows must receive the original
+// coordinates for native drag, resize and title bar behavior.
+LPARAM guiCoordinates(HWND hwnd, UINT msg, LPARAM l) {
+    const bool move = msg == WM_MOUSEMOVE || msg == WM_NCMOUSEMOVE;
+    const bool button = (msg >= WM_LBUTTONDOWN && msg <= WM_MBUTTONDBLCLK) ||
+                        (msg >= WM_XBUTTONDOWN && msg <= WM_XBUTTONDBLCLK);
+    const bool wheel = msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL;
+    if (!app || (!move && !button && !wheel) || (move && units.density == 1))
+        return l;
+    POINT p{GET_X_LPARAM(l), GET_Y_LPARAM(l)};
+    if ((msg == WM_NCMOUSEMOVE || wheel) && !ScreenToClient(hwnd, &p))
+        return l;
+    const auto logical = units.logical({float(p.x), float(p.y)});
+    if (!move) {
+        // A refocusing click or a wheel event can precede the first WM_MOUSEMOVE.
+        // Supply its point before the backend queues the button or scroll change.
+        ImGui::GetIO().AddMousePosEvent(logical.x, logical.y);
+        return l;
+    }
+    p = {LONG(std::floor(logical.x)), LONG(std::floor(logical.y))};
+    if (msg == WM_NCMOUSEMOVE && !ClientToScreen(hwnd, &p))
+        return l;
+    return MAKELPARAM(p.x, p.y);
+}
+void beginWindowFrame(HWND hwnd) {
+    auto& io = ImGui::GetIO();
+    const auto pos = io.MousePos;
+    if (io.WantSetMousePos)
+        io.MousePos = {pos.x * units.density, pos.y * units.density};
+    ImGui_ImplWin32_NewFrame();
+    io.MousePos = pos;
+    updateScale(hwnd, int(io.DisplaySize.x), int(io.DisplaySize.y));
+    units.apply(io);
+    // The Win32 backend also polls in client pixels between tracking events.
+    // Resynchronize after activation, a monitor change or a captured drag outside.
+    if (!fixedCapture && !io.WantSetMousePos && (GetForegroundWindow() == hwnd || GetCapture() == hwnd)) {
+        POINT p;
+        if (GetCursorPos(&p) && ScreenToClient(hwnd, &p)) {
+            auto logical = units.logical({float(p.x), float(p.y)});
+            io.AddMousePosEvent(logical.x, logical.y);
+        }
+    }
+}
 void ok(HRESULT r) {
     if (FAILED(r))
         throw std::runtime_error("Direct3D 11 failed (" + std::to_string(r) + ")");
 }
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
-    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, l))
+    if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, guiCoordinates(hwnd, msg, l)))
         return 1;
     switch (msg) {
     case WM_SIZE:
-        minimized = w == SIZE_MINIMIZED;
+        minimized = w == SIZE_MINIMIZED || !LOWORD(l) || !HIWORD(l);
         if (!minimized) {
             pendingW = LOWORD(l);
             pendingH = HIWORD(l);
+            updateScale(hwnd, pendingW, pendingH);
         }
         return 0;
-    case WM_GETMINMAXINFO:
-        reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize = {920, 610};
-        return 0;
-    case WM_DPICHANGED: {
-        auto r = reinterpret_cast<RECT*>(l);
-        SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top,
-                     SWP_NOZORDER | SWP_NOACTIVATE);
+    case WM_GETMINMAXINFO: {
+        const auto dpi = fixedCapture ? 96u : std::max(96u, GetDpiForWindow(hwnd));
+        RECT bounds{0, 0, LONG(std::ceil(DisplayScale::minWidth * dpi / 96.f)),
+                    LONG(std::ceil(DisplayScale::minHeight * dpi / 96.f))};
+        AdjustWindowRectExForDpi(&bounds, WS_OVERLAPPEDWINDOW, FALSE, 0, dpi);
+        auto& minimum = reinterpret_cast<MINMAXINFO*>(l)->ptMinTrackSize;
+        minimum = {bounds.right - bounds.left, bounds.bottom - bounds.top};
+        MONITORINFO monitor{sizeof(monitor)};
+        if (GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            minimum.x = std::min(minimum.x, monitor.rcWork.right - monitor.rcWork.left);
+            minimum.y = std::min(minimum.y, monitor.rcWork.bottom - monitor.rcWork.top);
+        }
         return 0;
     }
+    case WM_DPICHANGED: {
+        if (fixedCapture)
+            return 0;
+        RECT r = *reinterpret_cast<RECT*>(l);
+        LONG width = r.right - r.left, height = r.bottom - r.top;
+        MONITORINFO monitor{sizeof(monitor)};
+        if (!IsZoomed(hwnd) && !IsIconic(hwnd) &&
+            GetMonitorInfoW(MonitorFromRect(&r, MONITOR_DEFAULTTONEAREST), &monitor)) {
+            const RECT& area = monitor.rcWork;
+            width = std::min(width, area.right - area.left);
+            height = std::min(height, area.bottom - area.top);
+            r.left = std::clamp(r.left, area.left, area.right - width);
+            r.top = std::clamp(r.top, area.top, area.bottom - height);
+        }
+        SetWindowPos(hwnd, nullptr, r.left, r.top, width, height, SWP_NOZORDER | SWP_NOACTIVATE);
+        RECT client{};
+        if (GetClientRect(hwnd, &client))
+            updateScale(hwnd, client.right, client.bottom);
+        return 0;
+    }
+    case WM_CAPTURECHANGED:
+    case WM_CANCELMODE:
+        // A native dialog or Alt+Tab can take capture without a button-up message.
+        if (app)
+            for (int i = 0; i < ImGuiMouseButton_COUNT; ++i)
+                ImGui::GetIO().AddMouseButtonEvent(i, false);
+        break;
     case WM_DROPFILES: {
         auto drop = reinterpret_cast<HDROP>(w);
         try {
@@ -159,6 +252,7 @@ int run(HINSTANCE module, int show) {
             file = args[i];
     }
     LocalFree(args);
+    fixedCapture = !capture.empty();
     ImGui_ImplWin32_EnableDpiAwareness();
     WNDCLASSEXW wc{sizeof(wc), CS_CLASSDC, wndProc,           0,
                    0,          module,     nullptr,           LoadCursor(nullptr, IDC_ARROW),
@@ -168,8 +262,9 @@ int run(HINSTANCE module, int show) {
     RegisterClassExW(&wc);
     RECT area{};
     SystemParametersInfoW(SPI_GETWORKAREA, 0, &area, 0);
-    int w = capture.empty() ? std::min(1560L, area.right - area.left - 24) : 1440;
-    int h = capture.empty() ? std::min(980L, area.bottom - area.top - 24) : 900;
+    const int dpi = int(GetDpiForSystem());
+    int w = fixedCapture ? 1440 : std::min(MulDiv(1560, dpi, 96), int(area.right - area.left) - 24);
+    int h = fixedCapture ? 900 : std::min(MulDiv(980, dpi, 96), int(area.bottom - area.top) - 24);
     auto win = CreateWindowW(wc.lpszClassName, L"Meridian   |   Game Engine", WS_OVERLAPPEDWINDOW,
                              (area.right + area.left - w) / 2, (area.bottom + area.top - h) / 2, w, h,
                              nullptr, nullptr, module, nullptr);
@@ -185,6 +280,10 @@ int run(HINSTANCE module, int show) {
     ImGui::GetIO().IniFilename = nullptr;
     ImGui::GetIO().LogFilename = nullptr;
     ImGui_ImplWin32_Init(win);
+    auto& platform = ImGui::GetPlatformIO();
+    nativeIme = platform.Platform_SetImeDataFn;
+    if (nativeIme)
+        platform.Platform_SetImeDataFn = positionIme;
     ImGui_ImplDX11_Init(display.device.Get(), display.ctx.Get());
     {
         Studio studio;
@@ -219,7 +318,7 @@ int run(HINSTANCE module, int show) {
             if (pendingW && pendingH)
                 display.resize();
             ImGui_ImplDX11_NewFrame();
-            ImGui_ImplWin32_NewFrame();
+            beginWindowFrame(win);
             ImGui::NewFrame();
             const auto now = clock::now();
             const double dt = std::chrono::duration<double>(now - last).count();

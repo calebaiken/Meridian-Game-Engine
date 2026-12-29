@@ -6,6 +6,7 @@
 
 namespace meridian {
 struct Vec3 {
+    bool operator==(const Vec3&) const = default;
     float x = 0, y = 0, z = 0;
     float& operator[](int i) { return i == 0 ? x : i == 1 ? y : z; }
     const float& operator[](int i) const { return i == 0 ? x : i == 1 ? y : z; }
@@ -25,6 +26,7 @@ struct Light {
     bool shadows = true, hideMesh = true;
 };
 struct SurfaceMaterial {
+    bool operator==(const SurfaceMaterial&) const = default;
     uint32_t id = 0;
     std::string name = "Material";
     std::string albedo, normal, orm, emissive;
@@ -64,6 +66,8 @@ struct Entity {
     Light light;
     uint32_t material = 0; // zero keeps the primitive or imported surface
     bool castShadow = true;
+    uint32_t category = 1, mask = 0x7fffffffu;
+    bool sensor = false;
 };
 struct Camera {
     Vec3 position{6, 4.5f, -9}, target{0, 0, 0};
@@ -76,6 +80,9 @@ struct Environment {
     Vec3 sunColor{1, .964f, .916f};
     float bloom = 0, threshold = 1, fog = 0;
     Vec3 fogColor{.53f, .61f, .72f};
+    std::string sky;
+    float skyGain = 1, skyYaw = 0;
+    bool showSky = true;
 };
 struct PhysicsSettings {
     Vec3 gravity{0, -9.81f, 0};

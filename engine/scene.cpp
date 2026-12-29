@@ -51,10 +51,11 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Entity, id, name, path, shape, p
                                                 velocity, color, roughness, metallic, emission, body,
                                                 collider, mass, friction, restitution, rotateBody,
                                                 angularVelocity, enabled, locked, segments, keys, animation,
-                                                light, material, castShadow)
+                                                light, material, castShadow, category, mask, sensor)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Camera, position, target, fov, span)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Environment, sun, background, intensity, ambient, exposure,
-                                                shadows, sunColor, bloom, threshold, fog, fogColor)
+                                                shadows, sunColor, bloom, threshold, fog, fogColor, sky,
+                                                skyGain, skyYaw, showSky)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(PhysicsSettings, gravity, damping, hz, iterations,
                                                 angularDamping, maxSubsteps, continuous)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioClip, path, start, trim, duration, gain)
@@ -199,6 +200,9 @@ void validate(const Scene& s) {
     require(valid(w.sunColor, 0, 1) && valid(w.fogColor, 0, 1) && range(w.bloom, 0, 3) &&
                 range(w.threshold, 0, 100) && range(w.fog, 0, 10),
             "post processing");
+    require(range(w.skyGain, 0, 1000) && range(w.skyYaw, -36000, 36000), "sky environment");
+    if (!w.sky.empty())
+        localFile(w.sky);
     require(s.materials.size() <= 8192, "material library size");
     std::unordered_set<uint32_t> materialIds;
     for (const auto& m : s.materials) {
@@ -226,6 +230,7 @@ void validate(const Scene& s) {
                     valid(e.angularVelocity),
                 "body");
         require(e.segments >= 6 && e.segments <= 128, "mesh detail");
+        require(e.category > 0 && e.category <= 0x7fffffffu && e.mask <= 0x7fffffffu, "collision filters");
         require(!e.material || materialIds.contains(e.material), "unknown material ID");
         const auto& l = e.light;
         require(valid(l.color, 0, 1) && range(l.intensity, 0, 1e6f) && range(l.range, .05f, 20000) &&
@@ -315,6 +320,8 @@ Scene parseScene(const std::string& text) {
     return s;
 }
 template <class S, class F> static void paths(S& s, F f) {
+    if (!s.environment.sky.empty())
+        f(s.environment.sky);
     for (auto& e : s.entities)
         if (!e.path.empty())
             f(e.path);

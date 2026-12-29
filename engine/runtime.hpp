@@ -38,8 +38,16 @@ struct Tick {
 enum class ContactPhase { Enter, Stay, Exit };
 struct ContactEvent {
     ContactPhase phase;
-    Contact contact; // Last known normal and depth on Exit.
+    Contact contact; // Last known geometry and sensor status on Exit.
     std::uint64_t tick;
+};
+
+// Counts since reset, including all completed ticks during a catch-up frame.
+// firstTick is one-based to match the step command. Zero means no limit yet.
+struct PhysicsTotals {
+    std::uint64_t substepTicks = 0, sweepTicks = 0, spinTicks = 0;
+    std::uint64_t angularSweepTicks = 0, angularSweeps = 0, firstTick = 0;
+    void record(const PhysicsStats&, std::uint64_t completedTick);
 };
 
 // The caller owns the Scene. Keep one Runtime per simulation and reset it
@@ -57,8 +65,11 @@ class Runtime {
     [[nodiscard]] std::uint64_t ticks() const { return ticks_; }
     [[nodiscard]] double time() const { return time_; }
     [[nodiscard]] std::size_t contactCount() const { return physics.contacts.size(); }
+    [[nodiscard]] std::size_t sensorCount() const;
+    [[nodiscard]] const PhysicsTotals& physicsTotals() const { return totals_; }
 
   private:
+    PhysicsTotals totals_;
     std::uint64_t ticks_ = 0;
     double time_ = 0, remainder_ = 0;
     std::uint64_t rateTicks_ = 0;

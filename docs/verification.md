@@ -1,3 +1,35 @@
+# Release checks for Meridian 0.2.0
+
+Windows x64, 29 December 2026 UTC. This is an early engineering build. The editor, command line and three licenses are the whole portable distribution. No desktop dashboard, film, project assets, engine sources, test files or development tools are part of it.
+
+| Portable component | Bytes |
+| --- | ---: |
+| Meridian.exe | 1,977,344 |
+| meridian-cli.exe | 4,608 |
+| Three license files | 3,225 |
+| All files | 1,985,177 |
+| Meridian-0.2.0-win64.zip | 1,016,092 |
+
+The installed payload grew by 41,472 bytes from 0.1, about 2.13%. The CLI is a console launcher for the shared editor executable. Windows supplies the D3D11, imaging and media libraries. The editor still uses the system shader compiler for its UI. The scene shaders are built ahead of time.
+
+| File | SHA-256 |
+| --- | --- |
+| Editor | `4ba4c976e1939204c2228f69a14e215f576480da3e1ca87dfec535679d0bac21` |
+| CLI | `5e93544e628f3bdb6daf3e37884082810c9cf7695a28d7cc2b4bb96ae1b440c5` |
+| ZIP | `5cf9e6d21e1837e33026a3dd04eb0beb2f032ff90e0b65294afbc2989ecae5bf` |
+
+All five archived files matched the installed and original files by hash. An independent extraction reproduced the native 1422 × 853 editor capture using a copy of the [materials fixture](checks/materials.meridian) from a fresh working directory. This was the same Windows host. A clean-machine test remains open.
+
+- [All 27 CTest suites](evidence/ctest.txt) passed, with no skips. [CLI tests](evidence/cli.txt) ran 166 checks across 35 invocations, including a WARP frame and a movie.
+- [Editor](qa-workbench.md) ran 209 normal checks, 260 with 17 captures and 843 independent checks. Manual IME, file-dialog, multi-monitor and extended-use acceptance remains open.
+- [Local lights](qa-lights.md) matched 338,934 channel comparisons within two display steps per device. [Bloom](qa-bloom.md) passed 123 checks per device. [Shading](qa-shading.md) preserves two failed runs and the exact 439-check retest on the integrated AMD adapter and WARP.
+- [Animation](qa-rigging.md) compared a generated rig with a decoded H.264 export. The 11,007 silhouette probes agreed. [HDR](qa-sky.md) and [reflection filtering](qa-prefilter.md) have separate reference checks.
+- [Sensors](qa-sensors.md) and [angular motion](qa-rotation.md) cover crossing events and the finite sweep budget. A flagged tick may hold back a solid or miss an unresolved sensor. Hosts must handle this explicitly.
+
+These are functional and bounded numerical checks. No equivalent-content benchmark, input-latency study, sustained performance run, or parity claim against other engines is included.
+
+---
+
 # Release checks for Meridian 0.1
 
 Windows x64 Release, December 28, 2026 local time. Visual Studio 2026 Community, MSVC 19.52, Windows SDK 10.0.26100.0 and CMake 4.3.1. The host reported an AMD Ryzen 7 5700U. The D3D11 test executable identified the AMD Radeon integrated adapter. Windows also lists a GeForce MX450. These timings are for the adapter named in the test output.
@@ -12,7 +44,7 @@ Windows x64 Release, December 28, 2026 local time. Visual Studio 2026 Community,
 | Portable directory | 1,943,705 |
 | ZIP archive | 1,001,030 |
 
-The archive was extracted to a separate directory. Each of its five files matched the corresponding installed file by SHA-256. The extracted command line created and validated an empty 2.5D scene. The archive is [Meridian-0.1.0-win64.zip](../Meridian-0.1.0-win64.zip).
+The archive was extracted to a separate directory. Each of its five files matched the corresponding installed file by SHA-256. The extracted command line created and validated an empty 2.5D scene. The original distribution is named `Meridian-0.1.0-win64.zip` and lives outside the source tree.
 
 | File | SHA-256 |
 | --- | --- |

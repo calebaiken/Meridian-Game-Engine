@@ -2,9 +2,11 @@
 #include "editor/studio.hpp"
 #include "engine/files.hpp"
 #include "imgui_impl_dx11.h"
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <d3d11.h>
 #include <iostream>
 #include <numbers>
@@ -60,10 +62,12 @@ bool same(Vector a, Vector b) {
 struct Files {
     fs::path folder = fs::current_path() / (L"qa-editor-" + std::to_wstring(GetCurrentProcessId()));
     fs::path scene = folder / L"Editor Δ.meridian";
+    fs::path sky = folder / L"Sunset Ω.hdr";
     Files() { expect(fs::create_directory(folder), "Fresh destination for the save checks"); }
     ~Files() {
         std::error_code ec;
         fs::remove(scene, ec);
+        fs::remove(sky, ec);
         fs::remove(folder, ec);
     }
 };
@@ -99,6 +103,23 @@ struct StudioChecks {
     }
     void button(int index, bool down) {
         io.AddMouseButtonEvent(index, down);
+        frame();
+    }
+    void click(int x, int y) {
+        mouse(x, y);
+        button(0, true);
+        button(0, false);
+        frame();
+    }
+    void typeNumber(int x, int y, const char* value) {
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        frame();
+        click(x, y);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame();
+        io.AddInputCharactersUTF8(value);
+        frame();
+        key(ImGuiKey_Enter);
         frame();
     }
     void transforms() {
@@ -321,6 +342,537 @@ struct StudioChecks {
         checkCamera("Frame selection");
         expect(issues.empty(), issues.c_str());
     }
+    void displayTransitions() {
+        // Keep a single document open across monitor changes. Exercise off-center
+        // surfaces and an undo stack with an unsaved edit.
+        Scene scene;
+        scene.dimension = Dimension::Flat;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.style = Style::Clean;
+        for (unsigned id : {1u, 2u}) {
+            auto& obj = scene.entities.emplace_back();
+            obj.id = id;
+            obj.position.x = id == 1 ? -2.f : 2.f;
+        }
+        const auto saved = serializeScene(scene);
+        app.loaded(scene, {});
+        auto display = [&](unsigned dpi, int width, int height) {
+            auto scale = DisplayScale::fit(dpi, width, height);
+            io.DisplaySize = {float(width), float(height)};
+            scale.apply(io);
+            frame();
+            frame();
+            expect(io.DisplaySize.x == 904 && io.DisplaySize.y == 572 && app.viewportError.empty(),
+                   "Resizing should preserve the compact logical layout");
+            if (app.wideView)
+                expect(app.viewWidth == width && app.viewHeight == height,
+                       "A maximized viewport must follow the physical client without an edit");
+            return scale;
+        };
+        display(96, 904, 572);
+        key(ImGuiKey_F11);
+        auto scale = display(144, 1356, 858);
+        auto point = [&](float x, float y) {
+            auto p = scale.logical({x, y});
+            io.AddMousePosEvent(p.x, p.y);
+            frame();
+        };
+        auto physicalClick = [&](float x, float y) {
+            point(x, y);
+            button(0, true);
+            button(0, false);
+            frame();
+        };
+        // Span 10 at 858 physical pixels gives centers 171.6 px left and right of 678.
+        physicalClick(506, 429);
+        expect(app.selection == 1, "Pick the left object after switching to 150 percent");
+        io.AddKeyEvent(ImGuiMod_Ctrl, true);
+        frame();
+        physicalClick(850, 429);
+        io.AddKeyEvent(ImGuiMod_Ctrl, false);
+        frame();
+        expect(app.selection == 2 && app.chosen.size() == 2 && !app.dirty, "Scaled Ctrl-click selection");
+        key(ImGuiKey_W);
+        point(678, 429);
+        button(0, true);
+        point(762, 429);
+        button(0, false);
+        frame();
+        const auto edited = serializeScene(app.scene);
+        const double offset = 84. * 10 / 858;
+        expect(app.history.size() == 1 && app.dirty &&
+                   std::abs(app.scene.entities[0].position.x + 2 - offset) < .0001 &&
+                   std::abs(app.scene.entities[1].position.x - 2 - offset) < .0001,
+               "A scaled group drag must move each object by the same world distance");
+        scale = display(192, 1130, 715);
+        expect(scale.density == 1.25f && app.chosen.size() == 2 && app.selection == 2 && app.dirty &&
+                   serializeScene(app.scene) == edited,
+               "A small high-DPI work area should retain the live revision and selection");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == saved, "Undo after a constrained DPI transition");
+        scale = display(192, 1808, 1144);
+        control(ImGuiKey_Y);
+        expect(app.dirty && serializeScene(app.scene) == edited, "Redo after expanding to 200 percent");
+        point(1016, 572);
+        button(0, true);
+        point(1072, 572);
+        expect(app.drag.mode == 1 && app.drag.changed, "Begin a second group move at 200 percent");
+        io.AddFocusEvent(false);
+        frame();
+        expect(!app.drag.mode && app.dirty && app.history.size() == 1 && serializeScene(app.scene) == edited,
+               "Losing focus must cancel just the incomplete move");
+        io.AddFocusEvent(true);
+        frame();
+        display(96, 904, 572);
+        key(ImGuiKey_F11);
+        expect(!app.wideView && app.selection == 2 && app.chosen.size() == 2 && app.viewWidth == 455 &&
+                   app.viewHeight == 438 && serializeScene(app.scene) == edited,
+               "Restore panels at 100 percent without changing selection or authored data");
+    }
+    void viewportClicks() {
+        // Windows can deliver the second press at the same logical point after a
+        // monitor or document change. Only two intentional picks should frame.
+        Scene scene;
+        scene.dimension = Dimension::Flat;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.style = Style::Clean;
+        scene.entities.emplace_back().id = 7;
+        auto load = [&](unsigned dpi, int w, int h) {
+            io.DisplaySize = {float(w), float(h)};
+            DisplayScale::fit(dpi, w, h).apply(io);
+            app.loaded(scene, {});
+            frame();
+            frame();
+        };
+        auto press = [&](int x = 424, int y = 324) {
+            mouse(x, y);
+            button(0, true);
+            const double time = ImGui::GetTime();
+            button(0, false);
+            frame();
+            return time;
+        };
+        auto separatePair = [&]() {
+            const float step = io.DeltaTime;
+            io.DeltaTime = io.MouseDoubleClickTime + .01f;
+            frame();
+            io.DeltaTime = step;
+        };
+        auto cleanPick = [&](const char* message) {
+            expect(app.selection == 7 && app.chosen.size() == 1, "Center click should select object 7");
+            expect(!app.dirty && app.history.empty() && app.scene.camera.span == 10, message);
+        };
+        load(120, 1130, 715);
+        separatePair();
+        const double first = press();
+        cleanPick("The first pick changed the initial document");
+        scene.name = "Second document";
+        load(144, 1356, 858);
+        const double second = press();
+        expect(second - first < io.MouseDoubleClickTime, "Exercise the ImGui double-click interval");
+        cleanPick("The first pick inherited a click from the previous document");
+        separatePair();
+        press();
+        cleanPick("A single pick should not frame the object");
+        press();
+        expect(app.selection == 7 && app.dirty && app.history.size() == 1 && app.scene.camera.span < 10,
+               "A genuine same-document double click must still frame the object exactly once");
+        control(ImGuiKey_Z);
+        cleanPick("Undo the framing without clearing the selected object");
+        separatePair();
+        press();
+        io.AddFocusEvent(false);
+        frame();
+        io.AddFocusEvent(true);
+        frame();
+        press();
+        cleanPick("A click after a focus change must not frame the old selection");
+        separatePair();
+        press(65, 189);
+        scene.name = "Third document";
+        load(120, 1130, 715);
+        press(65, 189);
+        cleanPick("The first hierarchy pick inherited a click from another document");
+        separatePair();
+        press(65, 189);
+        press(65, 189);
+        expect(app.selection == 7 && app.dirty && app.history.size() == 1 && app.scene.camera.span < 10,
+               "A genuine hierarchy double click must frame the selected object exactly once");
+    }
+    void materialInspector() {
+        Files files;
+        const auto path = utf8(files.scene.wstring());
+        Scene scene;
+        scene.style = Style::Clean;
+        scene.environment.shadows = false;
+        auto& material = scene.materials.emplace_back();
+        material.id = 42;
+        material.name = "Glaze Δ";
+        auto& box = scene.entities.emplace_back();
+        box.id = 7;
+        box.material = material.id;
+        saveScene(scene, path, false);
+        io.DisplayFramebufferScale = {1, 1};
+        io.DisplaySize = {1422, 1100};
+        app.loaded(loadScene(path), path);
+        app.select(box.id);
+        frame();
+        frame();
+        const auto before = serializeScene(app.scene);
+        click(1190, 682); // Material library
+        click(1190, 818); // Name of the assigned shared material
+        control(ImGuiKey_A);
+        key(ImGuiKey_Backspace);
+        expect(app.scene.materials.at(0).name.empty() && app.liveEdit,
+               "Erase the material name while editing its field");
+        key(ImGuiKey_Enter);
+        frame();
+        expect(app.scene.materials.at(0).name == "Material 42" && app.dirty && !app.liveEdit &&
+                   app.history.size() == 1 && app.scene.entities.at(0).material == 42,
+               "A blank name must acquire the material ID as a fallback in one edit");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == before, "Undo restores the Unicode name");
+        control(ImGuiKey_Y);
+        control(ImGuiKey_S);
+        const auto saved = loadScene(path);
+        expect(!app.dirty && saved.materials.at(0).name == "Material 42" &&
+                   saved.entities.at(0).material == 42,
+               "Redo and save the fallback name without breaking its reference");
+    }
+    void environmentInspector() {
+        Files files;
+        // Identical rows keep the probe insensitive to vertical pixel-center rounding.
+        // A +Z ray initially splits the red and blue halves evenly. Negative yaw
+        // moves that ray into the blue half. Green is constant in every texel.
+        {
+            std::ofstream out(files.sky, std::ios::binary);
+            out << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n";
+            const unsigned char row[] = {192, 24, 24,  128, 192, 24, 24,  128,
+                                         24,  24, 192, 128, 24,  24, 192, 128};
+            for (int y = 0; y < 2; ++y)
+                out.write(reinterpret_cast<const char*>(row), sizeof(row));
+            out.close();
+            expect(out.good(), "Create the local HDR test map");
+        }
+        const auto sky = utf8(files.sky.wstring()), path = utf8(files.scene.wstring());
+        const auto original = readBytes(sky, 1024);
+        Scene scene;
+        scene.environment.sky = sky;
+        scene.environment.shadows = false;
+        scene.environment.background = {.12f, .4f, .14f};
+        scene.camera.position = {0, 0, -10};
+        saveScene(scene, path, false);
+        io.DisplayFramebufferScale = {1, 1};
+        io.DisplaySize = {1422, 1100};
+        app.loaded(loadScene(path), path);
+        frame();
+        frame();
+        key(ImGuiKey_G);
+        expect(!app.grid && !app.dirty, "Hide the grid without modifying the authored scene");
+        auto sample = [&]() {
+            if (!app.viewportError.empty() || !app.renderer.warning().empty())
+                throw std::runtime_error("Sky viewport failed. " + app.viewportError +
+                                         app.renderer.warning());
+            const auto rgba = app.renderer.pixels();
+            const auto index = 4 * (size_t(app.viewHeight / 2) * app.viewWidth + app.viewWidth / 2);
+            return std::array<int, 3>{rgba.at(index), rgba.at(index + 1), rgba.at(index + 2)};
+        };
+        const auto baseline = sample();
+        const auto before = serializeScene(app.scene);
+        click(1240, 800);
+        expect(!app.dirty && app.history.empty() && app.viewportError.empty(),
+               "Expanding the environment inspector must leave the document clean");
+        mouse(1278, 900);
+        button(0, true);
+        mouse(1296, 900);
+        mouse(1316, 900);
+        button(0, false);
+        frame();
+        const float gain = app.scene.environment.skyGain;
+        const auto brighter = sample();
+        expect(gain > 1 && app.history.size() == 1 && app.dirty && !app.liveEdit,
+               "The complete sky gain drag should make one history entry");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == before, "Undo a sky gain edit");
+        expect(sample() == baseline, "Undo the sky gain in the rendered viewport");
+        control(ImGuiKey_Y);
+        expect(app.scene.environment.skyGain == gain && app.dirty, "Redo a sky gain edit");
+        expect(sample() == brighter, "Redo the sky gain in the rendered viewport");
+        typeNumber(1280, 937, "-37.5");
+        expect(app.scene.environment.skyYaw == -37.5f && app.history.size() == 2 && !app.liveEdit,
+               "Type and commit a signed sky angle with Enter");
+        const auto rotated = sample();
+        click(1141, 974);
+        expect(!app.scene.environment.showSky && app.scene.environment.sky == sky &&
+                   app.scene.environment.skyGain == gain && app.history.size() == 3,
+               "Hiding the sky must leave the map and its lighting controls linked");
+        const auto hidden = sample();
+        const auto configured = serializeScene(app.scene);
+        control(ImGuiKey_S);
+        expect(!app.dirty && app.sourceRecorded && serializeScene(loadScene(path)) == configured,
+               "Keyboard save should round-trip the complete environment and Unicode path");
+        click(1350, 863);
+        expect(app.scene.environment.sky.empty() && app.dirty && app.history.size() == 4,
+               "Clear the HDR link through the inspector");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == configured, "Undo Clear to the saved state");
+        control(ImGuiKey_Y);
+        expect(app.dirty && app.scene.environment.sky.empty(), "Redo Clear");
+        control(ImGuiKey_Z);
+        control(ImGuiKey_Z);
+        expect(app.scene.environment.showSky && app.scene.environment.skyYaw == -37.5f && app.dirty,
+               "Undo Clear and Show sky independently");
+        expect(sample() == rotated, "Undo Show sky restores the rotated panorama on screen");
+        control(ImGuiKey_Y);
+        expect(!app.dirty && serializeScene(app.scene) == configured && readBytes(sky, 1024) == original,
+               "Redo returns to the saved environment without modifying the HDR asset");
+        expect(sample() == hidden, "Redo Show sky restores the backdrop on screen");
+        std::cout << "WARP sky RGB at the viewport center";
+        for (const auto& color : {baseline, brighter, rotated, hidden})
+            std::cout << "  (" << color[0] << ", " << color[1] << ", " << color[2] << ")";
+        std::cout << '\n';
+        expect(std::abs(baseline[0] - baseline[2]) <= 2 && baseline[0] > baseline[1] + 30,
+               "The central +Z view must blend both panorama halves");
+        for (int i = 0; i < 3; ++i)
+            expect(brighter[i] >= baseline[i] + 5, "Increasing gain must brighten every channel");
+        expect(rotated[0] + 20 < brighter[0] && rotated[2] >= brighter[2] + 5 &&
+                   std::abs(rotated[1] - brighter[1]) <= 2,
+               "Negative yaw should favor blue over red without changing green");
+        expect(hidden[1] > hidden[0] + 35 && hidden[1] > hidden[2] + 35,
+               "Hiding the sky must reveal the green backdrop");
+        app.loaded({}, {});
+    }
+    struct PreviewProbe {
+        ID3D11Device* device;
+        ID3D11DeviceContext* context;
+        Renderer reference;
+        PreviewProbe(ID3D11Device* gpu, ID3D11DeviceContext* ctx) : device(gpu), context(ctx) {
+            reference.init(device, context);
+        }
+        void compare(ID3D11ShaderResourceView* texture, int w, int h, const Scene& scene, unsigned visible) {
+            using Microsoft::WRL::ComPtr;
+            bool shown = false;
+            for (const auto* list : ImGui::GetDrawData()->CmdLists)
+                for (const auto& cmd : list->CmdBuffer)
+                    if (cmd.TexRef._TexID == reinterpret_cast<ImTextureID>(texture) && cmd.ElemCount >= 6)
+                        shown = true;
+            expect(shown, "The dialog must draw the preview texture");
+            ComPtr<ID3D11Resource> resource;
+            ComPtr<ID3D11Texture2D> source, staging;
+            texture->GetResource(&resource);
+            expect(SUCCEEDED(resource.As(&source)), "Preview texture resource");
+            D3D11_TEXTURE2D_DESC desc{};
+            source->GetDesc(&desc);
+            expect(desc.Width == UINT(w) && desc.Height == UINT(h) &&
+                       desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM,
+                   "The preview shader resource must have the expected pixel dimensions");
+            desc.Usage = D3D11_USAGE_STAGING;
+            desc.BindFlags = desc.MiscFlags = 0;
+            desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            expect(SUCCEEDED(device->CreateTexture2D(&desc, nullptr, &staging)), "Preview readback texture");
+            context->CopyResource(staging.Get(), source.Get());
+            reference.draw(scene, w, h, false);
+            const auto clean = reference.pixels();
+            expect(reference.stats().visible == visible && clean.size() == size_t(w) * h * 4,
+                   "Clean reference dimensions and visible geometry");
+            D3D11_MAPPED_SUBRESOURCE raw{};
+            expect(SUCCEEDED(context->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &raw)), "Read preview pixels");
+            bool match = true;
+            for (int y = 0; y < h; ++y) {
+                const auto* row = static_cast<const uint8_t*>(raw.pData) + size_t(y) * raw.RowPitch;
+                match &= std::memcmp(row, clean.data() + size_t(y) * w * 4, size_t(w) * 4) == 0;
+            }
+            context->Unmap(staging.Get(), 0);
+            expect(match, "Preview differs from a clean draw at the same framing");
+        }
+    };
+    void stillPreview(PreviewProbe& probe) {
+        Scene scene;
+        scene.dimension = Dimension::Flat;
+        scene.style = Style::Clean;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.camera.span = 8;
+        scene.entities.resize(2);
+        scene.entities[0].id = 1;
+        scene.entities[0].position = {-1, 1, 0};
+        scene.entities[0].color = {1, 0, 0};
+        scene.entities[1].id = 2;
+        scene.entities[1].position = {4, -1, 0};
+        scene.entities[1].color = {0, 1, 0};
+        io.DisplaySize = {1422, 853};
+        app.loaded(scene, {});
+        app.select(1);
+        frame();
+        frame();
+        const auto initial = app.renderer.pixels();
+        const auto before = serializeScene(app.scene);
+        const auto revision = app.revision;
+        auto inspect = [&](int w, int h) {
+            frame();
+            frame();
+            const auto& shot = app.shot;
+            expect(!shot.pending && shot.error.empty() && shot.texture && shot.width == w && shot.height == h,
+                   "The PNG preview must settle at the requested aspect");
+            // Span eight shows both boxes in landscape. Portrait crops the box at X = 4.
+            probe.compare(shot.texture.Get(), w, h, scene, w > h ? 2u : 1u);
+            expect(app.renderer.pixels() == initial, "The preview must not replace the selected viewport");
+        };
+        control(ImGuiKey_E);
+        inspect(320, 180);
+        typeNumber(785, 295, "1080");
+        typeNumber(785, 332, "1920");
+        expect(app.stillWidth == 1080 && app.stillHeight == 1920, "Enter a portrait resolution");
+        inspect(99, 176);
+        key(ImGuiKey_Escape);
+        frame();
+        expect(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+                   !app.shot.pending && app.pendingPNG.empty(),
+               "Cancel the preview without scheduling an export");
+        expect(app.renderer.pixels() == initial && app.grid && app.selection == 1 && !app.dirty &&
+                   app.revision == revision && app.history.empty() && serializeScene(app.scene) == before,
+               "Cancel restores the original viewport, selection and authored document");
+    }
+    void lightInspector(PreviewProbe& probe) {
+        Scene scene;
+        scene.dimension = Dimension::Flat;
+        scene.style = Style::Clean;
+        scene.camera = {{2, -1, -11}, {2, -1, 0}, 39, 8};
+        setKey(scene, 0, scene.camera);
+        auto next = scene.camera;
+        next.position.x += 1;
+        next.target.x += 1;
+        setKey(scene, 2, next, true);
+        scene.environment.intensity = scene.environment.ambient = 0;
+        scene.environment.shadows = false;
+        scene.environment.bloom = .25f;
+        scene.entities.resize(2);
+        auto& panel = scene.entities[0];
+        panel.id = 1;
+        panel.position = scene.camera.target;
+        panel.size = {6, 5, .1f};
+        panel.color = {.75f, .75f, .75f};
+        auto& lamp = scene.entities[1];
+        lamp.id = 7;
+        lamp.position = {2, -1, -2};
+        lamp.light.kind = LightKind::Spot;
+        lamp.light.intensity = 18;
+        lamp.light.hideMesh = true;
+        validate(scene);
+        const auto original = serializeScene(scene);
+        io.DisplaySize = {1422, 853};
+        app.loaded(scene, {});
+        app.select(lamp.id);
+        frame();
+        frame();
+        expect(app.renderer.stats().localLights == 0 && app.renderer.stats().bloomPasses == 0,
+               "A flat project should keep the authored light and bloom dormant");
+        // A hidden emitter should expose the controls for its light before its mesh.
+        typeNumber(1260, 277, "31.5");
+        expect(app.scene.entities.at(1).light.intensity == 31.5f && app.history.size() == 1,
+               "Edit intensity at the top of the hidden emitter inspector");
+        typeNumber(1260, 314, "17.5");
+        typeNumber(1260, 351, "31");
+        typeNumber(1260, 413, "3.5");
+        const auto& edited = app.scene.entities.at(1);
+        expect(edited.light.inner == 17.5f && edited.light.outer == 31 && edited.rotation.y == 3.5f &&
+                   edited.size == lamp.size && app.history.size() == 4 && !app.liveEdit,
+               "Edit the spot half angles and orientation without touching mesh size");
+        // Leave a redo available. A temporary view must preserve both directions of history.
+        control(ImGuiKey_Z);
+        expect(app.scene.entities.at(1).rotation == lamp.rotation && app.future.size() == 1,
+               "Undo the last orientation change");
+        const auto before = serializeScene(app.scene);
+        const auto initial = app.renderer.pixels();
+        const auto revision = app.revision;
+        auto reference = app.scene;
+        reference.dimension = Dimension::Layered;
+        click(1340, 202);
+        frame();
+        frame();
+        const auto& shot = app.lightingShot;
+        expect(shot.texture && !shot.pending && shot.error.empty() && shot.width > 0 && shot.height > 0 &&
+                   shot.stats.localLights == 1 && shot.stats.bloomPasses > 0,
+               "A 2.5D preview should render the saved spot light and bloom");
+        probe.compare(shot.texture.Get(), shot.width, shot.height, reference, 1);
+        expect(app.scene.dimension == Dimension::Flat && serializeScene(app.scene) == before &&
+                   app.renderer.stats().localLights == 0 && app.renderer.stats().bloomPasses == 0,
+               "The preview must not replace the authored 2D camera or viewport");
+        control(ImGuiKey_Z);
+        key(ImGuiKey_Escape);
+        frame();
+        expect(!shot.texture && !shot.pending && app.selection == lamp.id && app.revision == revision &&
+                   app.dirty && app.history.size() == 3 && app.future.size() == 1 &&
+                   serializeScene(app.scene) == before && app.renderer.pixels() == initial,
+               "Escape returns to the same 2D selection, frame and unsaved edits");
+        control(ImGuiKey_Y);
+        expect(app.scene.entities.at(1).rotation.y == 3.5f && app.history.size() == 4,
+               "The modal preserved the pending redo");
+        for (int i = 0; i < 4; ++i)
+            control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == original,
+               "Undo all light edits back to the original 2D camera and animation keys");
+    }
+    void bloomControls() {
+        io.DisplaySize = {1422, 1100};
+        auto drag = [&](int y) {
+            mouse(1260, y);
+            button(0, true);
+            mouse(1274, y);
+            mouse(1300, y);
+            button(0, false);
+            frame();
+        };
+        bool expand = true;
+        auto check = [&](Dimension dimension, Style style, bool eligible) {
+            Scene scene;
+            scene.dimension = dimension;
+            scene.style = style;
+            scene.camera.position = {0, 0, -10};
+            scene.environment.shadows = false;
+            scene.environment.bloom = eligible ? 0.f : .25f;
+            scene.environment.threshold = .75f;
+            auto& box = scene.entities.emplace_back();
+            box.id = 1;
+            box.color = {1, 1, 1};
+            box.emission = 5;
+            app.loaded(scene, {});
+            frame();
+            frame();
+            if (expand) {
+                click(1200, 764); // Atmosphere and lens stays open across document changes.
+                expand = false;
+            }
+            const auto before = serializeScene(scene);
+            const auto initial = app.renderer.pixels();
+            expect(app.renderer.stats().bloomPasses == 0 && app.renderer.stats().bloomBytes == 0,
+                   "A disabled or bypassed bloom pass should allocate no bloom targets");
+            drag(875); // Bloom
+            drag(912); // Threshold
+            const auto stats = app.renderer.stats();
+            if (!eligible) {
+                expect(stats.bloomPasses == 0 && stats.bloomBytes == 0 && app.renderer.pixels() == initial,
+                       "Bypassed bloom must not alter the 2D or pixel-art viewport");
+                expect(!app.dirty && app.history.empty() && serializeScene(app.scene) == before,
+                       "Disabled bloom fields must preserve the authored strength and threshold");
+                return;
+            }
+            expect(app.scene.environment.bloom > 0 && app.scene.environment.threshold > .75f &&
+                       app.history.size() == 2 && !app.liveEdit,
+                   "Edit bloom and its threshold in separate gestures");
+            expect(stats.bloomPasses > 0 && stats.bloomBytes > 0 && app.renderer.pixels() != initial,
+                   "The supported style must show bloom around an emissive box");
+            control(ImGuiKey_Z);
+            control(ImGuiKey_Z);
+            expect(!app.dirty && serializeScene(app.scene) == before && app.renderer.pixels() == initial &&
+                       app.renderer.stats().bloomBytes == 0,
+                   "Undo restores the original scene, output and inactive bloom targets");
+        };
+        check(Dimension::Layered, Style::Clean, true);
+        check(Dimension::Flat, Style::Realistic, false);
+        check(Dimension::Layered, Style::Pixel16, false);
+        check(Dimension::Space, Style::Pixel32, false);
+        check(Dimension::Space, Style::Realistic, true);
+    }
     void run(ID3D11Device* device, ID3D11DeviceContext* context) {
         app.init(nullptr, device, context);
         io.DisplaySize = {1422, 853};
@@ -332,6 +884,14 @@ struct StudioChecks {
         fileSafety();
         interactions();
         navigation();
+        displayTransitions();
+        viewportClicks();
+        materialInspector();
+        environmentInspector();
+        PreviewProbe probe(device, context);
+        stillPreview(probe);
+        lightInspector(probe);
+        bloomControls();
     }
 };
 } // namespace meridian

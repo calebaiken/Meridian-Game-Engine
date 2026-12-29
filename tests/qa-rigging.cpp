@@ -11,7 +11,7 @@ using namespace rigchecks;
 using Microsoft::WRL::ComPtr;
 
 namespace {
-// Only the GLB writer and assertion helpers are shared with the builder tests.
+// The GLB writer, base skin and assertion helpers are shared with the builder tests.
 // The expected values below come from scalar calculations or equivalent draws.
 void reflectedParent(Temp& files) {
     Builder b;
@@ -104,6 +104,78 @@ void clipLabels(Temp& files) {
     expect(labels.at(0).name == label && animationClips(model)[0].name == label,
            "Clip label contains JSON escape syntax");
     close(clipTime(model, {0, -2, 2, true}, 11.), 0, "Zero-duration clip");
+}
+
+void optionalChannels(Temp& files) {
+    Builder b;
+    b.doc["extensionsUsed"] = {"KHR_animation_pointer"};
+    b.doc["materials"] =
+        Json::array({{{"pbrMetallicRoughness", {{"metallicFactor", .25}, {"roughnessFactor", .5}}}}});
+    b.prim()["material"] = 0;
+    auto pointer = [&](int clip, int channel, const char* property) {
+        const std::string path = std::string("/materials/0/pbrMetallicRoughness/") + property;
+        b.doc["animations"][clip]["channels"][channel]["target"] = {
+            {"path", "pointer"}, {"extensions", {{"KHR_animation_pointer", {{"pointer", path}}}}}};
+    };
+    // Write scalar tracks, then replace the entire target including the node.
+    b.track("Material only", 0, "weights", {0, 5}, {.25f, .5f});
+    pointer(0, 0, "metallicFactor");
+    b.track("Mixed", 0, "weights", {0, 5}, {.25f, .5f});
+    pointer(1, 0, "metallicFactor");
+    b.track("", 0, "translation", {0, 2}, {0, 0, 0, 2, 0, 0}, "LINEAR", 1);
+    b.track("", 0, "weights", {0, 4}, {.5f, .75f}, "LINEAR", 1);
+    pointer(1, 2, "roughnessFactor");
+    auto path = files.write(b);
+    const auto model = loadModel(path);
+    auto inspect = [](const auto& clips) {
+        expect(clips.size() == 2 && clips[0].name == "Material only" && clips[1].name == "Mixed",
+               "Optional channels shifted clip indices");
+        close(clips[0].duration, 0, "Extension-only clip kept a discarded track duration");
+        close(clips[1].duration, 2, "Unsupported material track extended translation");
+    };
+    inspect(animationClips(path));
+    inspect(animationClips(model));
+    Pose pose;
+    samplePose(model, {0}, 1, pose);
+    close(pose.vertices.at(0).at(0).position.x, -.5, "Extension-only clip moved the bind pose");
+    for (double time : {1., 2., 2.5}) {
+        samplePose(model, {1}, time, pose);
+        close(pose.vertices.at(0).at(0).position.x, (std::fmod(time, 2.) - 1) / 2,
+              "Core translation lost its phase between optional channels");
+    }
+    b.doc["extensionsRequired"] = b.doc["extensionsUsed"];
+    path = files.write(b);
+    reject([&] { animationClips(path); }, "Metadata accepted a required material animation");
+    reject([&] { loadModel(path); }, "Importer accepted a required material animation");
+}
+
+void compressedSkinTrack(Temp& files) {
+    auto b = skin();
+    int output = b.doc["animations"][0]["samplers"][0]["output"].get<int>();
+    int view = b.doc["accessors"][output]["bufferView"].get<int>();
+    const auto offset = b.data.size();
+    // This opaque alternative cannot animate the joints. Only the uncompressed core output can.
+    const uint8_t opaque[] = {1, 2, 3, 4};
+    b.view(opaque, sizeof(opaque));
+    b.doc["extensionsUsed"] = {"EXT_meshopt_compression"};
+    b.doc["bufferViews"][view]["extensions"]["EXT_meshopt_compression"] = {
+        {"buffer", 0},      {"byteOffset", offset}, {"byteLength", 4},
+        {"byteStride", 12}, {"count", 2},           {"mode", "ATTRIBUTES"}};
+    auto path = files.write(b);
+    const auto model = loadModel(path);
+    close(animationClips(path).at(0).duration, 1, "Core skin track lost its duration");
+    Pose pose;
+    for (double time : {.25, 1., .75, 0.}) {
+        samplePose(model, {0, 1, 0, false}, time, pose);
+        const auto& vertices = pose.vertices.at(0);
+        close(vertices.at(0).position.y, -.5, "Root vertex followed child");
+        close(vertices.at(1).position.y, time - .5, "Child track fallback");
+        close(vertices.at(2).position.y, .5 + 191. * time / 255., "Secondary weight group fallback");
+    }
+    b.doc["extensionsRequired"] = b.doc["extensionsUsed"];
+    path = files.write(b);
+    reject([&] { animationClips(path); }, "Metadata accepted a required compressed skin track");
+    reject([&] { loadModel(path); }, "Importer accepted a required compressed skin track");
 }
 
 void sparseCurve(Temp& files) {
@@ -305,6 +377,44 @@ void lostLink(Renderer& r, Temp& files) {
     expect(r.stats().culled == 1, "Missing model should be outside bind frustum");
     expect(!r.warning().empty(), "Missing animated model outside bind frustum did not warn");
 }
+
+void primedSkin(Renderer& r, Temp& files) {
+    // Keep this path absent. Any disk read will fail, including after an
+    // explicit invalidation. The decoded model goes out of scope before draw.
+    const auto path = utf8((files.folder / "primed.glb").wstring());
+    Scene scene;
+    scene.dimension = Dimension::Flat;
+    scene.style = Style::Clean;
+    scene.environment.shadows = false;
+    scene.camera = defaultCamera(scene.dimension);
+    scene.camera.span = 8;
+    scene.entities = {triangle(path)};
+    sampleTransforms(scene, 1);
+    r.draw(scene, side, side, false);
+    expect(!r.warning().empty(), "Missing linked file failed to populate the error cache");
+    r.primeModel(path, files.load(skin(false)));
+    draw(r, scene);
+    expect(!r.stats().assetLoads && r.stats().rigBytes && r.stats().animatedBytes,
+           "Primed skin lost its rig or reloaded the file");
+    // At x = 0.25 m the undeformed triangle spans y in [-1, -0.25].
+    // Raising the child joint moves its lower edge to +0.25.
+    auto upper = [&] { return r.pick(scene, .53125f, .425f); };
+    auto lower = [&] { return r.pick(scene, .53125f, .5625f); };
+    expect(upper() == 11 && !lower(), "Primed pose silhouette");
+    const auto first = r.pixels();
+    reject([&] { r.primeModel(path, Model{}); }, "Empty replacement accepted");
+    draw(r, scene);
+    expect(r.pixels() == first && !r.stats().assetLoads && !r.stats().animatedBytes,
+           "Failed priming discarded the previous pose");
+    Builder hold;
+    hold.track("Hold", 0, "translation", {0, 1}, {0, 0, 0, 0, 0, 0});
+    r.primeModel(path, files.load(hold));
+    draw(r, scene);
+    expect(!upper() && lower() == 11 && !r.stats().assetLoads, "New model reused the previous animated pose");
+    r.reloadAsset(path);
+    r.draw(scene, side, side, false);
+    expect(!r.warning().empty() && r.stats().assetLoads == 1, "Targeted reload retained a primed model");
+}
 } // namespace
 
 int main() {
@@ -322,6 +432,8 @@ int main() {
     run("Reflected parent", [&] { reflectedParent(files); });
     run("Rotating skin", [&] { rotatingSkin(files); });
     run("Clip labels", [&] { clipLabels(files); });
+    run("Optional channel order and duration", [&] { optionalChannels(files); });
+    run("Compressed skin track fallback", [&] { compressedSkinTrack(files); });
     run("Strided sparse cubic", [&] { sparseCurve(files); });
     run("Fixed tick wrap", [&] { tickBoundary(files); });
     run("Short loop", [&] { subsecondLoop(files); });
@@ -338,6 +450,7 @@ int main() {
         run("Culled and shared phases", [&] { phaseCache(r, files); });
         run("Transparency", [&] { transparency(r, files); });
         run("Missing link", [&] { lostLink(r, files); });
+        run("Primed animated import and replacement", [&] { primedSkin(r, files); });
     });
     std::cout << checks << " assertions passed, " << failed << " cases failed\n";
     return failed ? 1 : 0;

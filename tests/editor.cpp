@@ -1,6 +1,7 @@
-#include "editor/studio.hpp"
+#include "editor/controls.hpp"
 #include "engine/files.hpp"
 #include "engine/assets.hpp"
+#include "rig-fixtures.hpp"
 #include <algorithm>
 #include <DirectXMath.h>
 #include <cmath>
@@ -18,8 +19,9 @@ struct StudioChecks {
     void capture(const wchar_t* name) {
         if (captures.empty())
             return;
-        auto ioSize = ImGui::GetIO().DisplaySize;
-        int w = int(ioSize.x), h = int(ioSize.y);
+        const auto* draw = ImGui::GetDrawData();
+        int w = int(std::lround(draw->DisplaySize.x * draw->FramebufferScale.x));
+        int h = int(std::lround(draw->DisplaySize.y * draw->FramebufferScale.y));
         D3D11_TEXTURE2D_DESC td{};
         td.Width = w;
         td.Height = h;
@@ -210,14 +212,54 @@ struct StudioChecks {
         frame();
         require(s.scene.entities.size() == 5 && s.scene.entities.back().shape == Shape::Sphere,
                 "Command palette activation");
+        const auto beforePreview = s.renderer.pixels();
+        const auto beforeRevision = s.revision;
         chord(ImGuiKey_E);
         frame();
         frame();
         require(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel),
                 "Frame dialog shortcut");
+        require(s.shot.texture && !s.shot.pending && s.shot.error.empty() && s.shot.width == 320 &&
+                    s.shot.height == 180 && s.renderer.view() != s.shot.texture.Get(),
+                "The landscape export uses a dedicated clean thumbnail");
         capture(L"export.png");
+        auto retained = s.shot.texture;
+        s.stillPreset = 1;
+        s.stillWidth = 1280;
+        s.stillHeight = 720;
+        frame();
+        frame();
+        require(!s.shot.pending && s.shot.texture.Get() == retained.Get(),
+                "Changing resolution without changing aspect reuses the preview");
+        s.stillPreset = 5;
+        s.stillWidth = 1080;
+        s.stillHeight = 1920;
+        frame();
+        frame();
+        require(s.shot.texture && s.shot.texture.Get() != retained.Get() && s.shot.width == 99 &&
+                    s.shot.height == 176 && s.renderer.pixels() == beforePreview,
+                "Portrait output recomputes framing without changing the viewport");
+        capture(L"export-portrait.png");
+        s.stillPreset = 8;
+        s.stillWidth = 1237;
+        s.stillHeight = 650;
+        frame();
+        frame();
+        const int margin = s.shot.width * s.stillHeight - s.shot.height * s.stillWidth;
+        require(s.shot.texture && margin >= 0 && margin < s.stillHeight,
+                "Custom framing crops less than one thumbnail pixel horizontally");
+        s.stillWidth = 1;
+        s.stillHeight = 8192;
+        frame();
+        require(!s.shot.texture && !s.shot.pending, "An extreme aspect never shows the previous framing");
         key(ImGuiKey_Escape);
         frame();
+        require(!s.shot.texture && !s.shot.pending && s.revision == beforeRevision &&
+                    s.renderer.pixels() == beforePreview,
+                "Cancel releases the thumbnail and preserves the original editor view");
+        s.stillPreset = 2;
+        s.stillWidth = 1920;
+        s.stillHeight = 1080;
     }
     void navigationChecks() {
         Scene scene;
@@ -418,6 +460,334 @@ struct StudioChecks {
         validate(s.scene);
         s.loaded(Scene{}, {});
     }
+    void lightingWorkflowChecks() {
+        Scene scene;
+        scene.name = "Light study";
+        scene.dimension = Dimension::Flat;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.camera.position = {.4f, 1.f, -10.f};
+        scene.camera.fov = 39;
+        scene.environment.intensity = .28f;
+        scene.environment.ambient = .14f;
+        auto& receiver = scene.entities.emplace_back();
+        receiver.id = 1;
+        receiver.name = "Surface";
+        receiver.color = {.72f, .73f, .75f};
+        receiver.size = {4, 2.5f, .3f};
+        const Vec3 positions[] = {{0, 2, -2}, {-2, 0, -1}, {2, -.6f, -1}, {1, 1, -3}};
+        const Vec3 colors[] = {{1, .84f, .66f}, {.36f, .6f, 1}, {1, .32f, .5f}, {.65f, .5f, 1}};
+        for (uint32_t i = 0; i < 4; ++i) {
+            auto& lamp = scene.entities.emplace_back();
+            lamp.id = i + 2;
+            lamp.name = i ? "Point light " + std::to_string(i) : "Spot light";
+            lamp.position = positions[i];
+            lamp.rotation.x = i ? 0.f : 45.f;
+            lamp.light.kind = i ? LightKind::Point : LightKind::Spot;
+            lamp.light.intensity = i ? 3.f : 14.f;
+            lamp.light.color = colors[i];
+        }
+        validate(scene);
+        s.loaded(scene, {});
+        s.select(2);
+        frame();
+        frame();
+        drag(1270, 277, 1310, 277);
+        require(s.scene.entities[1].light.intensity > 14 && s.history.size() == 1 && !s.liveEdit,
+                "Edit spot intensity in the first set of controls");
+        s.undo(false);
+        frame();
+        const auto pixels = s.renderer.pixels();
+        const auto revision = s.revision;
+        const auto document = serializeScene(s.scene);
+        click(1340, 203);
+        frame();
+        frame();
+        const auto& tile = s.lightingShot;
+        require(tile.texture && tile.texture.Get() != s.renderer.view() && !tile.pending &&
+                    tile.error.empty(),
+                "Preview uses a separate 2.5D image while restoring the 2D working buffer");
+        require(tile.stats.localLights == 4 && tile.stats.shadowFaces == 13 &&
+                    tile.stats.unshadowedByBudget == 1 && tile.stats.visible == 1,
+                "The preview reports one spot, three points and one skipped shadow request");
+        bool submitted = false;
+        for (auto* list : ImGui::GetDrawData()->CmdLists)
+            for (const auto& draw : list->CmdBuffer)
+                submitted |= draw.ElemCount && !draw.UserCallback &&
+                             draw.TexRef.GetTexID() == (ImTextureID)tile.texture.Get();
+        require(submitted, "The modal submits the lighting texture to the UI renderer");
+        capture(L"lighting-preview.png");
+        auto texture = tile.texture;
+        frame();
+        require(texture.Get() == tile.texture.Get() && !s.busy() && s.renderer.pixels() == pixels &&
+                    !s.renderer.stats().localLights && serializeScene(s.scene) == document,
+                "An idle preview preserves the 2D camera, selected frame and document without another draw");
+        key(ImGuiKey_Escape);
+        frame();
+        require(!tile.texture && !tile.pending && s.selection == 2 && s.revision == revision && !s.dirty &&
+                    s.history.empty() && s.future.size() == 1 && serializeScene(s.scene) == document,
+                "Escape closes the preview without consuming redo");
+        s.undo(true);
+        require(s.scene.entities[1].light.intensity > 14 && s.history.size() == 1,
+                "Redo restores the intensity edit across a preview");
+
+        scene.dimension = Dimension::Layered;
+        s.loaded(scene, {});
+        s.select(2);
+        frame();
+        frame();
+        require(s.renderer.stats().localLights == 4 && s.renderer.stats().unshadowedByBudget == 1,
+                "Working viewport reports the same lighting budget");
+        capture(L"lighting-budget.png");
+        s.setVisibility(5);
+        frame();
+        require(s.renderer.stats().localLights == 3 && s.renderer.stats().shadowFaces == 13 &&
+                    !s.renderer.stats().unshadowedByBudget,
+                "Hiding a point light frees enough faces for all remaining requests");
+
+        auto& io = ImGui::GetIO();
+        const auto display = io.DisplaySize;
+        io.DisplaySize = {1422, 1140};
+        s.loaded(scene, {});
+        frame();
+        frame();
+        click(1240, 764);
+        require(!s.renderer.stats().bloomPasses && s.history.empty(), "Bloom starts off");
+        drag(1270, 875, 1330, 875);
+        require(s.scene.environment.bloom > 0 && s.renderer.stats().bloomPasses && s.history.size() == 1,
+                "Raising the bloom strength opts into the render passes");
+        drag(1270, 912, 1239, 912);
+        require(s.scene.environment.threshold < 1 && s.history.size() == 2,
+                "The scene-linear threshold is an independent edit");
+        io.AddMousePosEvent(700, 550);
+        frame();
+        frame();
+        capture(L"bloom.png");
+        s.undo(false);
+        s.undo(false);
+        frame();
+        require(!s.dirty && !s.renderer.stats().bloomPasses &&
+                    serializeScene(s.scene) == serializeScene(scene),
+                "Undo turns off bloom and restores the authored threshold");
+        scene.environment.bloom = .55f;
+        scene.environment.threshold = .65f;
+        for (auto style : {Style::Pixel16, Style::Pixel32, Style::Realistic}) {
+            scene.style = style;
+            scene.dimension = style == Style::Realistic ? Dimension::Flat : Dimension::Layered;
+            s.loaded(scene, {});
+            frame();
+            frame();
+            drag(1270, 875, 1330, 875);
+            drag(1270, 912, 1330, 912);
+            require(!s.dirty && !s.renderer.stats().bloomPasses && !s.renderer.stats().bloomBytes &&
+                        s.scene.environment.bloom == .55f && s.scene.environment.threshold == .65f,
+                    "2D and pixel shading bypass bloom without discarding stored settings");
+        }
+        click(1240, 764);
+        io.DisplaySize = {904, 572};
+        s.loaded(scene, {});
+        s.select(1);
+        frame();
+        frame();
+        io.AddMousePosEvent(813, 359);
+        frame();
+        io.AddMouseWheelEvent(0, -5);
+        frame();
+        frame();
+        click(66, 220);
+        frame();
+        require(s.selection == 2, "Switch from a scrolled surface to a hidden spot light");
+        capture(L"lighting-compact.png");
+        drag(795, 277, 836, 277);
+        require(s.scene.entities[1].light.intensity > 14 && s.history.size() == 1,
+                "A compact inspector exposes intensity after selecting a light");
+        s.undo(false);
+        frame();
+        click(819, 203);
+        frame();
+        frame();
+        require(s.lightingShot.texture && s.lightingShot.stats.bloomPasses > 0,
+                "A compact preview uses the saved bloom settings for 2.5D");
+        click(452, 511);
+        require(!s.lightingShot.texture && !s.dirty && s.future.size() == 1 &&
+                    serializeScene(s.scene) == serializeScene(scene),
+                "Back to 2D preserves a compact document and pending redo");
+        io.DisplaySize = display;
+        s.loaded({}, {});
+    }
+    void environmentChecks() {
+        auto root = fs::current_path() / (L"editor-hdr-" + std::to_wstring(GetCurrentProcessId()));
+        require(fs::create_directory(root), "Fresh environment test folder");
+        auto source = root / L"North light Ω.hdr", other = root / L"Second.hdr";
+        auto broken = root / L"Truncated.hdr", project = root / L"Environment.meridian";
+        constexpr char pixels[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 2 +X 4\n"
+                                  "\x74\xA8\xD3\x80\x80\xC0\xFE\x80\xFA\xC4\x91\x81\x67\x95\xE7\x80"
+                                  "\x80\x84\xAC\x7E\xA7\x7A\x74\x7E\xBA\x77\x46\x7F\x76\x71\xAD\x7E";
+        publish(source, pixels, sizeof(pixels) - 1);
+        publish(other, pixels, sizeof(pixels) - 1);
+        publish(broken, pixels, sizeof(pixels) - 2);
+        auto file = utf8(source.wstring());
+        Scene world;
+        world.environment.skyGain = 1.25f;
+        world.environment.skyYaw = -75;
+        s.loaded(world, {});
+        s.setSky({});
+        require(!s.dirty && s.history.empty(), "Clearing an empty environment leaves no edit");
+        s.setSky(file);
+        require(s.error.empty() && s.dirty && s.scene.environment.sky == file && s.history.size() == 1,
+                "Link one validated Radiance panorama");
+        s.path = utf8(project.wstring());
+        s.save(false);
+        require(!s.dirty && referencesAsset(loadScene(s.path), file),
+                "Save and resolve the Unicode environment path");
+        ImGui::GetIO().DisplaySize = {1422, 1100};
+        frame();
+        frame();
+        click(1240, 800);
+        require(s.viewportError.empty(), "A linked environment leaves a working viewport");
+        capture(L"environment.png");
+        click(1141, 974);
+        require(!s.scene.environment.showSky && s.dirty && s.history.size() == 2,
+                "Hide the panorama with one undo step");
+        s.undo(false);
+        frame();
+        const auto original = s.renderer.pixels();
+        constexpr char revised[] = "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 2\n"
+                                   "\x70\xD0\x50\x80\x70\xD0\x50\x80";
+        publish(source, revised, sizeof(revised) - 1, true);
+        s.setSky(file);
+        require(!s.dirty && s.repaint && s.future.size() == 1 && s.scene.environment.showSky,
+                "Refreshing the same file redraws without invalidating redo");
+        frame();
+        require(s.renderer.warning().empty() && s.viewportError.empty() && s.renderer.pixels() != original,
+                "A same-path HDR replacement invalidates the cached lighting and sky");
+        s.setSky(utf8(broken.wstring()));
+        require(!s.error.empty() && !s.dirty && s.future.size() == 1 && s.scene.environment.sky == file,
+                "A truncated replacement preserves the current environment and history");
+        s.error.clear();
+        s.setSky(utf8(other.wstring()));
+        require(s.error.empty() && s.dirty && s.history.size() == 2 && s.future.empty() &&
+                    s.scene.environment.sky == utf8(other.wstring()),
+                "Replace a linked environment with one edit");
+        s.undo(false);
+        require(!s.dirty && s.scene.environment.sky == file, "Restore the saved environment after replacing");
+        s.setSky({});
+        require(s.dirty && s.scene.environment.sky.empty() && s.scene.environment.skyGain == 1.25f &&
+                    s.scene.environment.skyYaw == -75 && fs::exists(source),
+                "Clearing the link preserves lighting controls and the source file");
+        s.undo(false);
+        require(!s.dirty && s.scene.environment.sky == file, "Undo clearing restores the saved link");
+        s.loaded({}, {});
+        for (const auto& path : {source, other, broken, project, root})
+            fs::remove(path);
+    }
+    void modelImportChecks() {
+        rigchecks::Temp tmp;
+        Scene world;
+        world.dimension = Dimension::Flat;
+        world.camera = defaultCamera(world.dimension);
+        world.style = Style::Clean;
+        world.entities.emplace_back().id = 1;
+        s.loaded(world, {});
+        frame();
+        const auto before = serializeScene(s.scene);
+        const auto source = tmp.write(rigchecks::skin(false));
+        const auto file = localFile(source);
+        s.import(source);
+        require(s.error.empty() && s.scene.entities.size() == 2 && s.selection == s.scene.entities[1].id &&
+                    s.scene.camera.span != world.camera.span && s.history.size() == 1,
+                "Adding and framing a GLB creates one undo step");
+        require(s.rigPath == source && s.rigLabels.size() == 4 && s.rigLabels.front().starts_with("Child"),
+                "The first inspector selection already has the decoded clip labels");
+        const auto accepted = serializeScene(s.scene);
+        const auto selected = s.selection;
+        const auto labels = s.rigLabels;
+        // The first draw and inspector must both succeed without rereading the GLB.
+        require(fs::remove(file), "Remove the temporary model before the first draw");
+        frame();
+        const auto stats = s.renderer.stats();
+        require(s.viewportError.empty() && s.renderer.warning().empty() && stats.visible == 2 &&
+                    !stats.assetLoads && stats.rigBytes && s.rigLabels == labels,
+                "The imported model and preexisting geometry share the warm cache");
+        constexpr char invalid[] = "invalid";
+        publish(file, invalid, sizeof(invalid) - 1);
+        s.import(source);
+        require(!s.error.empty() && s.selection == selected && s.rigLabels == labels &&
+                    s.history.size() == 1 && serializeScene(s.scene) == accepted,
+                "A failed GLB replacement preserves the camera, selection and inspector");
+        s.error.clear();
+        s.repaint = true;
+        frame();
+        require(s.renderer.warning().empty() && !s.renderer.stats().assetLoads && s.renderer.stats().rigBytes,
+                "A failed replacement retains the previously uploaded model");
+        s.undo(false);
+        frame();
+        require(!s.dirty && s.history.empty() && serializeScene(s.scene) == before,
+                "One undo restores the scene and camera before import");
+        s.undo(true);
+        frame();
+        require(s.dirty && serializeScene(s.scene) == accepted && !s.renderer.stats().assetLoads,
+                "Redo restores the GLB and camera together");
+        require(fs::remove(file), "Remove the malformed test file");
+        rigchecks::hierarchy().save(file);
+        s.import(source);
+        require(s.error.empty() && s.rigLabels.size() == 8 && s.rigLabels.front().starts_with("Slide") &&
+                    s.history.size() == 2,
+                "A valid same-path reimport replaces the clip labels");
+        frame();
+        require(!s.renderer.stats().assetLoads && s.renderer.warning().empty(),
+                "A valid same-path reimport is ready on the first draw");
+        s.loaded({}, {});
+    }
+    void animatedPreviewChecks() {
+        rigchecks::Temp tmp;
+        Scene scene;
+        scene.style = Style::Clean;
+        scene.dimension = Dimension::Flat;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.camera.span = 8;
+        scene.duration = 1;
+        auto& model = scene.entities.emplace_back();
+        model.id = 103;
+        model.shape = Shape::Model;
+        model.path = tmp.write(rigchecks::skin(false));
+        model.size = {2, 2, .001f};
+        model.animation = {0, 1, 0, false};
+        s.loaded(scene, {});
+        s.switchWorkspace(2);
+        s.seek(0);
+        frame();
+        const auto rest = s.renderer.pixels();
+        require(s.viewportError.empty() && s.renderer.warning().empty() && !rest.empty() &&
+                    s.motion.sampleTime == 0 && s.renderer.stats().posesEvaluated == 1,
+                "The sequence evaluates the imported two-joint clip at rest");
+        s.seek(1);
+        frame();
+        const auto raised = s.renderer.pixels();
+        require(s.motion.sampleTime == 1 && rest != raised && s.scene.sampleTime == 0 && !s.dirty,
+                "Scrubbing deforms the animated mesh without changing the document");
+        capture(L"sequence.png");
+        s.stillWidth = s.viewWidth;
+        s.stillHeight = s.viewHeight;
+        auto still = tmp.folder / L"pose.png";
+        s.pendingPNG = utf8(still.wstring());
+        frame();
+        require(loadImage(utf8(still.wstring())).rgba == raised,
+                "PNG export matches the clean animated viewport at the playhead");
+        fs::remove(still);
+        s.toggleMovie();
+        require(s.playing && s.time == 0 && s.motion.sampleTime == 0,
+                "Play at the endpoint rewinds the imported clip");
+        frame();
+        frame();
+        require(s.time > 0 && s.time < 1 && s.motion.sampleTime == s.time && s.scene.sampleTime == 0,
+                "The animated mesh and preview use the same playback clock");
+        s.toggleMovie();
+        s.seek(0);
+        frame();
+        require(!s.playing && !s.dirty && s.history.empty() && s.renderer.pixels() == rest,
+                "Stop and scrub back to the original pose without an undo entry");
+        s.loaded({}, {});
+    }
     void spatialChecks() {
         using namespace DirectX;
         for (Dimension dim : {Dimension::Layered, Dimension::Space}) {
@@ -512,6 +882,99 @@ struct StudioChecks {
         fs::remove(png);
         fs::remove(project);
         s.loaded(Scene{}, {});
+    }
+    void displayChecks() {
+        auto& io = ImGui::GetIO();
+        RenderStats one;
+        one.draws = 1;
+        one.triangles = 1;
+        auto label = controls::renderSummary(one, 120, false);
+        require(label.find("1 draw ") != label.npos && label.find("1 tri ") != label.npos &&
+                    controls::renderSummary({}, 120, true).find("0 draws ") != label.npos,
+                "Footer distinguishes singular and plural submissions");
+
+        Scene scene;
+        scene.name = "A long scene name with Unicode letters Ω and Δ to exercise compact status text";
+        scene.dimension = Dimension::Flat;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.style = Style::Clean;
+        auto& item = scene.entities.emplace_back();
+        item.id = 7;
+        item.name = "Long hierarchy label ΩΣΔ with an ellipsis";
+        struct Sample {
+            unsigned dpi;
+            int width, height, renderWidth, renderHeight;
+            ImVec2 position, moved;
+            const wchar_t* name;
+        };
+        // Same 904 × 572 logical client and 44-unit gesture at three physical densities.
+        const Sample samples[] = {{96, 904, 572, 455, 438, {424, 324}, {468, 324}, L"dpi-100.png"},
+                                  {120, 1130, 715, 569, 548, {530, 405}, {585, 405}, L"dpi-125.png"},
+                                  {144, 1356, 858, 683, 657, {636, 486}, {702, 486}, L"dpi-150.png"},
+                                  {96, 904, 572, 455, 438, {424, 324}, {468, 324}, nullptr}};
+        for (const auto& sample : samples) {
+            const auto units = DisplayScale::fit(sample.dpi, sample.width, sample.height);
+            io.DisplaySize = {float(sample.width), float(sample.height)};
+            units.apply(io);
+            s.loaded(scene, {});
+            frame();
+            frame();
+            const auto* draw = ImGui::GetDrawData();
+            require(draw->DisplaySize.x == 904 && draw->DisplaySize.y == 572 &&
+                        draw->FramebufferScale.x == sample.dpi / 96.f &&
+                        draw->FramebufferScale.y == draw->FramebufferScale.x,
+                    "Logical client and physical framebuffer density follow monitor changes");
+            require(s.viewportError.empty() && s.viewWidth == sample.renderWidth &&
+                        s.viewHeight == sample.renderHeight &&
+                        s.renderer.pixels().size() == size_t(sample.renderWidth) * sample.renderHeight * 4,
+                    "The scene target retains native pixel resolution");
+            const auto start = units.logical(sample.position), end = units.logical(sample.moved);
+            click(start.x, start.y);
+            require(s.selection == 7, "Physical pointer conversion picks the same surface");
+            require(!s.dirty && s.history.empty() && s.scene.camera.span == scene.camera.span,
+                    "The first pick in a new document cannot finish a double click from a prior drag");
+            if (sample.name)
+                capture(sample.name);
+            if (sample.dpi == 120) {
+                auto nameField = units.logical({925, 208});
+                click(nameField.x, nameField.y);
+                key(ImGuiKey_End);
+                io.AddInputCharactersUTF8("!");
+                frame();
+                key(ImGuiKey_Enter);
+                frame();
+                require(s.scene.entities.front().name == item.name + "!" && s.history.size() == 1,
+                        "An elided field edits the entire original UTF-8 name");
+                s.undo(false);
+                frame();
+                require(s.scene.entities.front().name == item.name && !s.dirty,
+                        "Undo restores the complete name");
+            }
+            key(ImGuiKey_W);
+            drag(start.x, start.y, end.x, end.y);
+            require(std::abs(s.scene.entities.front().position.x - 440.f / 438.f) < .001f &&
+                        s.history.size() == 1,
+                    "A scaled pointer drag moves the same world distance");
+            s.undo(false);
+            frame();
+            io.AddMousePosEvent(start.x, start.y);
+            frame();
+            io.AddMouseButtonEvent(1, true);
+            frame();
+            io.AddMousePosEvent(end.x, end.y);
+            frame();
+            require(s.viewMoved && s.scene.camera.target.x < -1, "Begin scaled camera pan");
+            io.AddFocusEvent(false);
+            frame();
+            require(!s.viewMoved && !s.dirty && s.scene.camera.target.x == 0,
+                    "Focus loss cancels an in-progress camera drag");
+            io.AddFocusEvent(true);
+            frame();
+        }
+        const auto limited = DisplayScale::fit(144, 1130, 715);
+        require(limited.density == 1.25f && limited.logical({-25, 75}).x == -20,
+                "A constrained work area fits the layout and preserves negative drag coordinates");
+        s.loaded({}, {});
     }
     void largeSelection() {
         Scene scene;
@@ -670,6 +1133,7 @@ struct StudioChecks {
         viewportRecoveryChecks();
         controlChecks();
         lightChecks();
+        lightingWorkflowChecks();
         spatialChecks();
         fileChecks();
         largeSelection();
@@ -686,6 +1150,10 @@ struct StudioChecks {
         frame();
         frame();
         require(s.viewWidth > 1000, "Large editor dimensions");
+        displayChecks();
+        environmentChecks();
+        modelImportChecks();
+        animatedPreviewChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

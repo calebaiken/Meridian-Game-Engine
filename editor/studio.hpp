@@ -5,12 +5,27 @@
 #include "engine/media.hpp"
 #include "imgui.h"
 #include <windows.h>
+#include <d3d11.h>
+#include <wrl/client.h>
 #include <deque>
 #include <memory>
 #include <unordered_set>
 #include <filesystem>
 
 namespace meridian {
+// Window input and swap-chain buffers use physical pixels. Layout, hit areas and
+// gestures use one 96-DPI coordinate space, including on mixed-density desktops.
+struct DisplayScale {
+    static constexpr int minWidth = 904, minHeight = 571;
+    float density = 1;
+    static DisplayScale fit(unsigned dpi, int pixelWidth, int pixelHeight);
+    ImVec2 logical(ImVec2 pixels) const { return {pixels.x / density, pixels.y / density}; }
+    void apply(ImGuiIO& io) const {
+        io.DisplaySize = logical(io.DisplaySize);
+        io.DisplayFramebufferScale = {density, density};
+    }
+};
+
 class Studio {
     friend struct StudioChecks;
 
@@ -21,7 +36,8 @@ class Studio {
     void import(const std::string&);
     bool mayClose();
     bool busy() const {
-        return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty();
+        return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty() ||
+               shot.pending || lightingShot.pending;
     }
     void alert(const std::string&);
 
@@ -50,9 +66,17 @@ class Studio {
     bool dirty = false, repaint = true, grid = true, snap = false, simulating = false, paused = false,
          playing = false;
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
-    bool showCommands = false, showStill = false, focusFilter = false;
+    bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
     int commandIndex = 0, stillPreset = 2, stillWidth = 1920, stillHeight = 1080;
     std::string query, pendingPNG;
+    struct ShotPreview {
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
+        int width = 0, height = 0;
+        uint64_t revision = 0;
+        bool pending = false;
+        std::string error;
+        RenderStats stats;
+    } shot, lightingShot;
     bool viewMoved = false, wasDirty = false;
     Camera initialView;
     float translationSnap = .25f, angleSnap = 15.f, scaleSnap = .1f;
@@ -71,7 +95,10 @@ class Studio {
     } drag;
     int workspace = 0, tool = 0, viewWidth = 0, viewHeight = 0, clipIndex = -1;
     uint32_t selection = 0;
-    uint32_t anchor = 0;
+    uint32_t anchor = 0, inspectedLight = 0;
+    struct {
+        uint32_t viewport = 0, hierarchy = 0;
+    } firstPick;
     std::unordered_set<uint32_t> chosen;
     std::vector<size_t> matches;
     std::string appliedFilter;
@@ -101,12 +128,14 @@ class Studio {
     void applyTransform(Vec3 offset, float angle, Vec3 scale);
     void endTransform();
     void deleteKey();
-    void add(Entity);
+    void add(Entity, bool frameOnAdd = false);
+    void cacheImportedModel(const std::string& file, const Model& decoded);
     void primitive(Shape);
     void addLight(LightKind);
     void remove();
     void duplicate();
     static bool placeCamera(Camera&, Vec3 target, Vec3 offset, bool frame = false);
+    void frameSelection();
     void focus();
     void simulate();
     void endPlay();
@@ -114,6 +143,9 @@ class Studio {
     void toggleMovie();
     void exportFrame();
     void exportPNG();
+    void renderShotPreview(bool lighting);
+    void showShotPreview(ShotPreview&, int targetWidth, int targetHeight, float height,
+                         bool changing = false);
     void palette();
     void snapOptions();
     void groupInspector();
@@ -121,12 +153,16 @@ class Studio {
     void key(bool cut);
     Media& audio();
     void header(float w);
+    void section(const char* title);
+    void footer(float w);
     void sidebar(float w);
     void inspector();
     void settings();
     void dynamics(Entity*);
+    void setSky(const std::string& file);
     void rigControls(Entity&);
     void lightingControls(Entity*);
+    void previewLighting();
     void surfaceControls(Entity&);
     void timeline();
     void drawViewport(int w, int h);

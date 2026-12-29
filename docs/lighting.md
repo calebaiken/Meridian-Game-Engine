@@ -1,0 +1,49 @@
+# Lighting and surfaces
+
+Open [the three-light setup](checks/lighting.meridian) to compare a matte receiver, metal and pigmented gloss under identical illumination. [The studio](checks/studio.meridian) isolates a single directional shadow, a local fill, eight roughness settings, contact detail and neutral gray. Neither setup requires external assets.
+
+## Authoring
+
+1. In a perspective view, add a point or spot light. A spotlight faces its local positive Z axis. Adjust the transform and inner and outer half angles in degrees. A hidden lamp still illuminates the scene.
+2. Set range for the outer cutoff and radius to soften the intensity singularity at the source. Radius is not an area light or a penumbra control. A point source can generate hard shadows in every direction.
+3. Tune the environment separately. The sun has direction, intensity and color. The ambient term scales approximate diffuse and glossy light from the built-in sky or a [Radiance HDR file](radiance.md). Choose [Realistic or Cinematic](prefilter.md) for this lighting model. The sky can illuminate objects with its background hidden.
+4. Assign a shared surface to edit instances together. Color and emissive maps are sampled in sRGB. Normal and packed occlusion, roughness and metallic maps are data. A texture can be used in both roles, with separate views. Alpha may be opaque, cut out or blended. An alpha cutout rejected by the shader also leaves the ID target unchanged.
+5. Fog blends in scene-linear color with transmission `exp(-density × distance)`. The bloom threshold is the brightest linear RGB channel before camera exposure. A value of zero for bloom intensity releases all effect surfaces. The 2D view is unlit. Its temporary perspective lighting preview leaves the scene and camera keys unchanged.
+
+## Cost controls
+
+For distance `d`, radius `a` and range `R`, punctual attenuation is `max(0, 1 - (d/R)^4)^2 / max(d², a²)`. A spot uses a smooth interpolation between the outer and inner cone cosines. Source intensity is a relative renderer control. No photometric calibration to real fixtures is assumed.
+
+The CPU projects a conservative box for each of up to 128 enabled local lights. Each 16 × 16 tile stores four 32-bit words. The shader visits set bits then checks the actual distance and cone. A volume crossing the eye plane can touch every tile. The map costs `16 × ceil(width/16) × ceil(height/16)` bytes at internal resolution. It is released if no local light is visible.
+
+Shadow requests are ranked by distance to the eye, then by ID. Sixteen faces are available. A spot costs one and a point costs six. If an entire request cannot fit, the light stays on without its shadows. Objects outside the camera view can still cast. Local faces use 256², 512² or 768² depth texels depending on style, with comparisons clamped inside the atlas cell. The sun uses a separate 1024², 2048² or 3072² map. The [slope correction](shading.md) applies to the sun. Thin geometry at grazing angles, local shadow acne and visible edges of the finite maps remain possible.
+
+Color, depth and object ID share a 96 MiB working budget. The retro modes use 16-bit floats for all four color channels and explicit final byte rounding. Other modes use packed unsigned R11G11B10 floats. In perspective views outside the retro modes, enabled bloom uses at most six half-resolution levels rounded up, terminating at 1 × 1. The first pass removes the threshold while preserving hue. Coarser levels are blended back with weight 0.68, leaving 0.32 at the finer level. A uniform signal has unit filter gain before intensity. The output transform is performed once after this composition. Bloom does not change picking.
+
+## Renderer telemetry
+
+| Last-frame field | Meaning |
+| --- | --- |
+| `draws`, `visible`, `culled`, `triangles` | Main geometry submissions, entity counts and submitted triangles before rasterization |
+| `shadowDraws`, `shadowSize` | Sun draws and edge length in pixels |
+| `localLights`, `culledLights`, `lightTileReferences` | Sources considered, rejected sources and total set bits in the light tiles |
+| `shadowFaces`, `shadowFaceDraws`, `unshadowedByBudget` | Assigned local faces, submissions to those faces, and skipped requests |
+| `lightGridBytes`, `shadowAtlasBytes` | Logical local tile and depth-map storage |
+| `bloomPasses`, `bloomBytes` | Effect passes and retained level payload |
+| `targetBytes` | Color, ID, depth, final output, both shadow maps and bloom combined. Atlas and bloom are already included |
+| `uploadBytes`, `animatedBytes`, `posesEvaluated` | Instance stream bytes, animated vertex uploads and pose sampling calls |
+| `assetBytes`, `rigBytes`, `skyBytes` | Tracked asset payload and specific rig and environment counters. These can overlap |
+| `assetLoads`, `mapLoads`, `skyLoads`, `materialUpdates` | Resource work in this frame, useful for checking repeated draws and invalidations |
+
+These counts exclude driver overhead, allocator padding, application undo data, encoder work surfaces and transient export readback. Check actual device memory separately.
+
+## Reproduce
+
+From PowerShell in a fresh build with no existing output file, run the rendering command and the tests below.
+
+```powershell
+.\bin\meridian-cli.exe render docs/checks/lighting.meridian --width 1280 --height 720 --time 0 --out light-study.png
+ctest --test-dir build -C Release -R "lighting|lights|shading|bloom|sky|prefilter" --output-on-failure
+```
+
+Independent probes cover [tile boundaries](qa-lights.md), [bloom edges](qa-bloom.md), [neutrality](qa-shading.md) and [image-based lighting](qa-sky.md).

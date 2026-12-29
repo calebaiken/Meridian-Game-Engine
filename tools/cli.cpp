@@ -6,7 +6,7 @@
 #include <wrl/client.h>
 #include <cmath>
 #include <chrono>
-#include "engine/physics.hpp"
+#include "engine/runtime.hpp"
 #include "vendor/json.hpp"
 #include <charconv>
 #include <iostream>
@@ -33,8 +33,12 @@ json schema() {
     Entity e;
     e.id = 1;
     s.entities.push_back(e);
+    s.materials.push_back({1});
     json defaults = json::parse(serializeScene(s));
     json entity = defaults.at("entities").at(0);
+    json material = defaults.at("materials").at(0);
+    defaults["materials"].clear();
+    material.erase("id");
     defaults["entities"].clear();
     entity.erase("id");
     return {{"ok", true},
@@ -45,6 +49,9 @@ json schema() {
             {"shapes", {"box", "sphere", "cylinder", "plane", "sprite", "model"}},
             {"bodies", {"none", "static", "dynamic", "kinematic"}},
             {"colliders", {"box", "sphere"}},
+            {"lightKinds", {"off", "point", "spot"}},
+            {"alphaModes", {"opaque", "mask", "blend"}},
+            {"materialDefaults", material},
             {"maxTicks", maxTicks},
             {"sceneDefaults", defaults},
             {"entityDefaults", entity},
@@ -84,7 +91,7 @@ Scene patchScene(const Scene& scene, const string& source, const string& patch) 
     }
     Scene result = parseScene(document.dump());
     // Newly supplied asset paths follow the input scene, even if --out points elsewhere.
-    resolveAssets(result,source);
+    resolveAssets(result, source);
     return result;
 }
 
@@ -92,6 +99,10 @@ json report(const Scene& s) {
     return {{"ok", true},
             {"name", s.name},
             {"entityCount", s.entities.size()},
+            {"materialCount", s.materials.size()},
+            {"lightCount",
+             std::count_if(s.entities.begin(), s.entities.end(),
+                           [](const Entity& e) { return e.enabled && e.light.kind != LightKind::Off; })},
             {"cameraKeys", s.keys.size()},
             {"audioClips", s.audio.size()}};
 }
@@ -215,6 +226,26 @@ json exportImage(const std::vector<string>& args) {
                            {"visible", stats.visible},
                            {"culled", stats.culled},
                            {"assetBytes", stats.assetBytes},
+                           {"assetLoads", stats.assetLoads},
+                           {"mapLoads", stats.mapLoads},
+                           {"materialUpdates", stats.materialUpdates},
+                           {"posesEvaluated", stats.posesEvaluated},
+                           {"rigBytes", stats.rigBytes},
+                           {"animatedBytes", stats.animatedBytes},
+                           {"skyLoads", stats.skyLoads},
+                           {"skyBytes", stats.skyBytes},
+                           {"localLights", stats.localLights},
+                           {"culledLights", stats.culledLights},
+                           {"lightTileReferences", stats.lightTileReferences},
+                           {"lightGridBytes", stats.lightGridBytes},
+                           {"shadowSize", stats.shadowSize},
+                           {"shadowFaces", stats.shadowFaces},
+                           {"shadowFaceDraws", stats.shadowFaceDraws},
+                           {"unshadowedByBudget", stats.unshadowedByBudget},
+                           {"shadowAtlasBytes", stats.shadowAtlasBytes},
+                           {"bloomBytes", stats.bloomBytes},
+                           {"bloomPasses", stats.bloomPasses},
+                           {"targetBytes", stats.targetBytes},
                            {"uploadBytes", stats.uploadBytes},
                            {"internalWidth", stats.width},
                            {"internalHeight", stats.height}};
@@ -247,6 +278,7 @@ json run(std::vector<string> args) {
     Scene s;
     Physics physics;
     unsigned ticks = 0;
+    PhysicsTotals totals;
     if (command == "new" && args.size() <= 2) {
         if (args.size() == 2) {
             if (args[1] == "2D")
@@ -262,8 +294,10 @@ json run(std::vector<string> args) {
     } else if (command == "step" && args.size() == 3) {
         ticks = tickCount(args[2]);
         s = loadScene(args[1]);
-        for (unsigned i = 0; i < ticks; ++i)
+        for (unsigned i = 0; i < ticks; ++i) {
             physics.step(s);
+            totals.record(physics.stats, i + 1);
+        }
     } else {
         throw std::runtime_error("Unknown command or argument count. Run meridian-cli --help");
     }
@@ -276,16 +310,26 @@ json run(std::vector<string> args) {
     if (command == "step") {
         result["ticks"] = ticks;
         result["seconds"] = double(ticks) / s.physics.hz;
-        auto& stats=physics.stats;
-        result["lastTick"]={{"substeps",stats.substeps},{"sweepEvents",stats.sweepEvents},
-            {"substepLimit",stats.substepLimit},{"sweepLimit",stats.sweepLimit},{"spinLimit",stats.spinLimit}};
+        result["limits"] = {{"substepTicks", totals.substepTicks},
+                            {"sweepTicks", totals.sweepTicks},
+                            {"spinTicks", totals.spinTicks},
+                            {"angularSweepTicks", totals.angularSweepTicks},
+                            {"angularSweeps", totals.angularSweeps},
+                            {"firstTick", totals.firstTick ? json(totals.firstTick) : json(nullptr)}};
+        auto& stats = physics.stats;
+        result["lastTick"] = {
+            {"substeps", stats.substeps},           {"sweepEvents", stats.sweepEvents},
+            {"angularSweeps", stats.angularSweeps}, {"angularSweepLimit", stats.angularSweepLimit},
+            {"substepLimit", stats.substepLimit},   {"sweepLimit", stats.sweepLimit},
+            {"spinLimit", stats.spinLimit}};
         auto& contacts = result["contacts"] = json::array();
         for (const auto& c : physics.contacts) {
             contacts.push_back({{"a", c.a},
                                 {"b", c.b},
-                                {"point", {c.point.x,c.point.y,c.point.z}},
-                                {"pointCount",c.pointCount},
-                                {"normalImpulse",c.normalImpulse},
+                                {"point", {c.point.x, c.point.y, c.point.z}},
+                                {"pointCount", c.pointCount},
+                                {"sensor", c.sensor},
+                                {"normalImpulse", c.normalImpulse},
                                 {"depth", c.depth},
                                 {"normal", {c.normal.x, c.normal.y, c.normal.z}}});
         }

@@ -1,5 +1,34 @@
 # Independent editor checks
 
+Mae, Lead Editor QA, owns the independent editor verdict. Iris maintains the editor implementation and its test suite. The verdict applies to the stated binaries.
+
+## Editor verdict for 0.2.0
+
+**Pass for the Windows x64 Release binaries below.** On December 29, 2026, the independent retest finished at 07:52:18 UTC and native startup finished at 07:52:37 UTC. All five invocations returned exit code 0. I found no unresolved defect in the workflows exercised. The project version, both Windows version strings and both numeric version resources agreed. The [console output](evidence/workbench/console.txt) records the results. All 80 [recorded inputs](evidence/workbench/inputs.csv) kept the same SHA-256 hashes throughout.
+
+| Executable | Built UTC | Result |
+| --- | --- | --- |
+| `Meridian.exe` | 07:47:20 | Hidden native startup opened the four-object material inspection scene |
+| `test-editor.exe` | 07:48:37 | 209 ordinary checks and 260 checks with 17 captures |
+| `test-qa-workbench.exe` | 07:50:05 | 843 independent assertions |
+| `test-scene.exe` | 07:50:35 | 100,000 objects saved and reloaded in 1,790,352 bytes |
+
+The two editor test modes overlap. The capture run adds three checks for each image. Fourteen PNGs matched previously inspected captures byte for byte. I inspected the new compact lighting panel and the updated bloom and preview captures at their native sizes.
+
+The separate native startup used `--snapshot` on [the material inspection scene](checks/materials.meridian). The executable exited normally. The 1,422 × 853 back buffer showed the hierarchy, matte platform, gold cylinder, red sphere, blue box, shadows, controls and the **Scene opened** status. Both the project file and application retained their original bytes.
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `Meridian.exe` | `4ba4c976e1939204c2228f69a14e215f576480da3e1ca87dfec535679d0bac21` |
+| `test-editor.exe` | `c09f700f8e09ce4f27ce2934ce3b9765440368e0f9b51684c9835d5c0d0a25d4` |
+| `test-qa-workbench.exe` | `eba9c169b66c7afe9ef04ac78b8b1cf700b91dec3e0366e6650f092edaba13ed` |
+| `test-scene.exe` | `2c8cf2995328aacdef47df3c3c926d30bee0d908087656c94d3f5f6f43d88ce4` |
+| `Meridian-0.2.0-win64.zip` | `5cf9e6d21e1837e33026a3dd04eb0beb2f032ff90e0b65294afbc2989ecae5bf` |
+
+**Portable startup passed.** I verified the 1,016,092-byte ZIP and extracted all five files into a new local directory. Their CRC checks passed. The 1,985,177 extracted bytes matched the staged directory, the two built executables and the three original license files. At 07:55:16 UTC I launched the extracted editor in a separate working directory using a copy of the scene. It exited with code 0 and produced a snapshot identical to the Release back buffer. I verified the executable, archive, extracted files and both copies of the scene again after startup.
+
+**Limits.** The native snapshot uses a fixed layout and the executable can choose either hardware or software rendering. The image does not identify the adapter. Physical mixed-monitor transitions, IME placement, OS file-picker interaction and sustained editing under load remain unverified here.
+
 The [workbench regression executable](../tests/qa-workbench.cpp) exercises the native studio with Dear ImGui keyboard and mouse events, keyboard navigation enabled and a Windows WARP Direct3D 11 device. It uses its own scene fixtures, expected values and event sequences. Its only temporary project is a new process-specific local directory.
 
 ## Coverage
@@ -9,25 +38,105 @@ The [workbench regression executable](../tests/qa-workbench.cpp) exercises the n
 - Save and reopen a Unicode scene filename. Isolate changes to the file timestamp, length and presence. The direct save must preserve an external change and leave the working copy dirty.
 - Exercise a group inspector drag, F11, Escape, command palette arrow navigation, a locked transform track and cinematic framing at a compact 904 × 571 client size.
 - Submit an exact ID from the hierarchy filter. Check that pan, cursor-centered zoom and framing leave a valid scene at the coordinate limits.
+- Keep one document open while the display scale changes. Pick off-center objects, translate the pair, undo and redo, then lose focus during a second drag. Verify that the second gesture is canceled and the authored edit survives.
+- Reuse the same object ID and logical pointer position across a document replacement within the double-click interval. Check the first pick, genuine double-click framing, its undo and a pair of clicks separated by a focus change.
+- Erase the name of an assigned shared material, press Enter and verify one undoable fallback to the material ID. Restore the Unicode name with undo, then redo, save and reopen the fallback name and object reference.
+- Link a local 4 × 2 Radiance panorama in a saved project, drag Sky gain, type a negative Rotation, toggle Show sky and clear the link. Check the viewport RGB values, undo and redo, the saved revision and the original HDR file bytes.
+- Compare the landscape and portrait preview textures with separately rendered clean frames. A box at X = 4 should be visible in landscape and outside the portrait crop. Check that cancellation preserves the selected viewport and scene revision.
+- Edit a hidden spot light’s intensity, cone angles and orientation. Leave one change available for redo, open the 2.5D lighting preview and compare the submitted texture with a separate draw that changes only the dimension. Check the original 2D camera, two animation keys, selection, history and framebuffer after closing the preview.
+- Drag the Bloom and Threshold fields on an emissive box. Confirm that supported styles change their pixels and release the bloom targets on undo. Check that flat and pixel-art modes keep stored values while bypassing both controls and render passes.
 
-## Release retest
+## Local lighting and 2D preview
 
-**Passed on December 29, 2026.** At 06:16 UTC I ran the Release editor test built at 06:13:59 UTC and the independent test built at 06:15:10 UTC. Both returned exit code 0. The editor reported 142 checks with capture enabled, and the independent suite passed all 726 assertions. The previously failing Enter, pan, zoom and framing cases all passed. The native console output is available locally in `team/results/qa_workbench.txt`.
+The shader changed on disk during the 07:43 UTC integration run. I repeated the tests and native startup after the rebuild. The 904 × 572 capture shows the hidden light controls at the top after switching from a scrolled surface Inspector. The compact test edited intensity, opened the modal and used **Back to 2D** without losing the pending redo. The 1,422 × 1,140 bloom capture shows the explanation and shadow status without a tooltip covering either.
 
-I inspected the seven native WARP captures in `qa/mae/review2`. The gold primary and rose secondary outlines are visible on the objects and match the hierarchy row markers. The inspector labels X, Y and Z individually. At 920 × 610, the header, tool icons, numeric values and navigation hints remain legible. The lower inspector settings require scrolling. The command palette, export dialog and light controls fit their panels.
+I entered an intensity of 31.5, half-angles of 17.5° and 31° and a Y rotation of 3.5° on a hidden spot emitter. The Inspector exposed all four inputs without scrolling or changing the source mesh size. I undid the rotation before opening **Preview 2.5D** to leave a redo available.
+
+The modal texture matched a clean draw of a separate scene copy with only the dimension changed. The copy had one local light and active bloom. The original 2D scene retained its camera, two keys, selection, framebuffer bytes, unsaved revision, three undo entries and one redo entry, even after Ctrl + Z inside the modal. After Escape the rotation could still be redone. Four undos returned the original document. A separate four-light fixture reported 13 shadow faces and one skipped shadow request.
+
+| Mode | Bloom and threshold response |
+| --- | --- |
+| 2.5D High res and 3D Realistic | Both drags committed independently. The emissive box changed the viewport pixels. Undo restored the original frame and released the bloom targets. |
+| 2D Realistic, 2.5D Pixel 16-bit and 3D Pixel 32-bit | Both drags left the stored values, frame and history unchanged. No bloom render passes ran. |
+
+## PNG export and bright backgrounds
+
+The editor test built at 07:11:49 UTC passed 189 ordinary checks and 228 with capture enabled. The independent executable built at 07:12:09 UTC passed 810 assertions. I inspected all thirteen captures. Group markers and object outlines agree, the command palette and both export dialogs fit, and the camera and audio labels remain distinct on the one-second timeline. The recovery panel still offers **Retry** and a clear message. The compact layouts require vertical scrolling to reach the lower Inspector controls.
+
+For the independent preview test, Ctrl + E opened the dialog on a two-box scene with the grid enabled and one object selected. Ctrl + click and numeric entry changed the output from 1,920 × 1,080 to 1,080 × 1,920. I checked that ImGui submitted the thumbnail and compared the entire RGBA texture against a separate renderer instance drawing the same scene without overlays.
+
+| Output | Thumbnail pixels | Visible boxes | Differing pixels |
+| --- | --- | ---: | ---: |
+| Landscape | 320 × 180 | 2 | 0 |
+| Portrait | 99 × 176 | 1 | 0 |
+
+Escape canceled the export. Viewport bytes, grid, selection, document content, revision and history remained unchanged. This comparison checks framing and overlay isolation using the same engine renderer. The editor suite used a different five-object scene for its two export captures.
+
+The new dark backing made the navigation hints readable over the bright HDR fixture. The sampled luminance contrast increased from 1.62 to 12.22. I compared the brightest pixel in the first word with the median luminance on the adjacent background row, using linearized sRGB and the ratio of the brighter luminance plus 0.05 to the darker luminance plus 0.05. This is a local measurement on one scene.
+
+## HDR and shared materials
+
+The editor executable for testing built at 07:01:50 UTC passed 172 checks in ordinary mode and 208 with twelve PNGs. The independent test built at 07:02:01 UTC passed 789 assertions. The application executable and the scene suite at that time predated the new release, so this result applies only to the two editor tests.
+
+The independent HDR fixture looks along +Z at equal red and blue halves of a panorama with a uniform green channel. The grid is off. These are actual 8-bit RGB values read at the viewport center on WARP.
+
+| Input | R | G | B |
+| --- | ---: | ---: | ---: |
+| Open the linked scene | 197 | 96 | 197 |
+| Drag Sky gain 38 logical pixels to the right | 213 | 118 | 213 |
+| Enter −37.5° for Rotation | 152 | 118 | 230 |
+| Turn off Show sky | 35 | 107 | 42 |
+
+Gain increased all three channels. Rotation favored blue and kept green unchanged. Hiding the sky restored the green backdrop. Undo and redo restored the corresponding RGB triples exactly. This checks the inspector and redraw path at one pixel. It does not measure lighting accuracy on surfaces.
+
+I also verified that erasing the assigned material name produced **Material 42**, undo restored the Unicode name and redo preserved the reference across save and reload. The 07:02 capture of the animated mesh showed the raised pose at 1.00 s. The HDR panel fit the 1,422 × 1,100 client, including the Unicode filename, visibility checkbox and both numeric fields. The white navigation text was hard to read against the bright panorama. I reported this to Iris.
+
+The three compact captures retained the centers below to the same precision. The rendered red channel of the box changed by one byte, from 194 to 193. I checked the center color against the authored RGB within one byte per channel and measured the contiguous fill using that capture’s exact color.
+
+## Display scaling review
+
+On December 29, 2026, the 06:33 UTC Release binaries passed 177 editor checks with capture enabled and 726 independent assertions. The editor rendered ten PNGs. I inspected them at their native sizes. The 904 × 572 logical client kept the toolbar, row controls, colored XYZ labels and footer visible at each scale. The hierarchy and footer shorten long Unicode names with an ellipsis. In this build, the inspector’s single-line name field can clip part of the final visible glyph. The full hierarchy name remains available on hover.
+
+| Display scale | Client pixels | Viewport pixels | Selected surface center in logical units |
+| --- | --- | --- | --- |
+| 100% | 904 × 572 | 455 × 438 | (422.50, 323.00) |
+| 125% | 1,130 × 715 | 569 × 548 | (422.40, 322.80) |
+| 150% | 1,356 × 858 | 683 × 657 | (422.67, 323.00) |
+
+I measured each PNG along the horizontal and vertical lines through the expected box center. For each axis I took the midpoint of the first and last pixel centers matching the fill color `#C26B7A` and divided by the display scale. The largest per-axis difference from the expected (422.5, 323) was 0.2 logical units. This checks the placement of the rendered geometry independently of the event assertions.
+
+### Input regression found during the review
+
+The 06:40 build passed 744 independent assertions, including the new live-document test through 100%, 150%, a 200% display constrained to 125%, full 200% and back to 100%. The 125% capture showed the corrected inspector name with an ellipsis. Editing and undo restored the full Unicode string.
+
+That edit exposed a separate timing issue in the editor suite. A drag at 125% began at logical position (424, 324). The first pick in the next document at 150% landed at the same logical point approximately 217 ms later, inside ImGui’s 300 ms double-click interval. The combined selection and clean-state assertion failed twice with capture enabled and once without. The independent `viewportClicks` regression separates selection from the camera’s state and exercises the interval directly.
+
+**Resolved in the 06:46 UTC retest.** The editor passed 183 checks with capture enabled. The independent executable passed 759 assertions. A fresh document and a focus change each broke the click sequence. Two ordinary clicks on the same object within one document still framed the object in both the viewport and the hierarchy. Ctrl + Z reversed the viewport framing without clearing the selection. The refreshed captures show the full Inspector field border and an ellipsis following the last complete glyph at 150%.
+
+These tests use simulated framebuffer scaling and ImGui events. They do not exercise OS monitor transitions, native IME positioning or hardware pointing devices.
+
+## Earlier file and navigation retest
+
+**Passed on December 29, 2026.** At 06:16 UTC I ran the Release editor test built at 06:13:59 UTC and the independent test built at 06:15:10 UTC. Both returned exit code 0. The editor reported 142 checks with capture enabled, and the independent suite passed all 726 assertions. The previously failing Enter, pan, zoom and framing cases all passed.
+
+I inspected the seven native WARP captures. The gold primary and rose secondary outlines are visible on the objects and match the hierarchy row markers. The inspector labels X, Y and Z individually. At 920 × 610, the header, tool icons, numeric values and navigation hints remain legible. The lower inspector settings require scrolling. The command palette, export dialog and light controls fit their panels.
 
 The recovery test deliberately asked the renderer for a 16,385 × 64 viewport. The captured panel identifies the viewport failure, offers **Retry** and explains that scene editing remains available. The suite verified that clicks cannot hit stale geometry, an explicit retry restores drawing, hierarchy edits and undo still work, and a failing preview preserves the unsaved scene.
 
-The separate Release scene test also passed. Its mostly default 100,000-object fixture saved and reloaded in 1,790,264 bytes, including the tested material, light, transform key and Unicode overrides. A reduced byte budget forced a refused write and verified that the old file remained byte-for-byte intact. The material-name fallback was checked by source inspection only.
+The separate Release scene test also passed. Its mostly default 100,000-object fixture saved and reloaded in 1,790,264 bytes, including the tested material, light, transform key and Unicode overrides. A reduced byte budget forced a refused write and verified that the old file remained byte-for-byte intact. At that point I had inspected the material-name fallback in source. The 07:02 retest exercised it through the Inspector.
 
 ## Reproduction
 
 After building the Release tests, run these commands from the repository root. Choose a fresh capture folder for each run.
 
 ```powershell
+.\build\out\Release\test-editor.exe
 .\build\out\Release\test-editor.exe --capture qa\editor-retest
 .\build\out\Release\test-qa-workbench.exe
 .\build\out\Release\test-scene.exe
+$release = 'build\out\Release'
+(Get-Item "$release\Meridian.exe").VersionInfo | Select-Object ProductVersion, FileVersion
+Get-FileHash -Algorithm SHA256 -LiteralPath "$release\Meridian.exe", "$release\test-editor.exe", "$release\test-qa-workbench.exe", "$release\test-scene.exe"
 ```
 
 ## Initial findings
