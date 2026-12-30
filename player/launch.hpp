@@ -7,6 +7,7 @@ namespace meridian::player {
 struct Options {
     std::string input, snapshot, traceFile;
     std::optional<PlaybackMode> mode;
+    std::optional<CameraView> view;
     std::optional<unsigned> ticks;
     std::optional<double> seconds;
     int width = 1280, height = 720;

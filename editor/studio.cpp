@@ -3,6 +3,7 @@
 #include <cctype>
 #include <utility>
 #include "engine/assets.hpp"
+#include "engine/camera.hpp"
 #include "engine/files.hpp"
 #include "engine/fields.hpp"
 #include "engine/responses.hpp"
@@ -284,7 +285,10 @@ void Studio::changeDimension(Dimension d) {
         }
     }
     scene.dimension = d;
-    scene.camera = defaultCamera(d);
+    // Preserve an authored fixed framing across a round trip through a
+    // dimension that cannot display it. The renderer chooses its fallback.
+    if (scene.camera.view == CameraView::Free)
+        scene.camera = defaultCamera(d);
     commit("Dimension changed");
 }
 void Studio::switchWorkspace(int next) {
@@ -621,7 +625,10 @@ bool Studio::placeCamera(Camera& c, Vec3 target, Vec3 offset, bool frame) {
     }
     // At large coordinates float rounding can erase the entire XZ component.
     // Keep a representable direction even when looking nearly straight down.
-    if (std::hypot(eye.x - target.x, eye.z - target.z) <= .0001f) {
+    Camera candidate = c;
+    candidate.position = eye;
+    candidate.target = target;
+    if (!validCameraDirection(candidate)) {
         const int axis = std::abs(offset.x) > std::abs(offset.z) ? 0 : 2;
         float step = std::copysign(.08f, offset[axis]);
         if (std::abs(target[axis] + step) > limit)
@@ -664,17 +671,27 @@ void Studio::frameSelection() {
     }
     auto& c = active.camera;
     if (!found) {
+        const auto view = c.view;
         c = defaultCamera(scene.dimension);
+        c.view = view;
     } else {
         const float aspect = std::max(1, viewWidth) / float(std::max(1, viewHeight));
-        const float radius = .5f * std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, .02f});
+        const bool fixed = activeView(scene.dimension, c) != CameraView::Free;
+        // The diagonal covers the extremal projected corners of a group
+        // even when all three world axes contribute to the image height.
+        const float radius = .5f * (fixed && chosen.size() > 1
+                                        ? std::max(.02f, std::hypot(hi.x - lo.x, hi.y - lo.y, hi.z - lo.z))
+                                        : std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, .02f}));
         const float half =
             std::atan(std::tan(c.fov * std::numbers::pi_v<float> / 360.f) * std::min(1.f, aspect));
-        const float length = std::clamp(1.3f * radius / std::sin(half), .08f, 3500.f);
+        const float length = fixed ? std::clamp(1.3f * radius + .025f, .08f, 2000.f)
+                                   : std::clamp(1.3f * radius / std::sin(half), .08f, 3500.f);
         float distance =
             std::hypot(c.position.x - c.target.x, c.position.y - c.target.y, c.position.z - c.target.z);
-        if (distance < .001f) {
+        if (distance <= .0001f) {
+            const auto view = c.view;
             c = defaultCamera(scene.dimension);
+            c.view = view;
             distance = std::hypot(c.position.x, c.position.y, c.position.z);
         }
         Vec3 target, offset;

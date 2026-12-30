@@ -1,4 +1,5 @@
 #include "player/launch.hpp"
+#include "engine/camera.hpp"
 #include "engine/dependencies.hpp"
 #include "engine/input_trace.hpp"
 #include <charconv>
@@ -106,6 +107,8 @@ Options parse(const std::vector<std::string>& args) {
             o.paused = true;
         else if (arg == "--mode")
             o.mode = mode(value());
+        else if (arg == "--view")
+            o.view = parseView(value());
         else if (arg == "--snapshot")
             o.snapshot = value();
         else if (arg == "--input")
@@ -148,6 +151,8 @@ Project open(const Options& o, const fs::path& home) {
     // Playback::seek clamps the endpoint without rounding interior samples.
     if (o.seconds && float(*o.seconds) > p.scene.duration)
         throw runtime_error("The requested time exceeds the sequence length.");
+    if (o.view)
+        overrideView(p.scene, *o.view);
     return p;
 }
 

@@ -42,7 +42,7 @@ void Studio::previewLighting() {
     I::SameLine(right - 124);
     if (button("Preview 2.5D", 124, 1))
         showLighting = true;
-    hint("View the current camera in perspective without changing the scene or its camera keys.");
+    hint("Preview lighting in 2.5D without changing the scene or its camera keys.");
 }
 
 void Studio::lightingControls(Entity* object) {

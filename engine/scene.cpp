@@ -1,4 +1,5 @@
 #include "engine/scene.hpp"
+#include "engine/camera.hpp"
 #include "engine/dependencies.hpp"
 #include "engine/fields.hpp"
 #include "engine/input_map.hpp"
@@ -64,7 +65,13 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Entity, id, name, path, shape, p
                                                 angularVelocity, enabled, locked, segments, keys, animation,
                                                 light, material, castShadow, category, mask, sensor,
                                                 spriteClip, flipX, flipY, responses)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Camera, position, target, fov, span)
+static void to_json(json& j, CameraView v) {
+    j = std::string(viewName(v));
+}
+static void from_json(const json& j, CameraView& v) {
+    v = parseView(j.get_ref<const std::string&>());
+}
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Camera, position, target, fov, span, view)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Environment, sun, background, intensity, ambient, exposure,
                                                 shadows, sunColor, bloom, threshold, fog, fogColor, sky,
                                                 skyGain, skyYaw, showSky)
@@ -112,14 +119,21 @@ Camera sampleCamera(const Scene& s, double t) {
     if (s.keys.empty())
         return s.camera;
     const auto [a, b, u] = interval(s.keys, t);
-    if (u == 0)
+    // A change of lens or fixed direction is a cut, even when a dimension
+    // currently ignores the destination view. The incoming key owns its time.
+    if (u == 0 || a.camera.view != b.camera.view)
         return a.camera;
     auto& x = a.camera;
     auto& y = b.camera;
     Camera result{mix(x.position, y.position, u), mix(x.target, y.target, u), std::lerp(x.fov, y.fov, u),
-                  std::lerp(x.span, y.span, u)};
+                  std::lerp(x.span, y.span, u), x.view};
     // Avoid an undefined look vector during an exact crossing through the target.
-    if (std::hypot(result.position.x - result.target.x, result.position.z - result.target.z) < .001f)
+    const auto horizontal =
+        std::hypot(result.position.x - result.target.x, result.position.z - result.target.z);
+    const auto distance = result.view == CameraView::Free
+                              ? horizontal
+                              : std::hypot(horizontal, result.position.y - result.target.y);
+    if (result.view == CameraView::Free ? distance < .001f : distance <= .0001f)
         result.position.z = result.target.z + (result.target.z < 0 ? .125f : -.125f);
     return result;
 }
@@ -195,7 +209,8 @@ void setTransformKey(Entity& e, float t, bool cut) {
 static void check(const Camera& c) {
     require(valid(c.position) && valid(c.target) && range(c.fov, 5, 145) && range(c.span, .01f, 10000),
             "camera or lens");
-    require(std::hypot(c.position.x - c.target.x, c.position.z - c.target.z) > .0001f, "camera direction");
+    require(supportsView(Dimension::Space, c.view), "camera view");
+    require(validCameraDirection(c), "camera direction");
 }
 static bool label(const std::string& t) {
     return !t.empty() && t.size() <= 160 && t.find('\0') == t.npos;
@@ -427,6 +442,12 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
     auto objects = std::exchange(scene.entities, {});
     json header = scene;
     header.erase("entities");
+    // Leave legacy perspective/flat files readable in earlier editors.
+    if (scene.camera.view == CameraView::Free)
+        header["camera"].erase("view");
+    for (auto& key : header["keys"])
+        if (key["camera"]["view"] == "free")
+            key["camera"].erase("view");
     if (scene.actions.empty())
         header.erase("actions");
     else {

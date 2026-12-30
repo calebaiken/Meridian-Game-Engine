@@ -491,30 +491,13 @@ void Studio::settings() {
     }
     if (workspace == 2 && selection)
         return;
-    section("Camera");
-    auto& c = workspace == 2 ? motion.camera : scene.camera;
-    auto cameraEdit = [&](bool live) {
-        if (workspace == 2)
-            repaint |= live;
-        else
-            changed(live);
-    };
-    if (scene.dimension == Dimension::Flat)
-        cameraEdit(number("View span", c.span, .02f, .01f, 10000));
-    else
-        cameraEdit(number("Field of view", c.fov, .15f, 5, 145, "%.1f°"));
-    cameraEdit(vec("Position", c.position));
-    cameraEdit(vec("Look at", c.target));
-    if (button("Reset camera", -1, 3)) {
-        c = defaultCamera(scene.dimension);
-        if (workspace == 2)
-            repaint = true;
-        else
-            commit("Camera reset");
-    }
+    cameraControls();
     if (workspace == 2) {
-        note("Frame a shot and press K before scrubbing. Select an object in the hierarchy to animate its "
-             "transform.");
+        note(scene.dimension == Dimension::Flat
+                 ? "Frame a shot and press K before scrubbing. Select an object in the hierarchy to animate "
+                   "its transform."
+                 : "Frame a shot and press K before scrubbing. A change of camera view starts a cut. "
+                   "Select an object in the hierarchy to animate its transform.");
         return;
     }
     section("Rendering");

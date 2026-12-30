@@ -40,7 +40,7 @@ The marquee uses each object's projected center. It can include objects obscured
 | Tool | Gesture |
 | --- | --- |
 | Q, select | Click or drag a marquee |
-| W, move | Drag the object or the center handle in the camera plane. Drag a colored handle for a world axis. Shift constrains free movement to Y in perspective. |
+| W, move | Drag the object or center handle in the camera plane in Perspective. In fixed views, drag along XZ in 3D or XY in 2.5D. Colored handles move along world axes. Hold Shift for Y in Perspective or a fixed 3D view. |
 | E, rotate | Drag a colored ring for a world axis. Drag the object horizontally for Y in 3D or Z in planar scenes. |
 | R, scale | Choose the square with a corner handle. Drag the object for uniform resizing or drag a colored end cap to resize one dimension. |
 | X, snapping | Right-click the magnet for move distance, angle and scale step. Hold Ctrl during a drag to invert snapping. |
@@ -50,9 +50,31 @@ Groups use the arithmetic center of editable members. Moving or rotating the gro
 
 The inspector labels X, Y and Z beside each value. Drag the number to adjust it, hover for more digits or Ctrl + click to type. Narrow fields shorten long numbers for display without changing the stored coordinate.
 
-Right-drag to orbit in perspective. Middle-drag to pan. Either drag pans in 2D. The wheel zooms toward the cursor on the target plane. Consecutive wheel input within 350 milliseconds shares one undo step. **G** toggles the grid. The four corners button or **F11** toggles the enlarged viewport.
+Middle-drag to pan. Right-drag orbits in Perspective and pans in 2D or a fixed view. The wheel zooms toward the cursor on the target plane. Consecutive wheel input within 350 milliseconds shares one undo step. **G** toggles the grid. The four corners button or **F11** toggles the enlarged viewport.
 
-Each coordinate of the camera and its target stays within ±1,000,000 scene units during navigation. At an outer face, panning can still move along the face and zooming may shift the point under the cursor. Framing an object on the boundary may change the viewing direction to keep the object centered.
+Each stored coordinate of the camera and its target stays within ±1,000,000 scene units during navigation. At an outer face, panning can still move along the face and zooming may shift the point under the cursor. In Perspective, framing an object on the boundary can change the viewing direction to keep the object centered.
+
+## Camera views
+
+Use the view menu beside **Maximize** in Scene or Physics. In Scene or Cinematic, select **Scene camera** in the hierarchy for numeric controls. You can also open **Ctrl + P** and type the name of a view. The choices depend on the scene dimension.
+
+| View | Available in | Behavior |
+| --- | --- | --- |
+| Perspective | 2.5D and 3D | Right drag orbits the target. Edit **Field of view**, **Position** or **Look at** for exact framing. |
+| Isometric | 2.5D and 3D | All three axes share one scale. The XY layers in 2.5D and XZ ground in 3D appear as diamonds. In 2.5D, decreasing Z lifts an object above its XY footprint and brings it closer to the camera. |
+| Top-down | 3D | Look straight down on the XZ ground with +X to the right and +Z up. |
+
+Isometric and Top-down use orthographic projection. Objects stay the same apparent size at different depths. **View span** sets the vertical height between 0.01 and 10,000 m. Switching from Perspective uses the height visible at the target, within those limits. Moving **Look at** translates the stored camera with the target. Panning and cursor zoom preserve the Y level in 3D or the Z layer in 2.5D.
+
+Switching back to Perspective restores the orbit angle. If you changed the span, the editor adjusts the camera distance within the normal 0.08 to 3,500 m zoom range. An unchanged span keeps the original eye, even outside that range. A stored vertical eye has no horizontal orbit angle, so switching it to Perspective uses the default angle around the current target.
+
+Changing a view in Scene or Physics is one undo step. **Reset camera** restores the default pose and lens. In a compact inspector the button reads **Reset**. Flat 2D retains its own orthographic camera and layer order.
+
+When the stored view is Perspective, **Position** and **Look at** need more than 0.1 mm of separation in the XZ plane. The inspector keeps the previous value if an edit would remove that separation. For a vertical shot, choose **Top-down**. The [camera rendering guide](camera-rendering.md) explains the projection, world axes and clipping distances. Its `Free` mode corresponds to **Perspective** in 2.5D and 3D.
+
+In Cinematic, select **Scene camera** first. Choose a view and press **K** to store the shot before scrubbing. A change of view holds the previous shot until the incoming key, then cuts to the new one. **Shift + K** marks a cut even between keys in the same view.
+
+The scene camera and camera keys retain their named views when the dimension changes. A Top-down pose uses the stored perspective camera in 2.5D. In flat 2D, both named views use the stored orthographic camera. Return to a compatible dimension to restore the named view. Choosing another view or resetting the camera replaces the saved setting.
 
 ## Input actions
 
@@ -73,7 +95,7 @@ Choose **Physics > + Field** or **Hierarchy > + > Force field**. The editor adds
 
 Select a field by type and ID in the hierarchy, or click its center ring in **Physics**. **Ctrl + F** searches types and IDs. When an object and field share an ID, the object takes priority on Enter. Search for `field #1` to target the field specifically. **F** frames its region. **H** toggles it, **Ctrl + D** copies it and **Delete** removes it. **Clear all fields** asks before removing multiple sources. Undo restores the complete set.
 
-Drag the center ring to move the field. **X** toggles snapping and **Esc** cancels a drag. In 2D and 2.5D the guide lies on the XY plane through the camera target. Framing and dragging use this plane even when the stored 3D center lies behind the camera. In 3D the ring moves parallel to the screen at the source depth.
+Drag the center ring to move the field. **X** toggles snapping and **Esc** cancels a drag. In 2D and 2.5D the guide lies on the XY plane through the camera target. Framing and dragging use this plane even when the stored 3D center lies behind the camera. In 3D Perspective the ring moves parallel to the screen at the source depth. In a fixed 3D view it moves along XZ and preserves its height.
 
 The solid boundary shows the radius. The fainter ring marks the start of the feathered edge. Decreasing the radius also bounds the feather width. The field acts on the center of each enabled dynamic body inside the boundary. Expand **Body layers** to choose which body memberships qualify. **None** targets no bodies. The collision mask is independent. Expand **Activation** to set the start, rise time and front speed.
 
@@ -91,9 +113,9 @@ For a spot, edit **Orientation** to aim the local +Z axis. The beam stays at ful
 
 ### Check lighting from 2D
 
-Choose **Preview 2.5D** beside **2D is unlit** on a light or in the world inspector. The preview renders a temporary copy with the current camera position, target and field of view. Perspective changes the framing relative to the 2D view span. Place a visible mesh in the beam to see illumination. Imported sprites and materials marked **Unlit** ignore local lights.
+Choose **Preview 2.5D** beside **2D is unlit** on a light or in the world inspector. The preview renders a temporary copy with the current camera. It uses the saved Isometric view if present. Otherwise, it uses Perspective, which can change the framing relative to the 2D view span. Place a visible mesh in the beam to see illumination. Imported sprites and materials marked **Unlit** ignore local lights.
 
-Choose **Back to 2D** or press **Esc** to close the preview. The scene, selection, camera keys and undo and redo history stay intact. To author in 2.5D, use the dimension menu above the viewport. That edit resets the scene camera and can be undone.
+Choose **Back to 2D** or press **Esc** to close the preview. The scene, selection, camera keys and undo and redo history stay intact. To author in 2.5D, use the dimension menu above the viewport. That undoable edit resets the default camera for the new dimension and preserves named Isometric or Top-down poses.
 
 ### Light and shadow counts
 
@@ -220,6 +242,7 @@ Review the PNGs at their saved sizes. Use the [independent editor suite](qa-work
 | Main layout | In `blank.png` and `small.png`, the header, search, simulation, save and export controls have separate hit areas. Check for a readable footer and room to scroll the inspector. |
 | Selection | In `group.png`, the primary and secondary outlines match the marked hierarchy rows. Lock and visibility controls stay inside the row. Verify drag, cancel, undo and direct numeric entry for each visible axis. |
 | Keyboard | In `commands.png`, check search and shortcut text. Use Ctrl + P, type a command, move with the arrow keys, press Enter, then undo. Ctrl + F with an exact ID and Enter must select the matching row. |
+| Camera views | Check the selected view in `camera-menu.png`. Compare the XZ and XY grids in `camera-isometric.png` and `camera-layered.png`. The three markers should rest on their respective grids. In `camera-top.png`, check that the 904 × 572 client keeps both view and Maximize controls reachable. Undo a target edit and check that the perspective angle returns. |
 | Input actions | In `actions.png` and `actions-compact.png`, check shared keys, linked objects and locks. In `bindings.png`, look for the filtered gamepad choices. Compare `responses.png` and `responses-compact.png` for the selected action, trigger, vector and units. Verify that keyboard reassignment skips an occupied pair and Undo restores the previous action and signed values. |
 | Lighting | Compare `lights.png` and `lighting-compact.png`. After scrolling a mesh inspector, select a spot and check that intensity, cone and orientation remain in reach. Compare `lighting-preview.png` and `lighting-budget.png` for four visible lights, 13 local shadow faces and one skipped request. Verify that Esc and Back to 2D preserve the camera and redo. |
 | Bloom and sky | Check strength and threshold in `bloom.png`. Undo both and verify that 2D and pixel styles retain saved values. In `environment.png`, verify the Unicode filename, gain, degree units and visibility checkbox. Check the failed replacement, same-file reload and undo cases in the editor test. |
@@ -304,3 +327,16 @@ The [independent editor suite](qa-workbench.md) passed 1,039 checks. It measured
 | --- | --- | --- |
 | `test-editor.exe` | 03:40:47 | `463FDE8BF0CF61347212EEEAC1A008BEC00C1E27FBF5BE88DE794B1040E8E38D` |
 | `test-qa-workbench.exe` | 03:40:56 | `695855AEFAF80C9EA0294479B4B7480C12114CD95EB3C5C9F2454CD4D67FE8B4` |
+
+### Camera view review, 30 December 2026
+
+The Release editor passed 414 ordinary checks and 525 with capture, including 37 software-rendered screens. The [independent camera editor suite](qa-camera-editor.md) passed 135 checks. These included a 150% compact menu click, a signed target edit, both undo steps, two near-vertical stored poses and selection at different depths. The [general editor suite](qa-workbench.md) passed 1,039 checks.
+
+I reviewed the four camera screens and the 2D Cinematic inspector. At 904 × 572, Top-down, Maximize and Reset have separate controls. In the 2.5D calibration image the box, cylinder and sphere are separated. Their bases rest on XY at Z = 0, with their centers toward negative Z. I checked the projected centers against the midpoints of the visible color bounds in both isometric images and Top-down. The measured coordinates agreed to within one pixel per axis. This image check depends on color thresholds, especially on shaded faces. The independent suite also probes object IDs directly.
+
+The first 2.5D image had touching markers. Reorienting the fixture exposed an incorrect sunlight field name during compilation. The rebuilt capture uses the scene environment's sun. The 2D inspector now omits the unavailable camera view tip. These checks used injected input and software Direct3D. They do not establish physical monitor handoff behavior.
+
+| 0.6.0 Release test | Build time UTC | SHA-256 |
+| --- | --- | --- |
+| `test-editor.exe` | 04:07:40 | `B2DDCBBEA60A6F1844ED1D5B718DAB48C8B4DBB047065548FE645666AB361404` |
+| `test-qa-camera-editor.exe` | 04:07:44 | `D52035A3E73CB70FAEC90A51A345898C846F380BAE0CC9B4B0B9B282FDCEDE89` |

@@ -1,5 +1,6 @@
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
+#include "engine/camera.hpp"
 #include "engine/d3d11/materials.hpp"
 #include "engine/d3d11/lights.hpp"
 #include "engine/d3d11/sky.hpp"
@@ -28,7 +29,7 @@ using namespace d3d;
 struct Frame {
     XMFLOAT4X4 vp, invVP, lightVP;
     XMFLOAT4 eyeExposure, sunIntensity, backgroundAmbient, resolution, projection;
-    XMFLOAT4 sunlight, fog, post;
+    XMFLOAT4 sunlight, fog, post, cameraAxis;
     uint32_t dimension, style, selected, flags;
 };
 // Per-instance stream. The last column of an affine row-vector transform is
@@ -47,7 +48,7 @@ struct GpuVertex {
     PackedVector::XMSHORTN4 normal, tangent;
     float u, v, u1, v1;
 };
-static_assert(sizeof(Frame) == 336 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
+static_assert(sizeof(Frame) == 352 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
 
 static_assert(offsetof(Instance, id) == 60 && offsetof(Instance, flags) == 88);
 
@@ -62,6 +63,9 @@ XMVECTOR upFor(XMVECTOR axis) {
 }
 float linear(float c) {
     return c <= .04045f ? c / 12.92f : std::pow((c + .055f) / 1.055f, 2.4f);
+}
+int sunMapSize(Style style) {
+    return style == Style::Cinematic ? 3072 : (style == Style::Realistic ? 2048 : 1024);
 }
 
 struct Target {
@@ -128,14 +132,14 @@ struct Ordered {
 // each clip half-space to local coordinates, then test its maximum over this
 // box. Keep intersections, including objects crossing the near plane. D3D's
 // z interval is [0,w], unlike its x/y interval [-w,w].
-bool intersects(FXMMATRIX localToClip) {
+bool intersects(FXMMATRIX localToClip, float depthTolerance = .00001f) {
     const auto p = XMMatrixTranspose(localToClip);
-    auto keep = [](FXMVECTOR plane) {
+    auto keep = [](FXMVECTOR plane, float tolerance = .00001f) {
         const auto radius = XMVector3Dot(XMVectorAbs(plane), XMVectorReplicate(.50001f));
-        return XMVectorGetW(plane) + XMVectorGetX(radius) >= -.00001f;
+        return XMVectorGetW(plane) + XMVectorGetX(radius) >= -tolerance;
     };
     return keep(p.r[3] + p.r[0]) && keep(p.r[3] - p.r[0]) && keep(p.r[3] + p.r[1]) && keep(p.r[3] - p.r[1]) &&
-           keep(p.r[2]) && keep(p.r[3] - p.r[2]);
+           keep(p.r[2], depthTolerance) && keep(p.r[3] - p.r[2], depthTolerance);
 }
 using AssetKey = std::tuple<Shape, int, std::string>;
 constexpr DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
@@ -531,8 +535,13 @@ struct Renderer::State : d3d::DeviceContext {
         const auto cameraVP = XMLoadFloat4x4(&frame.vp), lightVP = XMLoadFloat4x4(&frame.lightVP);
         for (auto& [key, asset] : assets)
             asset.used = false;
-        const XMVECTOR eye = point3(scene.camera.position);
-        const XMVECTOR look = direction(point3(scene.camera.target) - eye);
+        // Sort translucent surfaces in the same frame used for rasterization.
+        // XMVector3Dot ignores the fourth components of these uniforms.
+        const XMVECTOR eye = XMLoadFloat4(&frame.eyeExposure);
+        const XMVECTOR look = XMLoadFloat4(&frame.cameraAxis);
+        // At 4,000 units of linear depth, a 1e-5 clip-space tolerance
+        // admits 0.04 extra world units, more than the entire near gap.
+        const float depthTolerance = frame.cameraAxis.w > 0 ? 1e-7f : 1e-5f;
         const bool flat = scene.dimension == Dimension::Flat;
         library.begin(scene.materials);
         spriteLibrary.sync(scene.spriteClips);
@@ -597,7 +606,7 @@ struct Renderer::State : d3d::DeviceContext {
                     }
                 }
             }
-            const bool visible = intersects(bounds * cameraVP);
+            const bool visible = intersects(bounds * cameraVP, depthTolerance);
             const bool caster = e.castShadow && (frame.flags & 2) && intersects(bounds * lightVP);
             uint32_t faces = 0;
             if (e.castShadow) {
@@ -739,28 +748,54 @@ struct Renderer::State : d3d::DeviceContext {
     }
     Frame constants(const Scene& scene, bool grid, uint32_t selected, bool shadows) const {
         Frame f{};
-        const auto& cam = scene.camera;
+        const auto cam = effectiveCamera(scene.dimension, scene.camera);
+        const auto view = activeView(scene.dimension, scene.camera);
+        const bool fixed = view != CameraView::Free;
         const auto& env = scene.environment;
         const float aspect = float(output.width) / output.height;
         const auto eye = point3(cam.position), target = point3(cam.target);
-        const auto forward = direction(target - eye), sun = direction(XMVectorSetW(point3(env.sun), 0));
+        // Fixed axes stay exact even when subtracting large world coordinates
+        // would round the components of target - eye unequally.
+        const auto forward =
+            fixed ? XMVectorSetW(point3(fixedForward(scene.dimension, view)), 0) : direction(target - eye);
+        const auto up = fixed ? XMVectorSetW(point3(fixedUp(scene.dimension, view)), 0) : upFor(forward);
+        const auto sun = direction(XMVectorSetW(point3(env.sun), 0));
+        XMStoreFloat4(&f.cameraAxis, XMVectorSetW(forward, fixed ? 1.f : 0.f));
         const float fov = XMConvertToRadians(std::clamp(cam.fov, 1.f, 175.f));
         const float nearZ = .025f, farZ = 4000;
         const float span = std::max(.001f, cam.span);
-        const XMMATRIX projection = scene.dimension == Dimension::Flat
+        const XMMATRIX projection = usesOrthographic(scene.dimension, scene.camera)
                                         ? XMMatrixOrthographicLH(span * aspect, span, nearZ, farZ)
                                         : XMMatrixPerspectiveFovLH(fov, aspect, nearZ, farZ);
         XMFLOAT4X4 proj;
         XMStoreFloat4x4(&proj, projection);
         f.projection = {proj._11, proj._22, proj._33, proj._43};
-        const XMMATRIX vp = XMMatrixLookToLH(eye, forward, upFor(forward)) * projection;
+        const XMMATRIX vp = XMMatrixLookToLH(eye, forward, up) * projection;
         XMStoreFloat4x4(&f.vp, vp);
         XMStoreFloat4x4(&f.invVP, XMMatrixInverse(nullptr, vp));
-        const float distance = XMVectorGetX(XMVector3Length(target - eye));
-        const float radius =
-            std::clamp(1.5f * std::max(aspect, 1.f) * distance * std::tan(fov * .5f), 4.f, 1024.f);
-        auto light = XMMatrixLookToLH(target + sun * (3.f * radius), -sun, upFor(sun)) *
-                     XMMatrixOrthographicLH(2 * radius, 2 * radius, .02f, 6 * radius);
+        float radius;
+        if (fixed) {
+            // Project onto XY in Layered and XZ in Space. Top Down's +Z
+            // screen-up hint lies in XZ. Its plane normal is still +Y.
+            const float incidence = std::abs(scene.dimension == Dimension::Layered ? XMVectorGetZ(forward)
+                                                                                   : XMVectorGetY(forward));
+            // Cover the half-diagonal, including the stretched vertical
+            // extent, with room for the PCF fade starting at 0.84.
+            radius = .6f * span * std::hypot(aspect, 1.f / incidence);
+        } else {
+            const float distance = XMVectorGetX(XMVector3Length(target - eye));
+            radius = std::clamp(1.5f * std::max(aspect, 1.f) * distance * std::tan(fov * .5f), 4.f, 1024.f);
+        }
+        const float reach = std::max(4.f, radius);
+        auto lightView = XMMatrixLookToLH(target + sun * (3.f * reach), -sun, upFor(sun));
+        if (fixed && shadows) {
+            // Keep the sun texels on the world as the orthographic camera pans.
+            const float texel = 2 * radius / sunMapSize(scene.style);
+            auto& origin = lightView.r[3];
+            origin = XMVectorSetX(origin, std::round(XMVectorGetX(origin) / texel) * texel);
+            origin = XMVectorSetY(origin, std::round(XMVectorGetY(origin) / texel) * texel);
+        }
+        const auto light = lightView * XMMatrixOrthographicLH(2 * radius, 2 * radius, .02f, 6 * reach);
         XMStoreFloat4x4(&f.lightVP, light);
         f.eyeExposure = {cam.position.x, cam.position.y, cam.position.z, env.exposure};
         XMStoreFloat4(&f.sunIntensity, sun);
@@ -943,7 +978,7 @@ struct Renderer::State : d3d::DeviceContext {
         prepare(scene, frame, group);
         const bool shadows = stats.shadowDraws != 0;
         if (shadows) {
-            const int n = cinema ? 3072 : (scene.style == Style::Realistic ? 2048 : 1024);
+            const int n = sunMapSize(scene.style);
             resize(shadow, n, n, depthFormat);
         } else {
             shadow = {};

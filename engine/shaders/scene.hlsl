@@ -6,6 +6,7 @@ cbuffer Frame : register(b0) {
     float4 projection; // _11, _22, _33, _43
     float4 sunlight, fog;
     float4 post; // bloom intensity, scene threshold, reserved, reserved
+    float4 cameraAxis; // world forward, w=1 for fixed orthographic 3D and 2.5D
     uint dimension, style, selected, flags;
 };
 static const uint Flat=0, Space=2, Pixel32=1, Cartoon=3, Realistic=4, Cinematic=5;
@@ -156,6 +157,9 @@ float3 fromDisplay(float3 c) {
     return lerp(c/12.92,pow(max((c+.055)/1.055,0),2.4),step(.04045,c));
 }
 bool filmic(){ return dimension!=Flat && style>=Realistic; }
+bool fixedView(){ return cameraAxis.w>0; }
+// Device Z is affine in eye-space Z for an orthographic lens.
+float axialDepth(float z){ return (z-projection.w)/projection.z; }
 // Unlit artwork and the editor backdrop specify output colors. Invert the
 // display curve so the single final transform preserves those colors.
 float3 displayLinearToScene(float3 y) {
@@ -220,7 +224,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     if(unlit || dimension==Flat) {
         outColor=filmic()?displayLinearToScene(base*eyeExposure.w)+emission:base+emission;
     } else {
-        float3 v=normalize(eyeExposure.xyz-i.wp);
+        float3 v=fixedView() ? -cameraAxis.xyz : normalize(eyeExposure.xyz-i.wp);
         float3 n=normalize(i.normal);
         if(maps&2) {
             float3 normalSample=readMap(mapNormal,i,1).xyz*2-1;
@@ -254,8 +258,10 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
         color+=emission+localContribution(int2(i.position.xy),i.wp,n,v,base,rough,metal);
         outColor=color;
     }
-    if(fog.w>0 && dimension!=Flat)
-        outColor=lerp(fog.rgb,outColor,exp(-fog.w*distance(eyeExposure.xyz,i.wp)));
+    if(fog.w>0 && dimension!=Flat) {
+        float path=fixedView() ? axialDepth(i.position.z) : distance(eyeExposure.xyz,i.wp);
+        outColor=lerp(fog.rgb,outColor,exp(-fog.w*path));
+    }
     Shaded s;
     s.color=float4(min(outColor,64000),alphaMode==2?texel.a:1);
     s.id=i.id;
@@ -275,8 +281,12 @@ float4 backdropPS(Fullscreen input):SV_Target {
     float3 bg=backgroundAmbient.rgb;
     bg=bg*(1.03+.16*ndc.y-.08*dot(ndc,ndc))+float3(.013,.01,.022)*(1-saturate(length(ndc)));
     if(!(flags&65))return float4(displayLinearToScene(fromDisplay(bg)),1);
-    float4 a=mul(float4(ndc,0,1),invVP), b=mul(float4(ndc,.9,1),invVP);
-    float3 origin=a.xyz/a.w, dir=normalize(b.xyz/b.w-origin);
+    float4 a=mul(float4(ndc,0,1),invVP);
+    float3 origin=a.xyz/a.w, dir=cameraAxis.xyz;
+    if(!fixedView()) {
+        float4 b=mul(float4(ndc,.9,1),invVP);
+        dir=normalize(b.xyz/b.w-origin);
+    }
     float3 background=flags&64u?min(skyBackground(dir),64000):displayLinearToScene(fromDisplay(bg));
     if(!(flags&1))return float4(background,1);
     bool ground=dimension==Space;
@@ -289,7 +299,10 @@ float4 backdropPS(Fullscreen input):SV_Target {
     float spacing=pow(10,floor(level));
     float grid=lerp(lattice(p,footprint,spacing),lattice(p,footprint,spacing*10),smoothstep(.04,.92,frac(level)));
     float2 axis=1-smoothstep(.42,1.44,abs(p)/footprint);
-    float fade=t<0?0:smoothstep(0,.33,abs(denom))*saturate(1-t/1900);
+    // A parallel grid has a fixed texel footprint. Only clip it at the
+    // near and far planes, even when the eye is far from the focus.
+    float fade=fixedView() ? ((t>=0 && t<=1/projection.z) ? 1 : 0)
+                           : (t<0?0:smoothstep(0,.33,abs(denom))*saturate(1-t/1900));
     float3 ink=bg+grid*float3(.15,.139,.145);
     ink=lerp(ink,ground?float3(.25,.46,.73):float3(.31,.67,.52),axis.x*.81);
     ink=lerp(ink,float3(.76,.31,.39),axis.y*.86);
@@ -309,12 +322,12 @@ uint objectAt(int2 p) { return sceneID.Load(int3(clampPixel(p),0)); }
 float3 colorAt(int2 p) { return sceneColor.Load(int3(clampPixel(p),0)).rgb; }
 float depthAt(int2 p) {
     float z=sceneDepth.Load(int3(clampPixel(p),0));
-    return projection.w/(z-projection.z);
+    return fixedView() ? axialDepth(z) : projection.w/(z-projection.z);
 }
 float3 viewPosition(int2 p) {
     float z=depthAt(p);
     float2 s=(p+.5)/resolution.xy*float2(2,-2)+float2(-1,1);
-    return float3(s/projection.xy,1)*z;
+    return fixedView() ? float3(s/projection.xy,z) : float3(s/projection.xy,1)*z;
 }
 // Estimate small-scale contact shading from depth. Reject discontinuities
 // when estimating the tangent plane and attenuate occlusion in world units.
@@ -324,7 +337,7 @@ float occlusion(int2 p) {
     float3 b=center-viewPosition(p-int2(0,1)),t=viewPosition(p+int2(0,1))-center;
     float3 n=cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t);
     n*=rsqrt(max(dot(n,n),1e-20));
-    float radius=clamp(resolution.y*projection.y*.17/center.z,2,47);
+    float radius=clamp(resolution.y*projection.y*.17/(fixedView()?1:center.z),2,47);
     float sum=0;
     // Rotate the sample spiral between adjacent pixels without frame-to-frame
     // jitter. This breaks up concentric bands on smooth shadow receivers.

@@ -5,14 +5,16 @@
 | Command | Output |
 | --- | --- |
 | `schema` | Command syntax, enum choices, required fields and defaults |
-| `new [2D\|2.5D\|3D]` | Empty version 1 scene with the selected camera. Defaults to 3D. |
+| `new [2D\|2.5D\|3D] [--view VIEW]` | Empty version 1 scene with the selected camera. Defaults to 3D. |
 | `validate FILE` | Validation status and counts |
 | `inspect FILE` | Counts and the fully populated scene under `scene` |
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
-| `render FILE --out IMAGE.png` | PNG frame and JSON renderer statistics |
-| `movie FILE --out MOVIE.mp4` | H.264 cinematic, with AAC when the scene has audio |
+| `render FILE --out IMAGE.png [--view VIEW]` | PNG frame and JSON renderer statistics |
+| `movie FILE --out MOVIE.mp4 [--view VIEW]` | H.264 cinematic, with AAC when the scene has audio |
+
+Read `schema.views` for the exact [camera view](cameras.md) names. `free` works in every dimension, `isometric` works in 2.5D and 3D, and `topDown` works in 3D. Omit the option to use the authored shot. Export overrides apply to the entire track in memory and preserve the timing of cuts. For a permanent change, patch `/camera/view` and any relevant `/keys/N/camera/view` properties, validate and save a new scene.
 
 Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
 

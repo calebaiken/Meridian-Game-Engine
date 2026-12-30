@@ -1,4 +1,5 @@
 #include "engine/files.hpp"
+#include "engine/camera.hpp"
 #include "engine/fields.hpp"
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
@@ -15,6 +16,7 @@
 #include "vendor/json.hpp"
 #include <charconv>
 #include <iostream>
+#include <optional>
 
 namespace {
 using namespace meridian;
@@ -24,14 +26,16 @@ constexpr unsigned maxTicks = 1'000'000;
 
 json usage() {
     return {"meridian-cli schema",
-            "meridian-cli new [2D|2.5D|3D] [--out new-file]",
+            "meridian-cli new [2D|2.5D|3D] [--view free|isometric|topDown] [--out new-file]",
             "meridian-cli validate scene-file",
             "meridian-cli inspect scene-file",
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
-            "meridian-cli render scene-file [--width W --height H --time seconds --warp] --out new.png",
-            "meridian-cli movie scene-file [--width W --height H --fps rate --warp] --out new.mp4"};
+            "meridian-cli render scene-file [--view free|isometric|topDown] "
+            "[--width W --height H --time seconds --warp] --out new.png",
+            "meridian-cli movie scene-file [--view free|isometric|topDown] "
+            "[--width W --height H --fps rate --warp] --out new.mp4"};
 }
 
 json schema() {
@@ -54,6 +58,9 @@ json schema() {
     auto bindings = json::array();
     for (auto binding : supportedBindings())
         bindings.push_back(string(binding));
+    auto views = json::array();
+    for (auto view : {CameraView::Free, CameraView::Isometric, CameraView::TopDown})
+        views.push_back(string(viewName(view)));
     json material = defaults.at("materials").at(0);
     json field = defaults.at("fields").at(0);
     json sprite = defaults.at("spriteClips").at(0);
@@ -72,6 +79,7 @@ json schema() {
         {"usage", usage()},
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
+        {"views", views},
         {"input",
          {{"bindings", bindings},
           {"responses", {"accelerate", "onPress", "onRelease"}},
@@ -190,39 +198,58 @@ template <class T> T number(const string& arg, T lo, T hi) {
         throw std::runtime_error("Invalid export parameter: " + arg);
     return v;
 }
+
+const string& optionValue(const std::vector<string>& args, size_t& i) {
+    if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+        throw std::runtime_error("Missing value for " + args[i]);
+    return args[++i];
+}
+
 json exportImage(const std::vector<string>& args) {
     const bool movie = args[0] == "movie";
-    if (args.size() < 4)
+    if (args.size() < 4 || args[1].empty() || args[1].starts_with("--"))
         throw std::runtime_error("An input scene and a new --out file are required");
     auto s = loadScene(args[1]);
-    int w = 1280, h = 720, fps = 24;
+    std::optional<int> width, height, rate;
+    std::optional<double> timestamp;
+    std::optional<CameraView> view;
     bool warp = false;
-    double time = 0;
     string output;
     for (size_t i = 2; i < args.size(); ++i) {
-        auto option = args[i];
+        const auto& option = args[i];
         if (option == "--warp") {
+            if (warp)
+                throw std::runtime_error("Repeated export option: --warp");
             warp = true;
             continue;
         }
-        if (++i >= args.size())
-            throw std::runtime_error("Missing value for " + option);
-        if (option == "--width")
-            w = number(args[i], 1, 8192);
-        else if (option == "--height")
-            h = number(args[i], 1, 8192);
-        else if (movie && option == "--fps")
-            fps = number(args[i], 1, 240);
-        else if (!movie && option == "--time") {
-            time = number(args[i], 0.0, 3600.0);
+        const auto& value = optionValue(args, i);
+        if (option == "--width" && !width)
+            width = number(value, 1, 8192);
+        else if (option == "--height" && !height)
+            height = number(value, 1, 8192);
+        else if (movie && option == "--fps" && !rate)
+            rate = number(value, 1, 240);
+        else if (!movie && option == "--time" && !timestamp) {
+            const double time = number(value, 0.0, 3600.0);
             if (float(time) > s.duration)
                 throw std::runtime_error("Time exceeds the sequence duration");
-            time = std::min(time, double(s.duration));
-        } else if (option == "--out" && output.empty())
-            output = args[i];
+            timestamp = std::min(time, double(s.duration));
+        } else if (option == "--view" && !view)
+            view = parseView(value);
+        else if (option == "--out" && output.empty())
+            output = value;
         else
-            throw std::runtime_error("Unsupported export option: " + option);
+            throw std::runtime_error("Unsupported or repeated export option: " + option);
     }
+    if (output.empty())
+        throw std::runtime_error("An input scene and a new --out file are required");
+    // Override every camera key before sampling. Preserve the original
+    // projection changes as cuts, including those between movie frames.
+    if (view)
+        overrideView(s, *view);
+    const int w = width.value_or(1280), h = height.value_or(720), fps = rate.value_or(24);
+    double time = timestamp.value_or(0.);
     if (w * h > 16777216)
         throw std::runtime_error("Export exceeds 16 megapixels");
     auto dest = localFile(output);
@@ -345,7 +372,21 @@ json run(std::vector<string> args) {
     if (command == "render" || command == "movie")
         return exportImage(args);
     string output, traceFile;
-    if (command == "step" && args.size() > 3) {
+    std::optional<CameraView> view;
+    if (command == "new") {
+        const size_t first = args.size() > 1 && !args[1].starts_with("--") ? 2 : 1;
+        for (size_t i = first; i < args.size(); ++i) {
+            const auto& option = args[i];
+            const auto& value = optionValue(args, i);
+            if (option == "--out" && output.empty())
+                output = value;
+            else if (option == "--view" && !view)
+                view = parseView(value);
+            else
+                throw std::runtime_error("Unknown or repeated new option: " + option);
+        }
+        args.resize(first);
+    } else if (command == "step" && args.size() > 3) {
         for (size_t i = 3; i < args.size(); i += 2) {
             const auto& option = args[i];
             if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
@@ -361,7 +402,7 @@ json run(std::vector<string> args) {
     } else if (args.size() >= 3 && args[args.size() - 2] == "--out") {
         output = args.back();
         args.resize(args.size() - 2);
-        if (output.empty() || (command != "new" && command != "step" && command != "patch"))
+        if (output.empty() || (command != "step" && command != "patch"))
             throw std::runtime_error("Use --out new-file only with new, patch or step");
     }
     if (command == "schema" && args.size() == 1)
@@ -388,6 +429,8 @@ json run(std::vector<string> args) {
                 throw std::runtime_error("Choose 2D, 2.5D or 3D");
         }
         s.camera = defaultCamera(s.dimension);
+        if (view)
+            overrideView(s, *view);
     } else if (command == "patch" && args.size() == 3) {
         s = patchScene(loadScene(args[1]), args[1], args[2]);
     } else if (command == "step" && args.size() == 3) {

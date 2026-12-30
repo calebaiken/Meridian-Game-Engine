@@ -240,6 +240,10 @@ class Studio {
     void sidebar(float w);
     void inspector();
     void settings();
+    void cameraViewMenu(float available, bool shelf);
+    void setCameraView(CameraView);
+    void cameraControls();
+    void resetCamera();
     void dynamics(Entity*);
     void setSky(const std::string& file);
     void rigControls(Entity&);

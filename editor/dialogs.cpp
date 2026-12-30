@@ -1,4 +1,5 @@
 #include "editor/controls.hpp"
+#include "engine/camera.hpp"
 #include <cctype>
 #include <numeric>
 namespace meridian {
@@ -33,6 +34,10 @@ void Studio::palette() {
         Rotate,
         Scale,
         Focus,
+        Perspective,
+        Isometric,
+        TopDown,
+        ResetCamera,
         Maximize,
         Grid,
         Snap,
@@ -61,6 +66,7 @@ void Studio::palette() {
         bool enabled = true;
     };
     const bool object = (selection || fieldSelection) && workspace != 2;
+    const bool camera = workspace != 2 || !selection;
     auto* sprite = workspace == 0 && chosen.size() == 1 ? find(scene, selection) : nullptr;
     const bool sheet = sprite && !sprite->locked && sprite->shape == Shape::Sprite;
     Entry commands[] = {
@@ -91,6 +97,11 @@ void Studio::palette() {
         {"Rotate tool", "E", Op::Rotate},
         {"Scale tool", "R", Op::Scale},
         {"Frame selection", "F", Op::Focus},
+        {"Perspective camera", "", Op::Perspective, camera && scene.dimension != Dimension::Flat},
+        {"Isometric camera", "", Op::Isometric,
+         camera && supportsView(scene.dimension, CameraView::Isometric)},
+        {"Top-down camera", "", Op::TopDown, camera && supportsView(scene.dimension, CameraView::TopDown)},
+        {"Reset camera", "", Op::ResetCamera, camera},
         {"Maximize or restore viewport", "F11", Op::Maximize},
         {"Toggle grid", "G", Op::Grid},
         {"Toggle snapping", "X", Op::Snap},
@@ -268,6 +279,18 @@ void Studio::palette() {
         break;
     case Op::Focus:
         focus();
+        break;
+    case Op::Perspective:
+        setCameraView(CameraView::Free);
+        break;
+    case Op::Isometric:
+        setCameraView(CameraView::Isometric);
+        break;
+    case Op::TopDown:
+        setCameraView(CameraView::TopDown);
+        break;
+    case Op::ResetCamera:
+        resetCamera();
         break;
     case Op::Maximize:
         wideView = !wideView;
@@ -526,10 +549,14 @@ void Studio::modals() {
     }
     if (modal("Keyboard & controls")) {
         section("Viewport");
-        note("Left click to pick. Right drag to orbit, middle drag to pan, wheel to zoom. In 2D either drag "
-             "pans.");
-        note("Q selects, W moves, E rotates and R scales. Drag the object to transform it. Hold Shift while "
-             "moving for vertical motion. Use F to frame the selection, G for grid and F11 for full view.");
+        note("Left click to pick. Middle drag pans and the wheel zooms. Right drag orbits in Perspective "
+             "and pans in 2D or a fixed view.");
+        note("Use the view menu beside Maximize or select Scene camera. Isometric works in 2.5D and 3D. "
+             "Top-down looks at the XZ ground in 3D. Perspective restores the orbit angle.");
+        note("Q selects, W moves, E rotates and R scales. Use F to frame the selection, G for grid and F11 "
+             "for full view.");
+        note("In a fixed view, drag on the XZ ground in 3D or along the XY layer in 2.5D. "
+             "Hold Shift to move along Y in Perspective or a fixed 3D view.");
         section("Editing");
         note("Ctrl + P opens commands. Ctrl + F searches the hierarchy. Ctrl + click toggles selection. "
              "Shift + click selects a range. Drag across empty space with Q to select centers.");
@@ -549,8 +576,9 @@ void Studio::modals() {
             note("Space also pauses or resumes when unassigned.");
         note("File > Input actions assigns buttons. Select a dynamic body and add an input response. "
              "While editing, the same keys keep their editor shortcuts.");
-        note("In Cinematic, select the camera or an object, set a pose and press K to store it. "
-             "Shift + K creates a cut. Space previews the sequence without action responses.");
+        note("In Cinematic, select Scene camera or an object. Press K to store the pose before scrubbing. "
+             "Shift + K creates a cut. Switching camera views between keys also creates a cut. "
+             "Space previews the sequence without action responses.");
         if (button("Done", -1, 1) || esc)
             close();
         I::EndPopup();

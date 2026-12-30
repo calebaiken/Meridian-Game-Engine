@@ -1,4 +1,5 @@
 #include "editor/controls.hpp"
+#include "engine/camera.hpp"
 #include <DirectXMath.h>
 #include <numbers>
 namespace meridian {
@@ -364,7 +365,12 @@ void Studio::screen() {
             return yes;
         };
         const char* modes[] = {"\uE7C9", "\uE759", "\uE7AD"};
-        const char* tips[] = {"Select  •  Q", "Move in view plane  •  W", "Rotate  •  E"};
+        const char* moveTip = "Move in the view plane  •  W";
+        if (activeView(scene.dimension, scene.camera) != CameraView::Free)
+            moveTip = scene.dimension == Dimension::Space
+                          ? "Move on the XZ ground  •  W   /   Shift for Y"
+                          : "Move on the XY layer  •  W   /   Z handle for depth";
+        const char* tips[] = {"Select  •  Q", moveTip, "Rotate  •  E"};
         for (int i = 0; i < 3; i++) {
             if (i)
                 I::SameLine(0, 3);
@@ -391,6 +397,10 @@ void Studio::screen() {
                 snap = !snap;
             snapOptions();
         }
+        if (scene.dimension != Dimension::Flat && w >= 450) {
+            I::SameLine(w - 178);
+            cameraViewMenu(126, true);
+        }
         I::SameLine(w - 44);
         if (vectorTool("##full", ToolGlyph::Frame,
                        wideView ? "Restore panels  •  F11" : "Maximize viewport  •  F11", wideView))
@@ -406,24 +416,36 @@ void Studio::screen() {
         auto& c = film ? motion.camera : scene.camera;
         auto mouse = io.MousePos, d = io.MouseDelta;
         float u = (mouse.x - origin.x) / rw, v = (mouse.y - origin.y) / rh;
-        bool flat = scene.dimension == Dimension::Flat;
+        const bool flat = scene.dimension == Dimension::Flat;
+        const auto view = activeView(scene.dimension, c);
+        const bool fixed = view != CameraView::Free;
+        const bool ortho = usesOrthographic(scene.dimension, c);
+        const auto eye = as(effectiveCamera(scene.dimension, c).position);
         auto offset = as(c.position) - as(c.target);
-        float distance = std::max(.001f, length(offset));
-        auto forward = -offset / distance;
-        if (length(forward) < .001f)
-            forward = XMVectorSet(0, 0, 1, 0);
-        auto vertical =
-            std::abs(XMVectorGetY(forward)) > .999f ? XMVectorSet(0, 0, 1, 0) : XMVectorSet(0, 1, 0, 0);
+        const float distance = std::max(.0001f, length(offset));
+        const auto forward = fixed ? as(fixedForward(scene.dimension, view)) : -offset / distance;
+        auto vertical = fixed                                     ? as(fixedUp(scene.dimension, view))
+                        : std::abs(XMVectorGetY(forward)) > .999f ? XMVectorSet(0, 0, 1, 0)
+                                                                  : XMVectorSet(0, 1, 0, 0);
         auto side = XMVector3Normalize(XMVector3Cross(vertical, forward));
         auto up = XMVector3Cross(forward, side);
-        float span = flat ? c.span : distance * 2 * std::tan(c.fov * rad * .5f);
-        auto delta = (side * d.x - up * d.y) * (span / rh);
+        const float span = ortho ? c.span : distance * 2 * std::tan(c.fov * rad * .5f);
+        // Move along the viewing ray until the delta lies in XZ (3D) or
+        // XY (layered). This preserves both the pixel displacement and height.
+        auto onGround = [&](FXMVECTOR screen) {
+            if (!fixed)
+                return XMVECTOR(screen);
+            if (scene.dimension == Dimension::Space)
+                return XMVectorSetY(screen - forward * (XMVectorGetY(screen) / XMVectorGetY(forward)), 0.f);
+            return XMVectorSetZ(screen - forward * (XMVectorGetZ(screen) / XMVectorGetZ(forward)), 0.f);
+        };
+        auto delta = onGround((side * d.x - up * d.y) * (span / rh));
         auto project = [&](Vec3 point, ImVec2& out) {
-            auto rel = as(point) - as(c.position);
+            auto rel = as(point) - eye;
             float depth = dot(rel, forward);
             if (depth < .025f || depth > 4000.f)
                 return false;
-            float units = span / rh * (flat ? 1 : depth / distance);
+            float units = span / rh * (ortho ? 1 : depth / distance);
             out = {origin.x + .5f * rw + dot(rel, side) / units, origin.y + .5f * rh - dot(rel, up) / units};
             return true;
         };
@@ -599,12 +621,12 @@ void Studio::screen() {
                     pivot[i] = float(sum[i] / editable);
         }
         if (editable && tool && project(pivot, pivotPixel)) {
-            auto rel = as(pivot) - as(c.position);
+            auto rel = as(pivot) - eye;
             float depth = dot(rel, forward);
-            units = span / rh * (flat ? 1 : depth / distance);
+            units = span / rh * (ortho ? 1 : depth / distance);
             float dx = dot(rel, side), dy = dot(rel, up);
             for (int i = 0; i < 3; ++i) {
-                float dz = flat ? 0 : v3(forward)[i] / depth;
+                float dz = ortho ? 0 : v3(forward)[i] / depth;
                 axes[i] = {v3(side)[i] - dx * dz, -v3(up)[i] + dy * dz};
             }
             auto p = pivotPixel;
@@ -618,11 +640,15 @@ void Studio::screen() {
             };
             constexpr int segments = 56;
             ImVec2 circles[3][segments + 1]{};
+            bool visibleRing[3]{};
             for (int i = 0; i < 3; ++i) {
                 if (tool == 2) {
                     if (flat && i != 2)
                         continue;
                     auto a = axes[(i + 1) % 3], b = axes[(i + 2) % 3];
+                    if (fixed && std::abs(a.x * b.y - a.y * b.x) < 1e-5f)
+                        continue;
+                    visibleRing[i] = true;
                     for (int j = 0; j <= segments; ++j) {
                         float theta = 2 * XM_PI * j / segments;
                         auto& q = circles[i][j];
@@ -650,7 +676,7 @@ void Studio::screen() {
                 auto col = ink((drag.mode ? drag.axis : hit) == i ? gold : colors[i]);
                 ImVec2 q;
                 if (tool == 2) {
-                    if (flat && i != 2)
+                    if (!visibleRing[i])
                         continue;
                     dl->AddPolyline(circles[i], segments + 1, ink(bg, .65f), 0, 4);
                     dl->AddPolyline(circles[i], segments + 1, col, 0, 2);
@@ -688,7 +714,7 @@ void Studio::screen() {
             selectField(fieldHit);
             beginTransform(moveField, -1, mouse);
             if (scene.dimension == Dimension::Space)
-                drag.units = span / rh * dot(as(drag.pivot) - as(c.position), forward) / distance;
+                drag.units = span / rh * (ortho ? 1 : dot(as(drag.pivot) - eye, forward) / distance);
         } else if (hover && I::IsMouseClicked(0) && !film && !drag.mode) {
             uint32_t picked = hit < 0 ? lightHit : selection;
             if (hit < 0 && !lightHit) {
@@ -718,8 +744,8 @@ void Studio::screen() {
                 if (tool && !toggle && selection && picked) {
                     beginTransform(tool, hit == 3 ? -1 : hit, mouse);
                     if (drag.mode) {
-                        auto depth = dot(as(drag.pivot) - as(c.position), forward);
-                        drag.units = span / rh * (flat ? 1 : std::max(.025f, depth) / distance);
+                        auto depth = dot(as(drag.pivot) - eye, forward);
+                        drag.units = span / rh * (ortho ? 1 : std::max(.025f, depth) / distance);
                         drag.side = v3(side);
                         drag.up = v3(up);
                         drag.center = pivotPixel;
@@ -740,15 +766,15 @@ void Studio::screen() {
         }
         if (hover && io.MouseWheel != 0 && !drag.mode && !active) {
             float factor = std::exp(-io.MouseWheel * .135f);
-            if (flat) {
+            if (ortho) {
                 c.span = std::clamp(c.span * factor, .01f, 10000.f);
                 factor = c.span / span;
             } else
                 factor = std::clamp(distance * factor, .08f, 3500.f) / distance;
             // Keep the point under the cursor on the target plane fixed.
-            auto anchor = (side * ((u - .5f) * rw) - up * ((v - .5f) * rh)) * (span / rh);
+            auto anchor = onGround((side * ((u - .5f) * rw) - up * ((v - .5f) * rh)) * (span / rh));
             auto target = v3(as(c.target) + anchor * (1 - factor));
-            if (placeCamera(c, target, v3(offset * (flat ? 1 : factor))) || (flat && c.span != span)) {
+            if (placeCamera(c, target, v3(offset * (ortho ? 1 : factor))) || (ortho && c.span != span)) {
                 repaint = true;
                 if (!film)
                     zoomChanged();
@@ -757,7 +783,7 @@ void Studio::screen() {
         if (active && !drag.mode && (d.x || d.y) && (I::IsMouseDragging(2, 0) || I::IsMouseDragging(1, 0))) {
             const Camera before = c;
             bool moved;
-            if (I::IsMouseDragging(2, 0) || flat) {
+            if (I::IsMouseDragging(2, 0) || ortho) {
                 moved = placeCamera(c, v3(as(c.target) - delta), v3(offset));
             } else {
                 auto v0 = v3(offset);
@@ -815,7 +841,7 @@ void Studio::screen() {
                     const bool spatial = scene.dimension == Dimension::Space;
                     bool valid = true;
                     if (spatial)
-                        move = v3((side * dx - up * dy) * drag.units);
+                        move = v3(onGround((side * dx - up * dy) * drag.units));
                     else {
                         // Intersect both pixel rays with z = camera.target.z. Working
                         // relative to the target keeps precision near world limits.
@@ -823,7 +849,7 @@ void Studio::screen() {
                             const auto offset = (side * (pixel.x - origin.x - .5f * rw) -
                                                  up * (pixel.y - origin.y - .5f * rh)) *
                                                 (span / rh);
-                            const auto ray = flat ? forward : forward + offset / distance;
+                            const auto ray = ortho ? forward : forward + offset / distance;
                             const float z = XMVectorGetZ(ray);
                             if (std::abs(z) < 1e-5f)
                                 return false;
@@ -856,10 +882,10 @@ void Studio::screen() {
                 } else if (drag.mode == 1) {
                     if (axis >= 0)
                         move[axis] = along * drag.units;
-                    else if (!flat && io.KeyShift)
+                    else if (!flat && io.KeyShift && (!fixed || scene.dimension == Dimension::Space))
                         move.y = -dy * drag.units;
                     else
-                        move = v3((as(drag.side) * dx - as(drag.up) * dy) * drag.units);
+                        move = v3(onGround((as(drag.side) * dx - as(drag.up) * dy) * drag.units));
                     if (snap != io.KeyCtrl)
                         for (int i = 0; i < 3; ++i)
                             if (move[i] != 0)
@@ -898,8 +924,8 @@ void Studio::screen() {
             viewMoved = false;
         }
         if (!film && rh > 160) {
-            auto text = flat ? "Right drag to pan    /    Wheel to zoom"
-                             : "Right drag to orbit    /    Middle drag to pan    /    Wheel to zoom";
+            auto text = ortho ? "Right drag to pan    /    Wheel to zoom"
+                              : "Right drag to orbit    /    Middle drag to pan    /    Wheel to zoom";
             I::PushFont(ui, 17);
             if (I::CalcTextSize(text).x < rw - 36)
                 overlay({origin.x + 15, end.y - 28}, cream, text);
@@ -998,10 +1024,18 @@ void Studio::timeline() {
     }
     auto x = [&](double t) { return start + float(std::clamp(t / scene.duration, 0., 1.)) * len; };
     track([&](auto& keys) {
+        CameraView previous{};
+        bool first = true;
         for (auto& key : keys) {
             float a = x(key.time);
+            bool cut = key.cut;
+            if constexpr (requires { key.camera; }) {
+                cut |= !first && previous != key.camera.view;
+                previous = key.camera.view;
+                first = false;
+            }
             dl->AddQuadFilled({a, p.y + 27}, {a + 6, p.y + 34}, {a, p.y + 41}, {a - 6, p.y + 34},
-                              ink(key.cut ? rose : gold));
+                              ink(cut ? rose : gold));
         }
     });
     for (auto& clip : scene.audio) {

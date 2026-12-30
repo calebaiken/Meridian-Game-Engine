@@ -10,7 +10,7 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ### Author a scene
 
-1. Choose **File > New scene** to set the name, dimension and style. You can also change the two drop-downs above the viewport later. A dimension change resets the working camera and preserves the entities and keys.
+1. Choose **File > New scene** to set the name, dimension and style. Use the camera menu next to the maximize button for [Perspective, Isometric or Top-down](docs/cameras.md). Changing dimensions keeps entities and keys. It resets the free camera and retains named views for compatible dimensions.
 2. Add a primitive or use **Import asset**. You can also drop files into the window. Use self-contained `.glb` files with triangle meshes and embedded textures. [Skeletal, node and morph animation](docs/rigging.md) share the native preview and export path. For sprite cards use PNG with transparency, JPEG or BMP. Choose **New clip** in the sprite inspector to [animate cells from a sheet](docs/sprites.md), adjust frame durations and preview playback. In 2D, **Layer order** moves one or more sprites through the hierarchy. Locked rows stay in place.
 3. Select an object by clicking it or its hierarchy entry. Select additional objects with Ctrl or Shift. The [workbench guide](docs/workbench.md) covers group transforms, visibility, locking, search and the command palette. The inspector controls the transform, surface and body. Drag numeric fields, or Ctrl + click a number to type. XYZ triples use metres for positions and full dimensions, degrees for rotation and seconds for time. Sphere and cylinder segments range from 6 to 128. Imported meshes retain their supplied topology.
 4. Select **Scene camera** to edit the lens, background, render scale and sun. In **Physics**, adjust the world and the selected body's collider. **Simulate** advances a disposable copy. Stop to return to the authored state.
@@ -18,9 +18,9 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 | Action | Controls |
 | --- | --- |
-| Orbit, pan, zoom | Right drag, middle drag, wheel. Both drag buttons pan in 2D. |
+| Orbit, pan, zoom | Right drag, middle drag, wheel. Both drag buttons pan in 2D, Isometric and Top-down. |
 | Select, move, rotate, scale | Q / W / E / R, then left drag the object. W also exposes axis handles. |
-| Constrain vertical movement | Shift while moving, or drag the Y handle |
+| Change height in 3D | Hold Shift while moving, or drag the Y handle when visible |
 | Frame, grid, maximize | F / G / F11 |
 | Duplicate, remove, undo, redo | Ctrl + D / Delete / Ctrl + Z / Ctrl + Y |
 | Simulate, pause, step | F5 / F6 / F7 while paused. Unbound Space also pauses. |
@@ -29,13 +29,13 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-[Version 0.5.0](docs/release-0.5.0.md) adds input bindings, body responses and deterministic replay to all three dimensions. Open **File > Input actions…** to start. See [the action editor](docs/actions.md) and [scripted input](docs/input-trace.md).
+[Version 0.6.0](docs/release-0.6.0.md) adds [fixed camera views](docs/cameras.md) in the editor, player, still renders and movies. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
 
 | Dimension | Camera | Physics |
 | --- | --- | --- |
 | 2D | Orthographic, XY grid, unlit color | XY boxes and disks |
-| 2.5D | Perspective with depth and XY grid | XY motion, visual depth preserved |
-| 3D | Perspective, XZ grid | XYZ boxes and spheres |
+| 2.5D | Perspective or Isometric, XY grid | XY motion, visual depth preserved |
+| 3D | Perspective, Isometric or Top-down, XZ grid | XYZ boxes and spheres |
 
 The default view looks toward positive Z with Y up. Camera motion and object animation are independent of physics. In the two planar modes, collision ignores the depth offset between layers.
 

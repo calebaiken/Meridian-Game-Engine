@@ -1,6 +1,7 @@
 #include "editor/controls.hpp"
 #include "engine/files.hpp"
 #include "engine/assets.hpp"
+#include "engine/camera.hpp"
 #include "engine/fields.hpp"
 #include "engine/responses.hpp"
 #include "rig-fixtures.hpp"
@@ -1433,6 +1434,224 @@ struct StudioChecks {
         fs::remove(project);
         s.loaded(Scene{}, {});
     }
+    void cameraChecks() {
+        auto& io = ImGui::GetIO();
+        const auto flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        io.DisplaySize = {1422, 853};
+        Scene source;
+        source.name = "Camera alignment";
+        source.style = Style::Realistic;
+        source.camera = defaultCamera(source.dimension);
+        auto probe = [&](Shape shape, const char* name, Vec3 center, Vec3 size, Vec3 color) {
+            auto& e = source.entities.emplace_back();
+            e.id = uint32_t(source.entities.size());
+            e.shape = shape;
+            e.name = name;
+            e.position = center;
+            e.size = size;
+            e.color = color;
+        };
+        probe(Shape::Box, "Box", {-2.2f, .6f, -1}, {1.8f, 1.2f, 1.8f}, {.81f, .33f, .41f});
+        probe(Shape::Cylinder, "Cylinder", {0, 1.1f, 2}, {1.4f, 2.2f, 1.4f}, {.96f, .7f, .28f});
+        probe(Shape::Sphere, "Sphere", {2, .8f, -.8f}, {1.6f, 1.6f, 1.6f}, {.31f, .69f, .66f});
+        const auto original = serializeScene(source);
+        s.loaded(source, {});
+        frame();
+        frame();
+        auto inspectorTop = [&] {
+            io.AddMousePosEvent(io.DisplaySize.x - 105, 318);
+            frame();
+            io.AddMouseWheelEvent(0, 60);
+            frame();
+            frame();
+            io.AddMousePosEvent(180, 380);
+            frame();
+        };
+        inspectorTop();
+        auto palette = [&](const char* name) {
+            chord(ImGuiKey_P);
+            frame();
+            io.AddInputCharactersUTF8(name);
+            frame();
+            key(ImGuiKey_Enter);
+            frame();
+        };
+        auto popup = []() {
+            return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        };
+        click(988, 132);
+        frame();
+        require(popup(), "The viewport shelf opens the camera view menu");
+        capture(L"camera-menu.png");
+        key(ImGuiKey_DownArrow);
+        key(ImGuiKey_Enter);
+        frame();
+        require(!popup() && s.scene.camera.view == CameraView::Isometric && s.history.size() == 1 &&
+                    s.scene.camera.target == source.camera.target,
+                "Keyboard choice switches to Isometric in one edit");
+        io.AddMousePosEvent(180, 380);
+        frame();
+        capture(L"camera-isometric.png");
+        const auto before = s.scene.camera;
+        drag(1186, 302, 1226, 302);
+        const auto& after = s.scene.camera;
+        require(s.history.size() == 2 && after.target.x > before.target.x &&
+                    std::abs((after.position.x - before.position.x) - (after.target.x - before.target.x)) <
+                        1e-5f &&
+                    after.position.y == before.position.y && after.position.z == before.position.z,
+                "Moving the fixed target translates the stored perspective eye");
+        s.undo(false);
+        modifier(ImGuiMod_Ctrl, true);
+        click(1290, 240);
+        modifier(ImGuiMod_Ctrl, false);
+        io.AddInputCharactersUTF8("7.25");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        require(s.scene.camera.span == 7.25f && s.scene.camera.fov == before.fov && s.history.size() == 2,
+                "Orthographic span is independent of field of view");
+        palette("top down camera");
+        require(s.scene.camera.view == CameraView::TopDown && s.scene.camera.span == 7.25f &&
+                    s.history.size() == 3,
+                "A palette change between fixed views keeps the span");
+        io.DisplaySize = {904, 572};
+        frame();
+        frame();
+        inspectorTop();
+        capture(L"camera-top.png");
+        click(846, 203);
+        require(s.scene.camera.view == CameraView::Free && serializeScene(s.scene) == original &&
+                    s.history.size() == 4,
+                "Compact Reset restores the default perspective camera");
+        s.undo(false);
+        require(s.scene.camera.view == CameraView::TopDown && s.scene.camera.span == 7.25f,
+                "Undo recovers the previous orthographic pose");
+        s.setCameraView(CameraView::Free);
+        const auto& returned = s.scene.camera;
+        const auto distance = std::hypot(returned.position.x, returned.position.y, returned.position.z);
+        require(returned.view == CameraView::Free && returned.target == source.camera.target &&
+                    std::abs(2 * distance * std::tan(returned.fov * std::acos(-1.) / 360) - 7.25) < 1e-5,
+                "Perspective adapts the orbit radius to a changed orthographic span");
+        s.undo(false);
+        s.undo(false);
+        s.undo(false);
+        s.undo(false);
+        require(!s.dirty && serializeScene(s.scene) == original, "Undo restores the authored camera exactly");
+
+        io.DisplaySize = {1422, 853};
+        s.switchWorkspace(2);
+        s.seek(.25);
+        s.key(false);
+        s.seek(1.);
+        frame();
+        const auto authored = serializeScene(s.scene);
+        const auto edits = s.history.size();
+        palette("isometric camera");
+        require(s.motion.camera.view == CameraView::Isometric && serializeScene(s.scene) == authored &&
+                    s.history.size() == edits,
+                "A cinematic camera view is a pose draft before K");
+        key(ImGuiKey_K);
+        frame();
+        require(s.scene.keys.size() == 2 && s.scene.keys[1].camera.view == CameraView::Isometric &&
+                    sampleCamera(s.scene, std::nextafter(1., 0.)).view == CameraView::Free &&
+                    sampleCamera(s.scene, 1.).view == CameraView::Isometric &&
+                    s.scene.camera.view == CameraView::Free && s.history.size() == edits + 1,
+                "Camera keys cut to a different view exactly at the incoming time");
+        s.undo(false);
+        require(serializeScene(s.scene) == authored, "Camera key undo leaves the base and first pose intact");
+
+        source.dimension = Dimension::Layered;
+        source.camera = defaultCamera(source.dimension);
+        // Reorient the same three probes onto XY, with their bases at Z = 0.
+        auto layered = [](Vec3 v) { return Vec3{v.z, -v.x, -v.y}; };
+        for (auto& probeEntity : source.entities) {
+            probeEntity.position = layered(probeEntity.position);
+            probeEntity.rotation.x = -90;
+        }
+        source.environment.sun = layered(source.environment.sun);
+        s.loaded(source, {});
+        frame();
+        frame();
+        inspectorTop();
+        click(1210, 203);
+        require(popup(), "The inspector exposes the camera view list");
+        key(ImGuiKey_DownArrow);
+        key(ImGuiKey_Enter);
+        frame();
+        require(s.scene.camera.view == CameraView::Isometric && s.history.size() == 1,
+                "2.5D supports an isometric view over the XY layers");
+        io.AddMousePosEvent(180, 380);
+        frame();
+        capture(L"camera-layered.png");
+        palette("top down camera");
+        require(popup() && s.history.size() == 1, "2.5D omits the edge-on Top-down command");
+        key(ImGuiKey_Escape);
+        frame();
+        palette("perspective camera");
+        require(!popup() && s.scene.camera.view == CameraView::Free, "Perspective restores the free view");
+        source.dimension = Dimension::Flat;
+        source.camera = defaultCamera(source.dimension);
+        s.loaded(source, {});
+        frame();
+        frame();
+        palette("isometric camera");
+        require(popup() && !s.dirty && s.history.empty(), "Flat 2D keeps its original camera");
+        key(ImGuiKey_Escape);
+        frame();
+        source.dimension = Dimension::Space;
+        source.camera = defaultCamera(source.dimension);
+        source.camera.position = {0, 4, -2};
+        s.loaded(source, {});
+        frame();
+        inspectorTop();
+        modifier(ImGuiMod_Ctrl, true);
+        click(1368, 302);
+        modifier(ImGuiMod_Ctrl, false);
+        io.AddInputCharactersUTF8("0");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        require(s.status.find("Look at") != std::string::npos && !s.dirty && s.history.empty() &&
+                    serializeScene(s.scene) == serializeScene(source),
+                "Reject a directionless perspective edit without making the document unsavable");
+
+        for (float x : {.002f, 8000.f, 80000.f}) {
+            source.camera.target = {0, 2, -4};
+            source.camera.position = {x, 2, -4};
+            s.loaded(source, {});
+            s.setCameraView(CameraView::Isometric);
+            const float span = s.scene.camera.span;
+            s.setCameraView(CameraView::Isometric);
+            s.setCameraView(CameraView::Free);
+            require(span >= .01f && span <= 10000 && s.scene.camera.position == source.camera.position &&
+                        s.scene.camera.target == source.camera.target && s.history.size() == 2,
+                    "An unchanged fixed span preserves a short, long or clipped orbit exactly");
+        }
+        source.dimension = Dimension::Layered;
+        source.camera.view = CameraView::TopDown;
+        source.camera.target = {1, -2, 3};
+        source.camera.position = {1, -1.9995f, 3};
+        s.loaded(source, {});
+        const auto dormant = serializeScene(source);
+        s.setCameraView(CameraView::TopDown);
+        require(!s.dirty && s.history.empty(), "An unsupported command leaves the dormant pose untouched");
+        s.setCameraView(CameraView::Free);
+        const auto fallback = defaultCamera(source.dimension);
+        const auto& free = s.scene.camera;
+        require(free.view == CameraView::Free && validCameraDirection(free) &&
+                    free.target == source.camera.target &&
+                    free.position == Vec3{free.target.x + fallback.position.x,
+                                          free.target.y + fallback.position.y,
+                                          free.target.z + fallback.position.z} &&
+                    s.history.size() == 1,
+                "A dormant vertical eye recovers the default perspective orbit around the current target");
+        s.undo(false);
+        require(!s.dirty && serializeScene(s.scene) == dormant, "Undo restores the exact dormant camera");
+        s.loaded({}, {});
+        io.ConfigFlags = flags;
+    }
+
     void inputChecks() {
         auto& io = ImGui::GetIO();
         const auto flags = io.ConfigFlags;
@@ -2118,6 +2337,7 @@ struct StudioChecks {
         spriteChecks();
         projectChecks();
         inputChecks();
+        cameraChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

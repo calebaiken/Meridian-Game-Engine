@@ -1,4 +1,5 @@
 #include "engine/d3d11/lights.hpp"
+#include "engine/camera.hpp"
 #include <algorithm>
 #include <cmath>
 
@@ -73,6 +74,7 @@ void LightGrid::prepare(const DeviceContext& ctx, const Scene& scene, const XMFL
     size_t count = 0;
     if (scene.dimension != Dimension::Flat) {
         const auto view = XMLoadFloat4x4(&vp);
+        const auto eye = point(effectiveCamera(scene.dimension, scene.camera).position);
         for (const Entity& e : scene.entities) {
             if (!e.enabled || e.light.kind == LightKind::Off || e.light.intensity <= 0)
                 continue;
@@ -83,7 +85,7 @@ void LightGrid::prepare(const DeviceContext& ctx, const Scene& scene, const XMFL
             }
             if (count == active.size())
                 throw std::runtime_error("A view supports up to 128 local lights.");
-            const auto delta = point(scene.camera.position) - point(e.position);
+            const auto delta = eye - point(e.position);
             active[count++] = {&e, bounds, XMVectorGetX(XMVector3LengthSq(delta))};
         }
     }

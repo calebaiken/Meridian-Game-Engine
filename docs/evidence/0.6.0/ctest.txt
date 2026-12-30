@@ -1,0 +1,60 @@
+Meridian 0.6.0 | Windows x64 Release | 2026-12-30 04:09 UTC
+ctest --test-dir build -C Release --output-on-failure -V
+Summary lines only. No skips.
+
+ 1/53 Test  #1: scene ............................   Passed    2.15 sec
+ 2/53 Test  #2: physics ..........................   Passed    0.35 sec
+ 3/53 Test  #3: fields ...........................   Passed    0.08 sec
+ 4/53 Test  #4: qa-fields ........................   Passed    0.09 sec
+ 5/53 Test  #5: sprites ..........................   Passed    0.17 sec
+ 6/53 Test  #6: qa-sprites .......................   Passed    1.50 sec
+ 7/53 Test  #7: runtime ..........................   Passed    0.07 sec
+ 8/53 Test  #8: media ............................   Passed    0.37 sec
+ 9/53 Test  #9: render ...........................   Passed    0.92 sec
+10/53 Test #10: materials ........................   Passed    1.06 sec
+11/53 Test #11: rig ..............................   Passed    0.89 sec
+12/53 Test #12: rig-render .......................   Passed    0.94 sec
+13/53 Test #13: cinematic ........................   Passed    1.19 sec
+14/53 Test #14: editor ...........................   Passed    5.28 sec
+15/53 Test #15: layers ...........................   Passed    0.32 sec
+16/53 Test #16: qa-workbench .....................   Passed    6.42 sec
+17/53 Test #17: qa-dynamics ......................   Passed    0.08 sec
+18/53 Test #18: qa-sensors .......................   Passed    0.24 sec
+19/53 Test #19: qa-rigging .......................   Passed    1.24 sec
+20/53 Test #20: lighting .........................   Passed    0.55 sec
+21/53 Test #21: radiance .........................   Passed    0.31 sec
+22/53 Test #22: qa-radiance ......................   Passed    0.43 sec
+23/53 Test #23: prefilter ........................   Passed    2.79 sec
+24/53 Test #24: qa-prefilter .....................   Passed    1.52 sec
+25/53 Test #25: qa-rotation ......................   Passed    0.09 sec
+26/53 Test #26: qa-sky ...........................   Passed    5.10 sec
+27/53 Test #27: qa-lights ........................   Passed    1.89 sec
+28/53 Test #28: qa-bloom .........................   Passed    1.04 sec
+29/53 Test #29: shading ..........................   Passed    0.90 sec
+30/53 Test #30: qa-shading .......................   Passed    1.14 sec
+31/53 Test #31: playback .........................   Passed    0.16 sec
+32/53 Test #32: qa-playback ......................   Passed    0.11 sec
+33/53 Test #33: package ..........................   Passed    2.53 sec
+34/53 Test #34: qa-package .......................   Passed    7.56 sec
+35/53 Test #35: qa-transport .....................   Passed    0.15 sec
+36/53 Test #36: input-map ........................   Passed    0.14 sec
+37/53 Test #37: qa-input-map .....................   Passed    0.36 sec
+38/53 Test #38: qa-button-devices ................   Passed    0.35 sec
+39/53 Test #39: responses ........................   Passed    0.12 sec
+40/53 Test #40: qa-responses .....................   Passed    0.11 sec
+41/53 Test #41: input-trace ......................   Passed    0.29 sec
+42/53 Test #42: qa-input-trace ...................   Passed    0.26 sec
+43/53 Test #43: camera ...........................   Passed    0.04 sec
+44/53 Test #44: qa-camera ........................   Passed    0.04 sec
+45/53 Test #45: camera-render ....................   Passed    1.75 sec
+46/53 Test #46: qa-camera-render .................   Passed    1.17 sec
+47/53 Test #47: qa-camera-editor .................   Passed    5.47 sec
+48/53 Test #48: cli ..............................   Passed   11.04 sec
+49/53 Test #49: player ...........................   Passed    6.57 sec
+50/53 Test #50: actions ..........................   Passed    5.75 sec
+51/53 Test #51: camera-cli .......................   Passed   24.04 sec
+52/53 Test #52: qa-player-window .................   Passed    1.39 sec
+53/53 Test #53: qa-dynamics-accuracy .............   Passed    0.04 sec
+
+100% tests passed, 0 tests failed out of 53
+Total Test time (real) = 114.81 sec

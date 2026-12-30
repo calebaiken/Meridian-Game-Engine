@@ -35,11 +35,13 @@ The following PowerShell commands assume you are in the installed folder. Supply
 
 ```powershell
 .\MeridianPlayer.exe C:\Work\camera.meridian --mode sequence --time 1.25 --paused
+.\MeridianPlayer.exe C:\Work\camera.meridian --view topDown --ticks 0 --snapshot C:\Work\overhead.png
 .\MeridianPlayer.exe C:\Work\physics.meridian --ticks 120 --width 960 --height 540 --mute
 .\MeridianPlayer.exe C:\Work\physics.meridian --ticks 120 --snapshot C:\Work\tick120.png --warp
 ```
 
 - Use `--ticks` for 0 through 1,000,000 simulation ticks or `--time` for a sequence position in seconds up to its duration. A restart always returns to zero.
+- Omit `--view` for the saved camera. Use `--view isometric` in 2.5D or 3D and `--view topDown` in 3D for [orthographic framing](cameras.md). Use `--view free` to follow the stored orbit. A launch override applies for the entire run, including camera keys. The original project stays unchanged.
 - For a reproducible simulation snapshot, add `--input changes.json` to `--ticks N --snapshot NEW.png`. The [trace](input-trace.md) lists ordered changes to named actions. This mode does not poll physical hardware.
 - The requested size defaults to 1280 × 720. Each dimension may be 1 through 8192 with at most 16,777,216 pixels combined. Use `--fullscreen` for interactive presentation. Hardware is preferred with software fallback. Pass `--warp` to select the Windows software rasterizer.
 - A snapshot writes a new PNG with no window, sound or editor overlays. An existing file, a render warning or an incompatible option such as `--paused` or `--fullscreen` fails the request. Wait for the process to exit and check its status before reading the frame. A GUI executable can return control to an interactive shell before the process exits.
