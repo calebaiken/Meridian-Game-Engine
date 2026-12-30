@@ -1,0 +1,750 @@
+{
+  "version": "0.13.0",
+  "devices": {
+    "amd": {
+      "depths_m": [
+        2,
+        3,
+        6
+      ],
+      "pupil_mm": 140,
+      "fov_deg": 25,
+      "fps": 16,
+      "modulation": {
+        "sharp": [
+          0.52136,
+          0.52136,
+          0.52136
+        ],
+        "near": [
+          0.52116,
+          0.00635,
+          0.00053
+        ],
+        "middle": [
+          0.0062,
+          0.52183,
+          0.00625
+        ],
+        "far": [
+          0.0006,
+          0.00635,
+          0.52116
+        ]
+      },
+      "point_spread": [
+        {
+          "depth_m": 2,
+          "expected_px": 18.945,
+          "inferred_xy_px": [
+            18.729,
+            18.729
+          ],
+          "linear_flux": 15.982
+        },
+        {
+          "depth_m": 3,
+          "expected_px": 0.0,
+          "inferred_xy_px": [
+            0.0,
+            0.0
+          ],
+          "linear_flux": 16.0
+        },
+        {
+          "depth_m": 6,
+          "expected_px": 18.945,
+          "inferred_xy_px": [
+            18.729,
+            18.729
+          ],
+          "linear_flux": 15.982
+        }
+      ],
+      "decoded_modulation": [
+        [
+          0.521,
+          0.00312,
+          0.00501
+        ],
+        [
+          0.52141,
+          0.00312,
+          0.00484
+        ],
+        [
+          0.52141,
+          0.00312,
+          0.00484
+        ],
+        [
+          0.47726,
+          0.00882,
+          0.00537
+        ],
+        [
+          0.18978,
+          0.10591,
+          0.01006
+        ],
+        [
+          0.0386,
+          0.36701,
+          0.01323
+        ],
+        [
+          0.00448,
+          0.50327,
+          0.01064
+        ],
+        [
+          0.00062,
+          0.5205,
+          0.0074
+        ],
+        [
+          0.00056,
+          0.5205,
+          0.00741
+        ],
+        [
+          0.01054,
+          0.44833,
+          0.01707
+        ],
+        [
+          0.01312,
+          0.13237,
+          0.15504
+        ],
+        [
+          0.00955,
+          0.02746,
+          0.41864
+        ],
+        [
+          0.0064,
+          0.00399,
+          0.5101
+        ],
+        [
+          0.00401,
+          0.00087,
+          0.5219
+        ],
+        [
+          0.00416,
+          0.00087,
+          0.52178
+        ],
+        [
+          0.00416,
+          0.00087,
+          0.52178
+        ]
+      ],
+      "adapter": "AMD Radeon(TM) Graphics",
+      "software": false,
+      "hashes": {
+        "sharp": "4ab47ec440ee03f77fcb5a049c899802c25d2d5b880ec8f33210e254a8ebc047",
+        "near": "f8bea88a54ca0a37960859262424998e384d99ce7c9517387bc8b17915b83580",
+        "preview": "e459e57608534e4f591c57020e07dfe40619543cd15c837657a8ffb9529aca6e",
+        "far": "26c140bf5ccd0e54a09511eb0d09228901e2d8a61866f0e1c794a44eaefdbd3c",
+        "points": "b4dc9669116a787d37304205c4c1cbae97848c42a2e9d58b67b221f481f92ed7",
+        "ortho-sharp": "bd8ca4ed8dc56325d69572ae2d2ce394d66ce38ba6f77a858c1239619232b15c",
+        "ortho-open": "bd8ca4ed8dc56325d69572ae2d2ce394d66ce38ba6f77a858c1239619232b15c",
+        "rack": "4682a0859fbc06d7fd2e2d8d35179d5ec344b53d81b371a9b63fc76fafdd2f3f"
+      }
+    },
+    "warp": {
+      "depths_m": [
+        2,
+        3,
+        6
+      ],
+      "pupil_mm": 140,
+      "fov_deg": 25,
+      "fps": 16,
+      "modulation": {
+        "sharp": [
+          0.52136,
+          0.52136,
+          0.52136
+        ],
+        "near": [
+          0.52116,
+          0.00635,
+          0.00052
+        ],
+        "middle": [
+          0.0062,
+          0.52183,
+          0.00625
+        ],
+        "far": [
+          0.00058,
+          0.00635,
+          0.52116
+        ]
+      },
+      "point_spread": [
+        {
+          "depth_m": 2,
+          "expected_px": 18.945,
+          "inferred_xy_px": [
+            18.729,
+            18.729
+          ],
+          "linear_flux": 15.982
+        },
+        {
+          "depth_m": 3,
+          "expected_px": 0.0,
+          "inferred_xy_px": [
+            0.0,
+            0.0
+          ],
+          "linear_flux": 16.0
+        },
+        {
+          "depth_m": 6,
+          "expected_px": 18.945,
+          "inferred_xy_px": [
+            18.729,
+            18.729
+          ],
+          "linear_flux": 15.982
+        }
+      ],
+      "decoded_modulation": [
+        [
+          0.52069,
+          0.00286,
+          0.00541
+        ],
+        [
+          0.52088,
+          0.00285,
+          0.00525
+        ],
+        [
+          0.52088,
+          0.00285,
+          0.00525
+        ],
+        [
+          0.4774,
+          0.00862,
+          0.00687
+        ],
+        [
+          0.18988,
+          0.10783,
+          0.01086
+        ],
+        [
+          0.03857,
+          0.36668,
+          0.01476
+        ],
+        [
+          0.00478,
+          0.5015,
+          0.01077
+        ],
+        [
+          0.00059,
+          0.5205,
+          0.00765
+        ],
+        [
+          0.00063,
+          0.5205,
+          0.00737
+        ],
+        [
+          0.00911,
+          0.44872,
+          0.01609
+        ],
+        [
+          0.01135,
+          0.13371,
+          0.15722
+        ],
+        [
+          0.01001,
+          0.02791,
+          0.41846
+        ],
+        [
+          0.00694,
+          0.00447,
+          0.50883
+        ],
+        [
+          0.00511,
+          0.00151,
+          0.52166
+        ],
+        [
+          0.00522,
+          0.00149,
+          0.52144
+        ],
+        [
+          0.00522,
+          0.00149,
+          0.52144
+        ]
+      ],
+      "adapter": "Microsoft Basic Render Driver",
+      "software": true,
+      "hashes": {
+        "sharp": "4d974270a7a15840a03834818ccd15c752f71adb728da5dd45c0c6ccdc3bfc96",
+        "near": "2855d966c21e95ba4f2a0845ba9bc704c327d9b523bcd19c1d8d77f5fc1c557e",
+        "preview": "aefb949b34aacd6a8a45f040589365c4b9c43b6cc25f620246c8bfb098d80cee",
+        "far": "1622a6794998f8addea99eb6cb8569fbd9af67215f673c7c755758dfacc4949a",
+        "points": "b4dc9669116a787d37304205c4c1cbae97848c42a2e9d58b67b221f481f92ed7",
+        "ortho-sharp": "43a301b3011698ec899f5051169e0514594571a3eca7ffe24c4cbad993a2d1d0",
+        "ortho-open": "43a301b3011698ec899f5051169e0514594571a3eca7ffe24c4cbad993a2d1d0",
+        "rack": "be75b08d722b240b68e257c11d664e4163d910fe04dde56573091ed47e282d6b"
+      }
+    },
+    "lavapipe": {
+      "depths_m": [
+        2,
+        3,
+        6
+      ],
+      "pupil_mm": 140,
+      "fov_deg": 25,
+      "fps": 16,
+      "modulation": {
+        "sharp": [
+          0.52136,
+          0.52136,
+          0.52136
+        ],
+        "near": [
+          0.52116,
+          0.00635,
+          0.00051
+        ],
+        "middle": [
+          0.0062,
+          0.52183,
+          0.00625
+        ],
+        "far": [
+          0.00058,
+          0.00635,
+          0.52116
+        ]
+      },
+      "point_spread": [
+        {
+          "depth_m": 2,
+          "expected_px": 18.945,
+          "inferred_xy_px": [
+            18.729,
+            18.729
+          ],
+          "linear_flux": 15.982
+        },
+        {
+          "depth_m": 3,
+          "expected_px": 0.0,
+          "inferred_xy_px": [
+            0.0,
+            0.0
+          ],
+          "linear_flux": 16.0
+        },
+        {
+          "depth_m": 6,
+          "expected_px": 18.945,
+          "inferred_xy_px": [
+            18.729,
+            18.729
+          ],
+          "linear_flux": 15.982
+        }
+      ],
+      "decoded_modulation": [
+        [
+          0.52158,
+          0.00574,
+          0.00389
+        ],
+        [
+          0.52169,
+          0.00574,
+          0.00389
+        ],
+        [
+          0.52193,
+          0.00609,
+          0.00376
+        ],
+        [
+          0.47448,
+          0.01274,
+          0.00564
+        ],
+        [
+          0.19301,
+          0.11479,
+          0.01117
+        ],
+        [
+          0.04017,
+          0.37474,
+          0.01686
+        ],
+        [
+          0.00234,
+          0.50674,
+          0.01347
+        ],
+        [
+          0.00517,
+          0.52228,
+          0.00717
+        ],
+        [
+          0.00578,
+          0.52234,
+          0.00684
+        ],
+        [
+          0.01621,
+          0.44811,
+          0.01992
+        ],
+        [
+          0.01308,
+          0.13672,
+          0.16208
+        ],
+        [
+          0.00974,
+          0.02722,
+          0.42492
+        ],
+        [
+          0.00518,
+          0.00082,
+          0.51203
+        ],
+        [
+          0.00385,
+          0.00491,
+          0.52173
+        ],
+        [
+          0.00375,
+          0.0055,
+          0.52215
+        ],
+        [
+          0.00387,
+          0.00584,
+          0.52222
+        ]
+      ],
+      "adapter": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "software": true,
+      "hashes": {
+        "sharp": "823f5ab762c495f55b8483f863cb2595b5f9c21081e55bde51c538003b5236ee",
+        "near": "b1b18177ad4a5f063775d91a4e4850f5bd0953e6e166ebce92ead89e08996631",
+        "preview": "e09f111980626f51bd32ecaf3263bb7564d97c15ae3277c5614dcf0d910a437e",
+        "far": "c004856f21607f0fd47fa7e5c8acf18ad82041a18554d85b2f7712a07fd6dc6c",
+        "points": "49eb5c9db4f2f6ada28adafccdca9fe7639af0142dbb37602f1bfa42e7db24f8",
+        "ortho-sharp": "0e227a4627c273b2e7826eafcd0ce334d1a7e2afd7e9a7a5aba6cb495a976f90",
+        "ortho-open": "0e227a4627c273b2e7826eafcd0ce334d1a7e2afd7e9a7a5aba6cb495a976f90",
+        "rack": "9a44c3937ebcecab3f00aec8f0bdcc41f84b3b8f7aaa3571ba4b2d452bc5433e"
+      }
+    }
+  },
+  "desktop": {
+    "desktop": {
+      "stripWidths": [
+        44,
+        10,
+        28
+      ],
+      "sha256": "9479c3ca3783a90df51e4355fb0391bde8092ea9a1a9b0266614dd62740dd19c"
+    },
+    "refresh": {
+      "stripWidths": [
+        44,
+        10,
+        28
+      ],
+      "sha256": "9479c3ca3783a90df51e4355fb0391bde8092ea9a1a9b0266614dd62740dd19c"
+    }
+  },
+  "pupilConvergence": [
+    {
+      "reference": {
+        "model": "continuous uniform circular pupil, linear-light sector overlap",
+        "fixture": "tools/check-lens.py rack.meridian",
+        "size": [
+          960,
+          540
+        ],
+        "timeSeconds": 0.4375,
+        "fps": 16,
+        "shutterDegrees": 180,
+        "apertureMm": 140,
+        "verticalFovDegrees": 25,
+        "centersPx": [
+          [
+            165,
+            270
+          ],
+          [
+            480,
+            219
+          ],
+          [
+            783,
+            168
+          ]
+        ],
+        "lightSectors": 16,
+        "unlitSrgb": [
+          0.105,
+          0.925
+        ],
+        "pooledDepthsM": [
+          2,
+          6
+        ],
+        "annulusPx": [
+          27,
+          68
+        ],
+        "blurRadiusPxByDepthM": {
+          "2": [
+            14.169715,
+            14.208732
+          ],
+          "6": [
+            14.208732,
+            14.247748
+          ]
+        },
+        "scope": "ideal spoke interiors only, excludes hubs, rims and finite mesh thickness",
+        "centerContrast": "3 m luma standard deviation divided by sharp, same annulus"
+      },
+      "pooledPixels": 24488,
+      "units": "8-bit luma levels for RMS and absolute P95",
+      "rms": 0.6893890015431695,
+      "p95": 1.3404826807375798,
+      "centerContrast": 0.9987882599500755,
+      "image": "quality-4.png",
+      "samples": 4,
+      "lensSamples": 64,
+      "sharp": "quality-sharp.png",
+      "sha256": "6d7de46c0d0338e19e27e573a0da3394fe2ca4627e73adcb1d4906790b0524dc",
+      "sharpSha256": "957c4cd4e86a4e540cc9d4108eb834408fca8cac315c201c897c5b008b6be023"
+    },
+    {
+      "reference": {
+        "model": "continuous uniform circular pupil, linear-light sector overlap",
+        "fixture": "tools/check-lens.py rack.meridian",
+        "size": [
+          960,
+          540
+        ],
+        "timeSeconds": 0.4375,
+        "fps": 16,
+        "shutterDegrees": 180,
+        "apertureMm": 140,
+        "verticalFovDegrees": 25,
+        "centersPx": [
+          [
+            165,
+            270
+          ],
+          [
+            480,
+            219
+          ],
+          [
+            783,
+            168
+          ]
+        ],
+        "lightSectors": 16,
+        "unlitSrgb": [
+          0.105,
+          0.925
+        ],
+        "pooledDepthsM": [
+          2,
+          6
+        ],
+        "annulusPx": [
+          27,
+          68
+        ],
+        "blurRadiusPxByDepthM": {
+          "2": [
+            14.155827,
+            14.208732
+          ],
+          "6": [
+            14.208732,
+            14.261636
+          ]
+        },
+        "scope": "ideal spoke interiors only, excludes hubs, rims and finite mesh thickness",
+        "centerContrast": "3 m luma standard deviation divided by sharp, same annulus"
+      },
+      "pooledPixels": 24488,
+      "units": "8-bit luma levels for RMS and absolute P95",
+      "rms": 0.7697765246666176,
+      "p95": 1.4730641615433058,
+      "centerContrast": 0.9986503265785568,
+      "image": "quality-8.png",
+      "samples": 8,
+      "lensSamples": 32,
+      "sharp": "quality-sharp.png",
+      "sha256": "9a5c4ca3cebccc2c04a51ed7e1ef339d11cb7e3c5b0b7abb7508169a0dd5d749",
+      "sharpSha256": "957c4cd4e86a4e540cc9d4108eb834408fca8cac315c201c897c5b008b6be023"
+    },
+    {
+      "reference": {
+        "model": "continuous uniform circular pupil, linear-light sector overlap",
+        "fixture": "tools/check-lens.py rack.meridian",
+        "size": [
+          960,
+          540
+        ],
+        "timeSeconds": 0.4375,
+        "fps": 16,
+        "shutterDegrees": 180,
+        "apertureMm": 140,
+        "verticalFovDegrees": 25,
+        "centersPx": [
+          [
+            165,
+            270
+          ],
+          [
+            480,
+            219
+          ],
+          [
+            783,
+            168
+          ]
+        ],
+        "lightSectors": 16,
+        "unlitSrgb": [
+          0.105,
+          0.925
+        ],
+        "pooledDepthsM": [
+          2,
+          6
+        ],
+        "annulusPx": [
+          27,
+          68
+        ],
+        "blurRadiusPxByDepthM": {
+          "2": [
+            14.148113,
+            14.208732
+          ],
+          "6": [
+            14.208732,
+            14.26935
+          ]
+        },
+        "scope": "ideal spoke interiors only, excludes hubs, rims and finite mesh thickness",
+        "centerContrast": "3 m luma standard deviation divided by sharp, same annulus"
+      },
+      "pooledPixels": 24488,
+      "units": "8-bit luma levels for RMS and absolute P95",
+      "rms": 1.1868361858140255,
+      "p95": 2.2962465173658138,
+      "centerContrast": 0.9986066603922994,
+      "image": "quality-16.png",
+      "samples": 16,
+      "lensSamples": 16,
+      "sharp": "quality-sharp.png",
+      "sha256": "0c76cabb14b0d9c48a667c4a3498ec14b4d8ea2113a05ac334a762e775b890d4",
+      "sharpSha256": "957c4cd4e86a4e540cc9d4108eb834408fca8cac315c201c897c5b008b6be023"
+    },
+    {
+      "reference": {
+        "model": "continuous uniform circular pupil, linear-light sector overlap",
+        "fixture": "tools/check-lens.py rack.meridian",
+        "size": [
+          960,
+          540
+        ],
+        "timeSeconds": 0.4375,
+        "fps": 16,
+        "shutterDegrees": 180,
+        "apertureMm": 140,
+        "verticalFovDegrees": 25,
+        "centersPx": [
+          [
+            165,
+            270
+          ],
+          [
+            480,
+            219
+          ],
+          [
+            783,
+            168
+          ]
+        ],
+        "lightSectors": 16,
+        "unlitSrgb": [
+          0.105,
+          0.925
+        ],
+        "pooledDepthsM": [
+          2,
+          6
+        ],
+        "annulusPx": [
+          27,
+          68
+        ],
+        "blurRadiusPxByDepthM": {
+          "2": [
+            14.144065,
+            14.208732
+          ],
+          "6": [
+            14.208732,
+            14.273398
+          ]
+        },
+        "scope": "ideal spoke interiors only, excludes hubs, rims and finite mesh thickness",
+        "centerContrast": "3 m luma standard deviation divided by sharp, same annulus"
+      },
+      "pooledPixels": 24488,
+      "units": "8-bit luma levels for RMS and absolute P95",
+      "rms": 2.4070276674166124,
+      "p95": 4.470548659675927,
+      "centerContrast": 0.998594960509185,
+      "image": "quality-32.png",
+      "samples": 32,
+      "lensSamples": 8,
+      "sharp": "quality-sharp.png",
+      "sha256": "6ff0ac4d399461101ce987c837f32a8c74f7f07936de3c80eb04f1cb8e5a7123",
+      "sharpSha256": "957c4cd4e86a4e540cc9d4108eb834408fca8cac315c201c897c5b008b6be023"
+    }
+  ]
+}

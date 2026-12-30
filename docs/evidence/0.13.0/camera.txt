@@ -1,0 +1,7 @@
+Meridian 0.13.0 | Windows x64 Release | 2026-12-30 08:29 UTC
+Extracted ZIP in a Unicode folder, tests/camera.ps1
+
+SHA256 player 416EEE446BF6336D69091174AD473A30698084FE03C04E6A7CC436DA222949CB
+SHA256 editor DBED1FE0F70B3EB9FD22DD36A786CF083304A030BEA466451A0B29787113478E
+Movie contains six H.264 samples and 1553 bytes. The final view culled one marker.
+360 camera checks passed across 106 launches and 21 WARP image pairs

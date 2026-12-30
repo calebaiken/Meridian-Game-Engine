@@ -4,7 +4,7 @@ A compact C++20 game engine and scene editor for Windows x64 and [Linux x86-64](
 
 ## Launch
 
-[Version 0.12.0](docs/release-0.12.0.md) adds a native Ubuntu 24.04 x86-64 desktop and player. Follow the [Linux setup and build instructions](docs/linux.md). Windows instructions follow.
+[Version 0.13.0](docs/release-0.13.0.md) includes a native editor, player and command line for Windows x64 and Ubuntu 24.04 x86-64. Follow the [Linux setup and build instructions](docs/linux.md). Windows instructions follow.
 
 Run the [build and test](#build-and-test) command once on a new checkout, then open `bin/Meridian.exe`. For a portable copy, take the contents of `bin` including licenses. Keep `MeridianPlayer.exe` beside the editor for portable project export. Use `meridian-cli.exe` to control the engine from another program. No installer, account, network service, browser, Node.js or separate engine runtime is needed. Windows supplies Direct3D 11, imaging and Media Foundation codecs. Editor preferences use the Crimson Archive dark palette and local Segoe UI and Georgia fonts.
 
@@ -63,6 +63,8 @@ The pixel names describe art presets. Source art still determines the silhouette
 **Scale** multiplies internal width and height from 0.25 to 2. The footer reports actual internal resolution, main-pass draws and triangles. The [96 MiB budget](docs/shading.md) for internal color, depth and object IDs allows up to 12,582,912 pixels in 2D with sprites and primitives and 8,388,608 with imported models, 2.5D or 3D. Retro palettes use higher color precision and fit 8,388,608 and 6,291,456 pixels respectively. Output resolution, textures, the shadow map, GPU driver and export staging use additional memory. For fast interaction try High res with scale 0.75, then inspect demanding shots using Cinematic. Frustum checks run separately for the camera and for shadow casters. The editor waits for events when idle.
 
 ## Cinematics and sound
+
+For [depth of field](docs/lens.md), choose **Scene camera → Lens** in perspective. Increase **Aperture** from zero and use **Focus on target** or set the distance in meters. Press **K** at two different times to animate a change of focus. Open **Export frame** with **Ctrl+E** to see the effect. Editing, player playback and orthographic views stay sharp. Start with 8 lens samples and raise the count for smoother edges. A frame can combine up to 256 views across lens and motion samples.
 
 Open **Cinematic**. Choose **Scene camera** in the hierarchy for framing, or select an object and edit the transform fields. Scrub to a time and press **K** to store a pose. Set another time and pose, then press K again. **Shift + K** stores an incoming cut. The selected track appears as diamonds above the audio lane. A pose preview lasts until you scrub or change selection. Store the key first. Scrubbing does not overwrite the base transform.
 

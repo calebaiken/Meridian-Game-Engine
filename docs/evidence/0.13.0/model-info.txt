@@ -1,0 +1,8 @@
+Meridian 0.13.0 | Windows x64 Release | 2026-12-30 08:30 UTC
+Extracted ZIP in a Unicode folder, tests/model-info.ps1
+
+SHA256 launcher 88C817E7160C985B09D19A40D579572E102D2C5C9F80345F585594413B799663
+SHA256 editor DBED1FE0F70B3EB9FD22DD36A786CF083304A030BEA466451A0B29787113478E
+Static image sharing, metre extents, two clips and ten normalized poses matched.
+Supported declarations, ordered fallback names, skipped channels, retained poses and required failures matched.
+2507 model inspection checks passed across 54 launches with 34 JSON rejections
