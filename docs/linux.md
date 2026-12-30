@@ -18,6 +18,10 @@ cd Meridian-0.12.0-linux-x86_64
 
 The checksum and archive must be in the same directory. If an executable cannot find a library, run `ldd ./Meridian` on the verified build. Keep the `lib` directory beside the executable. A Windows portable project contains a Windows player. To distribute to Linux, open the same source scene in the Linux editor and use **File → Portable project**. Give the recipient the whole folder with its executable bit preserved.
 
+### Display behavior
+
+The editor and player use a Vulkan swap chain when SDL reports a positive refresh rate on each display. Some virtual displays report zero. On those desktops the engine still renders through Vulkan, then copies the completed frame to an SDL window surface. This costs one reusable readback texture and a CPU transfer per displayed frame. Presentation on that path is capped at 60 Hz. Both paths wait for input when idle. Offscreen exports run independently of display refresh.
+
 ### Command line
 
 ```sh
@@ -59,10 +63,10 @@ Commit the updated `engine/shaders/portable.dxbc` with its inputs. The runtime d
 
 ## Reproduce desktop and media checks
 
-Use a fresh build configured with `BUILD_TESTING=ON` and the desktop dependencies above. The acceptance harness operates on an extracted archive in a temporary directory. It drives only a private Xvfb display.
+Use a fresh build configured with `BUILD_TESTING=ON` and the desktop dependencies above. Preserve any prior `results` and `release` directories outside the build directory before repeating validation. The acceptance harness operates on an extracted archive in a temporary directory. It drives only private Xvfb displays. A second check attempts to set a 60 Hz virtual mode. If the virtual server cannot supply it, `results/refresh.log` records that skip.
 
 ```sh
-sudo apt install ffmpeg binutils mesa-vulkan-drivers xvfb xauth xdotool x11-apps x11-utils python3-pil
+sudo apt install ffmpeg binutils mesa-vulkan-drivers xvfb xauth xdotool x11-utils x11-xserver-utils python3-pil
 bash tools/test-linux.sh build-linux
 ```
 

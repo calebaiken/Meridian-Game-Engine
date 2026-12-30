@@ -2,6 +2,7 @@
 #include "engine/d3d11/device.hpp"
 #include "engine/d3d11/platform.hpp"
 #include "engine/files.hpp"
+#include "engine/linux/presentation.hpp"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_sdl2.h"
 #include "imgui_internal.h"
@@ -46,13 +47,13 @@ struct Desktop {
             area = {0, 0, 1440, 900};
         const int width = capture ? captureWidth : std::clamp(area.w - 24, DisplayScale::minWidth, 1560);
         const int height = capture ? captureHeight : std::clamp(area.h - 64, DisplayScale::minHeight, 980);
-        Uint32 flags = SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN;
+        Uint32 flags = SDL_WINDOW_HIDDEN;
         if (!capture)
-            flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI;
+            flags |= SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | d3d::presentationFlags();
         window = SDL_CreateWindow("Meridian   |   Game Engine", SDL_WINDOWPOS_CENTERED,
                                   SDL_WINDOWPOS_CENTERED, width, height, flags);
         if (!window)
-            sdlError("Could not create the Vulkan editor window");
+            sdlError("Could not create the editor window");
         SDL_SetWindowMinimumSize(window, DisplayScale::minWidth, DisplayScale::minHeight);
     }
     ~Desktop() {
@@ -68,10 +69,20 @@ struct Display {
     ComPtr<IDXGISwapChain> swap;
     ComPtr<ID3D11Texture2D> buffer;
     ComPtr<ID3D11RenderTargetView> target;
+    d3d::SurfacePresenter surface;
     int width = 0, height = 0;
 
     void init(SDL_Window* window) {
         SDL_GetWindowSizeInPixels(window, &width, &height);
+        D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
+        if (!(SDL_GetWindowFlags(window) & SDL_WINDOW_VULKAN)) {
+            d3d::check(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1,
+                                         D3D11_SDK_VERSION, device.GetAddressOf(), nullptr,
+                                         ctx.GetAddressOf()),
+                       "create the offscreen editor device");
+            bindBuffer();
+            return;
+        }
         DXGI_SWAP_CHAIN_DESC desc{};
         desc.BufferCount = 2;
         desc.BufferDesc.Width = UINT(width);
@@ -83,15 +94,25 @@ struct Display {
         desc.OutputWindow = reinterpret_cast<HWND>(window);
         desc.Windowed = TRUE;
         desc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
-        D3D_FEATURE_LEVEL level = D3D_FEATURE_LEVEL_11_0;
         d3d::check(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, &level, 1,
-                                                  D3D11_SDK_VERSION, &desc, swap.GetAddressOf(),
-                                                  device.GetAddressOf(), nullptr, ctx.GetAddressOf()),
+                                                 D3D11_SDK_VERSION, &desc, swap.GetAddressOf(),
+                                                 device.GetAddressOf(), nullptr, ctx.GetAddressOf()),
                    "create the editor device and swap chain");
         bindBuffer();
     }
     void bindBuffer() {
-        d3d::check(swap->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf())), "get the editor back buffer");
+        if (swap) {
+            d3d::check(swap->GetBuffer(0, IID_PPV_ARGS(buffer.GetAddressOf())), "get the editor back buffer");
+        } else {
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = UINT(width);
+            desc.Height = UINT(height);
+            desc.MipLevels = desc.ArraySize = desc.SampleDesc.Count = 1;
+            desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET;
+            d3d::check(device->CreateTexture2D(&desc, nullptr, buffer.GetAddressOf()),
+                       "allocate the editor back buffer");
+        }
         d3d::check(device->CreateRenderTargetView(buffer.Get(), nullptr, target.GetAddressOf()),
                    "create the editor render target");
     }
@@ -101,8 +122,9 @@ struct Display {
         ctx->OMSetRenderTargets(0, nullptr, nullptr);
         target.Reset();
         buffer.Reset();
-        d3d::check(swap->ResizeBuffers(0, UINT(w), UINT(h), DXGI_FORMAT_UNKNOWN, 0),
-                   "resize the editor window");
+        if (swap)
+            d3d::check(swap->ResizeBuffers(0, UINT(w), UINT(h), DXGI_FORMAT_UNKNOWN, 0),
+                       "resize the editor window");
         width = w;
         height = h;
         bindBuffer();
@@ -119,12 +141,6 @@ struct Display {
         if (desc.Width != captureWidth || desc.Height != captureHeight ||
             desc.Format != DXGI_FORMAT_R8G8B8A8_UNORM)
             throw std::runtime_error("Unexpected snapshot buffer dimensions or format");
-        desc.Usage = D3D11_USAGE_STAGING;
-        desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
-        desc.BindFlags = desc.MiscFlags = 0;
-        ComPtr<ID3D11Texture2D> copy;
-        d3d::check(device->CreateTexture2D(&desc, nullptr, copy.GetAddressOf()), "allocate snapshot");
-        ctx->CopyResource(copy.Get(), buffer.Get());
 
         // Top-down 32-bit BMP, matching the desktop diagnostic on Windows.
         constexpr int stride = 4 * captureWidth;
@@ -142,14 +158,9 @@ struct Display {
         put(26, 1, 2);
         put(28, 32, 2);
         put(34, stride * captureHeight);
-        D3D11_MAPPED_SUBRESOURCE mapped{};
-        d3d::check(ctx->Map(copy.Get(), 0, D3D11_MAP_READ, 0, &mapped), "read the editor back buffer");
-        const int result = SDL_ConvertPixels(captureWidth, captureHeight, SDL_PIXELFORMAT_RGBA32,
-                                             mapped.pData, int(mapped.RowPitch), SDL_PIXELFORMAT_BGRA32,
-                                             bmp.data() + 54, stride);
-        ctx->Unmap(copy.Get(), 0);
-        if (result != 0)
-            sdlError("Could not convert the snapshot");
+        ctx->OMSetRenderTargets(0, nullptr, nullptr);
+        surface.copy(device.Get(), ctx.Get(), buffer.Get(), captureWidth, captureHeight,
+                     SDL_PIXELFORMAT_BGRA32, bmp.data() + 54, stride);
         publish(localFile(name), bmp.data(), bmp.size(), false);
     }
 };
@@ -162,8 +173,8 @@ struct Interface {
         auto& io = ImGui::GetIO();
         io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
         io.IniFilename = io.LogFilename = nullptr;
-        // The native surface is Vulkan. ImGui's SDL2 D3D platform setup is Win32-only.
-        platform = ImGui_ImplSDL2_InitForVulkan(window);
+        // The SDL2 D3D platform helper is Win32-only.
+        platform = display.swap ? ImGui_ImplSDL2_InitForVulkan(window) : ImGui_ImplSDL2_InitForOther(window);
         if (!platform)
             sdlError("Could not start the editor input backend");
         ImGui_ImplSDL2_SetGamepadMode(ImGui_ImplSDL2_GamepadMode_Manual);
@@ -317,8 +328,13 @@ int run(const std::string& scene, const std::string& snapshot) {
                 display.capture(snapshot);
                 return 0;
             }
-        } else {
+        } else if (display.swap) {
             d3d::check(display.swap->Present(1, 0), "present the editor window");
+        } else {
+            display.ctx->OMSetRenderTargets(0, nullptr, nullptr);
+            if (!display.surface.present(window, display.device.Get(), display.ctx.Get(),
+                                         display.buffer.Get(), width, height))
+                settle = 3;
         }
         if (settle)
             --settle;

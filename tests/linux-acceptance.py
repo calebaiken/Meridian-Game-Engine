@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise a trusted installed Linux archive from a clean, unrelated cwd.
 
-Ubuntu 24.04: python3-pil, xvfb, xauth, xdotool, x11-apps, x11-utils, mesa-vulkan-drivers,
+Ubuntu 24.04: python3-pil, xvfb, xauth, xdotool, ffmpeg, x11-utils, x11-xserver-utils, mesa-vulkan-drivers,
 libvulkan1, libsdl2-2.0-0, fonts-liberation2, fonts-dejavu-core and release runtime libraries.
 Starts a dedicated Xvfb. Only set MERIDIAN_PRIVATE_DISPLAY=1 inside a private xvfb-run.
     /usr/bin/python3 tests/linux-acceptance.py Meridian-X-linux-x86_64.tar.gz --output captures
@@ -10,6 +10,7 @@ Starts a dedicated Xvfb. Only set MERIDIAN_PRIVATE_DISPLAY=1 inside a private xv
 import argparse
 from contextlib import contextmanager
 import hashlib
+from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -256,20 +257,32 @@ def deadline(*_):
     raise BudgetExpired("Linux acceptance exceeded its 100 s total budget")
 
 
-def decode_xwd(data):
-    """XWD version 7 uses big-endian header fields and the server's image byte order."""
-    require(len(data) >= 100, "Incomplete XWD header")
-    fields = struct.unpack_from(">25I", data)
-    header, version, layout, depth, width, height, offset, order = fields[:8]
-    bits, stride, visual, red, green, blue, _, _, colors = fields[11:20]
-    require(version == 7 and layout == 2 and depth == 24 and bits == 32 and offset == 0
-            and visual == 4 and (red, green, blue) == (0xff0000, 0xff00, 0xff) and order in (0, 1),
-            f"Expected 24-bit TrueColor Xvfb root, got XWD header {fields}")
-    start = header + 12 * colors
-    require(header >= 100 and width > 0 and height > 0 and stride >= 4 * width
-            and len(data) == start + stride * height, "Incomplete or malformed XWD pixels")
-    raw = "BGRX" if order == 0 else "XRGB"
-    return Image.frombytes("RGB", (width, height), data[start:], "raw", raw, stride, 1)
+def child_status(code):
+    if code is None:
+        return "alive"
+    if code >= 0:
+        return f"exit {code}"
+    try:
+        name = signal.Signals(-code).name
+    except ValueError:
+        name = "unknown"
+    return f"exit {code}, signal {-code} ({name})"
+
+
+def grab_commands(display, size):
+    # Both tools return decoded pixels as lossless PNG. Never guess the memory layout
+    # from depth or stride when Xvfb exposes multiple visuals for the same drawable.
+    # An explicit xdisplay prevents Pillow from falling back to a user's desktop tool.
+    grab = ("import os,sys; from PIL import ImageGrab; "
+            "im = ImageGrab.grab(xdisplay=os.environ['DISPLAY']); "
+            "im.save(sys.stdout.buffer, format='PNG', compress_level=1)")
+    return {
+        "Pillow/XCB": (sys.executable, "-I", "-B", "-c", grab),
+        "ffmpeg/x11grab": ("ffmpeg", "-nostdin", "-loglevel", "error", "-f", "x11grab",
+                           "-draw_mouse", "0", "-video_size", f"{size[0]}x{size[1]}",
+                           "-framerate", "10", "-i", display, "-frames:v", "1",
+                           "-threads", "1", "-c:v", "png", "-f", "image2pipe", "pipe:1"),
+    }
 
 
 class ClientChanged(Exception):
@@ -322,9 +335,22 @@ class Acceptance:
         self.env.update(SDL_VIDEODRIVER="x11", SDL_AUDIODRIVER="dummy", LIBGL_ALWAYS_SOFTWARE="1",
                         VK_ICD_FILENAMES=str(icd), VK_DRIVER_FILES=str(icd), DXVK_LOG_LEVEL="warn",
                         DXVK_LOG_PATH="none", LC_ALL="C.UTF-8")
+        geometry = self.run("xdotool", "getdisplaygeometry", timeout=2).decode().strip()
+        self.screen = tuple(map(int, geometry.split()))
+        require(len(self.screen) == 2 and min(self.screen) > 0, f"Invalid display geometry {geometry}")
+        self.grabbers = grab_commands(self.env["DISPLAY"], self.screen)
+        self.order = list(self.grabbers)
         self.report.update(icd=icd.name, font_candidates=font_candidates(),
                            display="private Xvfb", video_driver="x11", audio_driver="dummy",
-                           display_pixels=self.run("xdotool", "getdisplaygeometry", timeout=2).decode().strip())
+                           display_pixels=geometry)
+        # Keep XRandR diagnostics separate from the renderer and from SDL's own mode report.
+        try:
+            mode = self.x11("xrandr", "--current")
+            (self.out / "xrandr.log").write_bytes(mode)
+            self.report["xrandr_current"] = [line.strip() for line in
+                                             mode.decode("utf-8", "replace").splitlines() if "*" in line]
+        except (ClientChanged, FileNotFoundError, subprocess.TimeoutExpired) as error:
+            self.report["xrandr_error"] = str(error)
 
     def run(self, *args, timeout=20, reject=None):
         result = subprocess.run(args, cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
@@ -381,9 +407,28 @@ class Acceptance:
             raise ClientChanged(f"{args[0]} returned {result.returncode}: {detail}")
         return result.stdout
 
+    def desktop(self, evidence):
+        for name in tuple(self.order):
+            try:
+                data = self.x11(*self.grabbers[name])
+                with Image.open(BytesIO(data)) as image:
+                    require(image.format == "PNG" and image.size == self.screen,
+                            f"Expected Xvfb desktop {self.screen}, got {image.format} {image.size}")
+                    pixels = image.convert("RGB")
+            except BudgetExpired:
+                raise
+            except (ClientChanged, OSError, RuntimeError, ValueError, subprocess.TimeoutExpired) as error:
+                evidence.setdefault("grab_errors", {})[name] = str(error)[-350:]
+                continue
+            if name != self.order[0]:
+                self.order.reverse()
+            evidence["grabber"] = name
+            return pixels
+        raise ClientChanged(f"No working X11 grabber: {evidence['grab_errors']}")
+
     def client(self):
         # Query only visible windows owned by this process, including after SDL remaps one.
-        require(self.proc.poll() is None, f"Window exited with status {self.proc.returncode}")
+        require(self.proc.poll() is None, f"Window lost: {child_status(self.proc.returncode)}")
         matches = self.x11("xdotool", "search", "--onlyvisible", "--all", "--pid",
                            str(self.proc.pid), "--name", "Meridian|Simulation|Sequence").splitlines()
         if not matches:
@@ -415,22 +460,30 @@ class Acceptance:
                                     stdout=log, stderr=subprocess.STDOUT)
             try:
                 self.proc = proc
+                self.current_step = "window startup"
                 self.wait_for_window()
                 yield proc.pid
+                self.current_step = "window close"
                 require(proc.wait(timeout=6) == 0, f"{label}: window did not exit cleanly")
             except BudgetExpired:
                 raise
-            except Exception:
-                self.report.setdefault("child_state", {})[label] = (
-                    "alive" if proc.poll() is None else f"exit {proc.returncode}")
+            except Exception as original:
+                state = self.report.setdefault("child_state", {})
+                state[label] = child_status(proc.poll())
+                self.report.setdefault("failed_step", {})[label] = self.current_step
                 # Retain a direct desktop witness even for errors before the first client crop.
                 try:
-                    root = decode_xwd(self.x11("xwd", "-root", "-silent"))
+                    stats = self.report.setdefault("frames", {}).setdefault(label + "-desktop-failure", {})
+                    root = self.desktop(stats)
                     root.save(self.out / (label + "-desktop-failure.png"))
+                except BudgetExpired:
+                    raise
                 except (ClientChanged, subprocess.TimeoutExpired, RuntimeError, OSError) as error:
-                    if isinstance(error, BudgetExpired):
-                        raise
                     self.report.setdefault("desktop_capture_error", {})[label] = str(error)
+                if proc.poll() is not None:
+                    state[label] = child_status(proc.returncode)
+                    self.report.setdefault("child_returncode", {})[label] = proc.returncode
+                    raise RuntimeError(f"{label} {state[label]} during {self.current_step}") from original
                 raise
             finally:
                 if proc.poll() is None:
@@ -444,14 +497,26 @@ class Acceptance:
         require(all(mapped.values()), f"{label}: missing bundled library mappings {mapped}")
 
     def key(self, key):
+        self.current_step = f"key {key}"
         focused = self.run("xdotool", "getwindowfocus", "-f", timeout=2).decode().strip()
         require(focused == self.window_handle, f"Lost window focus before {key}")
         self.run("xdotool", "key", "--delay", "100", key, timeout=3)
 
     def title(self, phrase):
+        self.current_step = f"waiting for player title {phrase!r}"
         end = time.monotonic() + 6
+        title = ""
         while time.monotonic() < end:
-            raw = self.run("xdotool", "getwindowname", self.window_handle, timeout=2)
+            try:
+                wid, _ = self.client()
+                if self.window_handle != wid:
+                    self.focus(wid)
+                raw = self.x11("xdotool", "getwindowname", self.window_handle)
+            except (ClientChanged, subprocess.TimeoutExpired) as error:
+                # X11 can invalidate the window before waitpid reports the child exit.
+                self.report["last_title_retry"] = str(error)
+                time.sleep(0.1)
+                continue
             title = raw.decode("utf-8", "replace").strip()
             require("Audio unavailable" not in title, f"SDL dummy playback failed: {title}")
             if phrase in title:
@@ -462,6 +527,7 @@ class Acceptance:
 
     def capture(self, label, predicate):
         # Read the visible Xvfb root without selecting or locking the Vulkan swapchain window.
+        self.current_step = f"capturing {label}"
         end = time.monotonic() + 9
         previous = last = previous_client = None
         stats = self.report.setdefault("frames", {}).setdefault(label, {})
@@ -473,7 +539,7 @@ class Acceptance:
                     wid, bounds = self.client()
                     if wid != self.window_handle:
                         self.focus(wid)
-                    root = decode_xwd(self.x11("xwd", "-root", "-silent"))
+                    root = self.desktop(stats)
                     if self.client() != (wid, bounds):
                         raise ClientChanged("Client moved or changed while capturing")
                     x, y, right, bottom = bounds
@@ -487,17 +553,20 @@ class Acceptance:
                     previous = None
                     time.sleep(0.12)
                     continue
-                delta = (changed(last, previous) if previous is not None and
-                         previous_client == (wid, bounds) else None)
+                source = wid, bounds, stats["grabber"]
+                delta = changed(last, previous) if previous is not None and previous_client == source else None
                 stats.update(bounds=bounds, size=last.size, successive_pixel_changes=delta)
                 if predicate(last, stats):
                     if delta is not None and delta < last.width * last.height * 0.002:
                         last.save(self.out / (label + ".png"))
                         return last
                     previous = last
-                    previous_client = wid, bounds
+                    previous_client = source
                 else:
                     stats["rejected_frames"] += 1
+                    # A valid but stale or blank root can still be returned by a capture tool.
+                    if stats["rejected_frames"] % 2 == 0:
+                        self.order.reverse()
                     previous = None
                 time.sleep(0.12)
             raise TimeoutError(f"{label}: no stable frame meeting image criteria: {stats}")
@@ -635,7 +704,7 @@ def main():
     require(sys.platform == "linux" and sys.version_info >= (3, 12), "Use Ubuntu 24.04 Python 3.12+")
     archive = args.archive.resolve(strict=True)
     require(archive.name.endswith(".tar.gz"), "Supply the original installed .tar.gz")
-    for command in ("xdotool", "xwininfo", "xwd"):
+    for command in ("xdotool", "xwininfo", "ffmpeg"):
         require(shutil.which(command), f"Missing {command}")
     private_display()
     start = time.monotonic()
@@ -644,7 +713,8 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "Use a fresh or empty evidence directory")
-    report = {"archive": archive.name, "ok": False, "capture": "Xvfb root via xwd, visible client crop"}
+    report = {"archive": archive.name, "ok": False,
+              "capture": "Private Xvfb root via Pillow/XCB or ffmpeg/x11grab, visible client crop"}
     try:
         report["sha256"] = digest(archive)
         with tempfile.TemporaryDirectory(prefix="meridian-linux-") as temp:

@@ -27,7 +27,7 @@ jobs:
           sudo apt-get install -y -qq --no-install-recommends \
             clang cmake ninja-build binutils pkg-config libsdl2-dev libpng-dev libjpeg-dev \
             libavcodec-dev libavformat-dev libavutil-dev libswresample-dev ffmpeg \
-            mesa-vulkan-drivers libvulkan1 xauth xvfb xdotool x11-apps x11-utils \
+            mesa-vulkan-drivers libvulkan1 xauth xvfb xdotool x11-utils x11-xserver-utils \
             fonts-dejavu-core fonts-liberation2 python3-pil zenity libglib2.0-bin
           /usr/bin/python3 tools/prepare-linux.py build-linux/sdk
       - name: Compile the native editor, player, CLI and tests

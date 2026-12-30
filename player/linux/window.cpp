@@ -4,8 +4,8 @@
 #include "engine/button_devices.hpp"
 #include "engine/d3d11/device.hpp"
 #include "engine/d3d11/render_device.hpp"
+#include "engine/linux/presentation.hpp"
 #include <SDL.h>
-#include <SDL_vulkan.h>
 #include <dxgi1_2.h>
 #include <algorithm>
 #include <chrono>
@@ -27,6 +27,7 @@ struct Screen {
     d3d::RenderDevice gpu;
     ComPtr<IDXGISwapChain1> chain;
     ComPtr<ID3D11Texture2D> back;
+    d3d::SurfacePresenter surface;
     int width = 0, height = 0;
 
     explicit Screen(bool software) : gpu(software) {}
@@ -52,10 +53,10 @@ struct Screen {
     }
     bool present(SDL_Window* window, const Scene& scene) {
         int w = 0, h = 0;
-        SDL_Vulkan_GetDrawableSize(window, &w, &h);
+        SDL_GetWindowSizeInPixels(window, &w, &h);
         if (w <= 0 || h <= 0)
             return false;
-        if (w != width || h != height) {
+        if ((SDL_GetWindowFlags(window) & SDL_WINDOW_VULKAN) && (w != width || h != height)) {
             back.Reset();
             if (chain.Get())
                 check(chain->ResizeBuffers(0, w, h, DXGI_FORMAT_UNKNOWN, 0), "resize player");
@@ -70,6 +71,8 @@ struct Screen {
             throw std::runtime_error(gpu.renderer.warning());
         ComPtr<ID3D11Resource> output;
         gpu.renderer.view()->GetResource(output.GetAddressOf());
+        if (!chain)
+            return surface.present(window, gpu.device.Get(), gpu.context.Get(), output.Get(), w, h);
         gpu.context->CopyResource(back.Get(), output.Get());
         const auto status = chain->Present(1, 0);
         check(status, "present player frame");
@@ -321,7 +324,7 @@ int show(const Options& options, const Project& project, Playback& playback, int
         w = std::min(w, work.w);
         h = std::min(h, work.h);
     }
-    constexpr Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | SDL_WINDOW_VULKAN;
+    const Uint32 flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | d3d::presentationFlags();
     std::unique_ptr<SDL_Window, decltype(&SDL_DestroyWindow)> handle(
         SDL_CreateWindow("Meridian Player", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, h, flags),
         SDL_DestroyWindow);

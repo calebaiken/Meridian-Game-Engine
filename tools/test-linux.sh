@@ -8,8 +8,13 @@ version=$(sed -n 's/^CMAKE_PROJECT_VERSION:STATIC=//p' "$build/CMakeCache.txt")
 name="Meridian-$version-linux-x86_64"
 release="$build/release"
 results="$build/results"
-mkdir -p "$results"
+if [[ -e "$results" || -e "$release" ]]; then
+    echo "Preserve or move the prior results and release directories before running again." >&2
+    exit 2
+fi
+mkdir "$results"
 stage=$(mktemp -d "$build/stage.XXXXXXXX")
+trap '[[ "$stage" == "$build"/stage.???????? ]] && rm -rf -- "$stage"' EXIT
 package="$stage/$name"
 archive="$stage/$name.tar.gz"
 cmake --install "$build" --strip --prefix "$package"
@@ -39,11 +44,13 @@ ctest --test-dir "$build" -C Release --no-tests=error --output-on-failure -V \
     --output-junit "$results/ctest.xml" 2>&1 | tee "$results/ctest.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tests/linux-acceptance.py "$archive" \
     --output "$results/desktop" 2>&1 | tee "$results/desktop.log" || failed=1
+timeout 120s xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp -noreset' \
+    bash tests/linux-refresh.sh "$archive" "$results/refresh" 2>&1 | tee "$results/refresh.log" || failed=1
 timeout 75s "${display[@]}" /usr/bin/python3 -B tools/check-views.py "$package/meridian-cli" \
     "$results/views" 2>&1 | tee "$results/views.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tools/check-exposure.py "$package/meridian-cli" \
     2>&1 | tee "$results/exposure.log" || failed=1
 if ((failed)); then echo 'Native validation failed. No release published.' >&2; exit 1; fi
-mkdir -p "$release"
+mkdir "$release"
 cp -- "$archive" "$release/$name.tar.gz"
 (cd "$release" && sha256sum "$name.tar.gz" | tee "$name.tar.gz.sha256")
