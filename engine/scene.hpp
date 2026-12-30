@@ -144,7 +144,7 @@ struct Scene {
     double sampleTime = 0; // Transient playback clock in seconds. Never saved.
 };
 Camera defaultCamera(Dimension);
-Camera sampleCamera(const Scene&, float time);
+Camera sampleCamera(const Scene&, double time);
 void setKey(Scene&, float time, const Camera&, bool cut = false);
 void setTransformKey(Entity&, float time, bool cut = false);
 void sampleTransforms(Scene&, double time);
@@ -154,6 +154,8 @@ bool referencesAsset(const Scene&, const std::string& path);
 Scene loadScene(const std::string& path);
 inline constexpr std::size_t maxSceneBytes = 128u << 20;
 // Disk documents omit entity defaults. serializeScene keeps every JSON Patch path.
+// Consumes a validated copy and preserves its paths verbatim for a package manifest.
+std::string sceneDocument(Scene&&, std::size_t byteBudget = maxSceneBytes);
 void saveScene(const Scene&, const std::string& path, bool replace = true,
                std::size_t byteBudget = maxSceneBytes);
 std::string serializeScene(const Scene&);

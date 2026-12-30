@@ -16,6 +16,7 @@ void Studio::palette() {
         UnusedSpriteClips,
         Still,
         Movie,
+        Project,
         Help,
         Find,
         Undo,
@@ -72,6 +73,7 @@ void Studio::palette() {
         {"Unused sprite clips…", "", Op::UnusedSpriteClips, workspace == 0 && !scene.spriteClips.empty()},
         {"Export frame as PNG…", "Ctrl E", Op::Still},
         {"Export movie as MP4…", "", Op::Movie},
+        {"Export portable project…", "", Op::Project},
         {"Find object", "Ctrl F", Op::Find},
         {"Select all matches", "Ctrl A", Op::All, workspace != 2},
         {"Undo", "Ctrl Z", Op::Undo, !history.empty()},
@@ -214,6 +216,9 @@ void Studio::palette() {
         break;
     case Op::Movie:
         showExport = true;
+        break;
+    case Op::Project:
+        showProject = true;
         break;
     case Op::Help:
         showHelp = true;
@@ -389,12 +394,14 @@ void Studio::modals() {
     launch("Keyboard & controls", showHelp);
     launch("Export movie", showExport);
     launch("Export frame", showStill);
+    launch("Portable project", showProject);
     launch("2.5D lighting preview", showLighting);
     launch("Commands", showCommands);
     launch("Sprite sheet", showSprite);
     launch("Unused sprite clips", unusedClips.open);
     spriteDialog();
     unusedClipDialog();
+    projectDialog();
     if (modal("Commands")) {
         if (esc)
             close();

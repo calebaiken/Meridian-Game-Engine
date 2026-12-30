@@ -18,14 +18,17 @@ if ((Test-Path -LiteralPath $archive) -or (Test-Path -LiteralPath $staging)) {
 }
 $originals = [ordered]@{
     'Meridian.exe' = 'build/out/Release/Meridian.exe'
+    'MeridianPlayer.exe' = 'build/out/Release/MeridianPlayer.exe'
     'meridian-cli.exe' = 'build/out/Release/meridian-cli.exe'
     'licenses/cgltf-LICENSE.txt' = 'vendor/cgltf-LICENSE.txt'
     'licenses/imgui.txt' = 'vendor/imgui/LICENSE.txt'
     'licenses/json-LICENSE.txt' = 'vendor/json-LICENSE.txt'
 }
-$editor = Get-Item -LiteralPath (Join-Path $root $originals['Meridian.exe'])
-if ($editor.VersionInfo.ProductVersion -ne $version -or $editor.VersionInfo.FileVersion -ne $version) {
-    throw 'Build a Release executable matching the current source version first.'
+foreach ($component in 'Meridian.exe','MeridianPlayer.exe') {
+    $binary = Get-Item -LiteralPath (Join-Path $root $originals[$component])
+    if ($binary.VersionInfo.ProductVersion -ne $version -or $binary.VersionInfo.FileVersion -ne $version) {
+        throw "Build $component matching the current source version first."
+    }
 }
 $expected = @{}
 foreach ($key in $originals.Keys) {

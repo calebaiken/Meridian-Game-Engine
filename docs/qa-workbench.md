@@ -244,3 +244,59 @@ Iris added an image dimension check on assignment and shared grid edits. Nine ad
 - With no sprites left, the command palette opened the unused clip dialog. Deleting its sole entry created one undo record. Undo restored all 128 frames, the clip name and the clean document state.
 
 The 23 visual captures above preceded the metadata correction. The final retest exercised the correction through native editor interactions and state checks.
+
+## Portable project export for 0.4
+
+**Editor signoff for 0.4.0 on Windows x64 Release.** The central run completed at 03:27:02 UTC on 30 December 2026. All 39 suites passed. The editor recorded 358 regular checks, 442 checks in a separate capture run and 976 independent checks. The capture count includes regular checks. The independent result includes the long destination and both Escape cases below. No unresolved editor defect remained in the tested paths.
+
+I checked the command paths and results in the release log and computed these SHA-256 hashes from the test binaries after the run.
+
+| Executable | Built UTC | Regular run | SHA-256 |
+| --- | --- | --- | --- |
+| `test-qa-workbench.exe` | 03:24:38 | 976 checks in 6.21 s | `c14acb52223ef54b302b4a44ce32a3e0424cef64a8e0f7a81653ff93ba55a197` |
+| `test-editor.exe` | 03:21:32 | 358 checks in 5.34 s | `b322159d038f5e93d6b9cd7ed6beb07828b42e08d611a3f4ff8d60088a27b9f6` |
+
+**Archive identity.** I verified the 1,727,739-byte `Meridian-0.4.0-win64.zip` against its staging record. Its SHA-256 was `01da7820abedc28b507e3339e15bca57c2aab6a326cf2b868a4e330c5573706d`. All six entries were unique and matched the staged files. The three executables matched the build and the player suite’s release hashes. The three license texts matched the vendor originals. Both the editor and player reported file and product version 0.4.0. This was a read-only archive check.
+
+### First integrated editor run
+
+**Both native editor suites passed on Windows x64 Release.** I reviewed Astra’s central CTest log from 30 December 2026 at 02:58:46 UTC and verified both executable hashes against the run manifest. The independent suite added 37 assertions to the earlier 936.
+
+| Executable | Built UTC | Result | SHA-256 |
+| --- | --- | --- | --- |
+| `test-qa-workbench.exe` | 02:57:18 | 973 checks in 5.35 s | `94f52735bf8e0d62985499a6322b8567620f9415e5e59ea4fd6a8edc60f61a7d` |
+| `test-editor.exe` | 02:57:09 | 353 checks in 5.09 s | `e393c65b24cdc0cdf62ef05d7f817c9fc5f9f894cb3b635b9ecf927f9a1bf205` |
+
+The independent test in `tests/qa-workbench.cpp` opened Portable project from the command palette in a 1422 × 853 editor. Its saved source had an unsaved clip assignment and mirror, a redoable edit and a paused timeline.
+
+- A 16 × 8 displayed sheet accepted a two-column clip. An inactive 9 × 8 fallback travelled with the project without constraining that grid.
+- The test entered a Unicode name and selected Sequence. Undo, Save and a simulated PNG drop left the open document unchanged. Both submissions rejected a second request before the result was polled.
+- Moving the fallback offline produced an inline error naming the sprite and file. Only the original scene and two images remained in the test directory. Restoring the image allowed a retry in the same dialog.
+- The report counted two images across three references. The asset and total byte counts matched the published files. The player and both licenses were present, and the mode marker contained exactly `sequence` followed by LF.
+- After accounting for relocated paths, the bundled scene matched the unsaved authored document. The original document’s bytes, modification time, revision, history, selection and paused pose survived. Redo and Undo still worked.
+- With both original images offline and the editor texture cache cleared, `Playback` started the right sprite at x = 1.5 and put it at x = 1.75 after 0.25 seconds. The cyan and magenta samples matched, and the entire WARP frame matched the paused editor frame byte for byte.
+
+The broader run passed six of seven suites. The separate `qa-transport` audio recovery test failed after 125 checks. At 03:13:12 UTC a separate retest passed 3,127 transport checks and both hidden player window modes. The independent editor test itself covers the editor and playback library in one process. The Windows folder picker, clipboard, opening Explorer and launching the standalone player are outside its scope.
+
+### Escape during export
+
+Both timing assertions passed in the final run. The test waited up to 30 seconds for the real export worker without consuming its result. It then sent Escape on the first frame able to display the result. The editor received the key and kept the dialog open. The missing-image error and the successful report each remained available after key release.
+
+### Preliminary dialog captures
+
+Two capture runs on 30 December 2026 produced different outcomes.
+
+- At 03:08:17 UTC the preview stopped after `project-error.png`. The console could not print Ω with code page 1252, so the underlying native diagnostic was lost. The success and moved-folder views were absent. The 122-character temporary root and the process ID in the capture put the original staged license path at 261 UTF-16 units. That is consistent with a path-length failure. The traceback alone cannot confirm it.
+- At 03:08:58 UTC the shorter local run completed 442 editor checks and produced 28 PNGs. I compared them with the earlier 23-image set. Twenty-two were byte-identical. The updated command menu showed Portable project. I inspected the five new views. The normal dialog and 150% compact view kept the folder controls, both modes and the footer visible. The collision message left the name selected for correction. The report showed one asset from two references. The compact moved-folder error fitted below the totals and above the buttons.
+
+The Simulation explanation in the first successful capture incorrectly grouped audio with disabled animation tracks. Iris corrected the text to reflect scene audio in Simulation and shortened the builder’s temporary path.
+
+### Revised dialog review
+
+At 03:21:55 UTC the release editor test passed all 442 capture checks in the original test environment with the shorter builder fixture. All 28 captures were present. The 23 views outside the project dialog matched the previous complete run byte for byte.
+
+I reviewed all five changed views. The Simulation text correctly includes scene audio. The radio controls had visible outlines in both modes. Their selected centers measured RGB (225, 155, 173), with the other center at (21, 19, 25). These colors switched sides when Sequence was active, including in the 1356 × 858 capture of a 904 × 572 layout at 150% scale. The folder collision, success report and compact moved-folder warning were legible. Unicode names stayed intact, and the controls fit without overlap. These images verify the wording and layout. They do not establish audio output on a physical device.
+
+### Long destination parent
+
+The independent retry passed with a parent of 181 UTF-16 units. At that length the old staging name took the first license path to 262 units, while the published license path measures 218. The editor preserved the complete parent behind the shortened label. The first attempt identified the missing image, and restoring it allowed the same dialog to publish the project. No editor test folder remained. Separately, the package suite read back a 259-unit license path and rejected a 260-unit path without leaving files.

@@ -4,6 +4,7 @@
 #include "engine/runtime.hpp"
 #include "engine/sprites.hpp"
 #include "engine/media.hpp"
+#include "engine/package.hpp"
 #include "imgui.h"
 #include <windows.h>
 #include <d3d11.h>
@@ -12,6 +13,8 @@
 #include <memory>
 #include <unordered_set>
 #include <filesystem>
+#include <future>
+#include <optional>
 
 namespace meridian {
 // Window input and swap-chain buffers use physical pixels. Layout, hit areas and
@@ -36,6 +39,7 @@ class Studio {
     void open(const std::string&);
     void import(const std::string&);
     bool mayClose();
+    bool packaging() const noexcept { return project.job.valid(); }
     bool busy() const {
         return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty() ||
                shot.pending || lightingShot.pending || spriteEdit.playing;
@@ -68,6 +72,15 @@ class Studio {
          playing = false;
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
     bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
+    bool showProject = false;
+    struct ProjectDialog {
+        enum Focus { None, Name, Browse, Done } focus = None;
+        bool active = false;
+        PlaybackMode mode = PlaybackMode::Simulation;
+        std::string name, parent, destination, error;
+        std::optional<ProjectReport> report;
+        std::future<ProjectReport> job;
+    } project;
     int commandIndex = 0, stillPreset = 2, stillWidth = 1920, stillHeight = 1080;
     std::string query, pendingPNG;
     struct ShotPreview {
@@ -175,6 +188,10 @@ class Studio {
     void toggleMovie();
     void exportFrame();
     void exportPNG();
+    void projectDialog();
+    static const char* projectNameIssue(const std::string& name);
+    bool startProject();
+    void pollProject();
     void renderShotPreview(bool lighting);
     void showShotPreview(ShotPreview&, int targetWidth, int targetHeight, float height,
                          bool changing = false);

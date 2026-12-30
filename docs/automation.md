@@ -10,6 +10,7 @@
 | `inspect FILE` | Counts and the fully populated scene under `scene` |
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS` | Scene after exactly that many fixed physics ticks |
+| `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
 | `render FILE --out IMAGE.png` | PNG frame and JSON renderer statistics |
 | `movie FILE --out MOVIE.mp4` | H.264 cinematic, with AAC when the scene has audio |
 
@@ -18,6 +19,10 @@ Use `--width W --height H` for either export. The default is 1280 × 720. Use `-
 Scene files omit properties of entities, force fields and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
 
 Use local drive paths. The Windows entry point accepts Unicode arguments. Inputs are UTF-8 JSON files. Successful commands write one JSON document to stdout and exit with code 0. Failures write JSON with `ok: false` and an `error` string to stderr and exit with code 1.
+
+The `playback` section of `schema` lists modes, initial position options and the [standalone player](player.md). To check another tool's scene edits, write a new file with `patch`, inspect it and use `package` with a fresh folder name. The default mode is `simulation`. Use `--mode sequence` for a recorded camera move. A successful package returns `ok`, absolute `output`, `mode`, total `bytes`, unique `assets`, their combined `assetBytes` and the original number of `references`. The player and notices must be present beside the editor. The [dependency rules](package.md) cover hidden objects and unused materials.
+
+To inspect a simulated pose visually, run `MeridianPlayer.exe FILE --mode simulation --ticks N --snapshot NEW.png`. This keeps the physics result, including on a keyed object. The CLI's `render` command evaluates recorded tracks and can replace the pose of a keyed object in a file saved by `step`. A simulated tick count and a sequence time answer different questions.
 
 `new`, `patch` and `step` emit a complete loadable scene on stdout. Append `--out PATH` to write the scene and receive a short report instead. The destination must be a new file in an existing folder. Existing files are never replaced. Save reports include `output`, `entityCount`, `fieldCount`, `cameraKeys` and `audioClips`. A saved physics run also reports ticks, seconds and unique contacts from the last tick.
 

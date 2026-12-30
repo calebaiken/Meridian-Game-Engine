@@ -3,8 +3,9 @@
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
 #include "engine/media.hpp"
-#include <d3d11.h>
-#include <wrl/client.h>
+#include "engine/installation.hpp"
+#include "engine/package.hpp"
+#include "engine/d3d11/render_device.hpp"
 #include <cmath>
 #include <chrono>
 #include "engine/runtime.hpp"
@@ -25,6 +26,7 @@ json usage() {
             "meridian-cli inspect scene-file",
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--out new-file]",
+            "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
             "meridian-cli render scene-file [--width W --height H --time seconds --warp] --out new.png",
             "meridian-cli movie scene-file [--width W --height H --fps rate --warp] --out new.mp4"};
 }
@@ -58,6 +60,12 @@ json schema() {
         {"usage", usage()},
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
+        {"playback",
+         {{"modes", {"simulation", "sequence"}},
+          {"defaultMode", "simulation"},
+          {"startOptions", {{"simulation", "--ticks"}, {"sequence", "--time"}}},
+          {"player", "MeridianPlayer.exe"},
+          {"snapshot", "--snapshot"}}},
         {"styles", {"pixel16", "pixel32", "clean", "cartoon", "realistic", "cinematic"}},
         {"shapes", {"box", "sphere", "cylinder", "plane", "sprite", "model"}},
         {"bodies", {"none", "static", "dynamic", "kinematic"}},
@@ -139,34 +147,6 @@ json report(const Scene& s) {
             {"audioClips", s.audio.size()}};
 }
 
-struct Offscreen {
-    using Driver = Microsoft::WRL::ComPtr<ID3D11Device>;
-    Driver device;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
-    Renderer renderer;
-    std::string adapter;
-    bool software = false;
-    Offscreen(bool forceWARP) {
-        auto init = [&](D3D_DRIVER_TYPE type) {
-            D3D_FEATURE_LEVEL feature = D3D_FEATURE_LEVEL_11_0;
-            return D3D11CreateDevice(nullptr, type, nullptr, 0, &feature, 1, D3D11_SDK_VERSION,
-                                     device.ReleaseAndGetAddressOf(), nullptr,
-                                     context.ReleaseAndGetAddressOf());
-        };
-        if (forceWARP || FAILED(init(D3D_DRIVER_TYPE_HARDWARE))) {
-            if (FAILED(init(D3D_DRIVER_TYPE_WARP)))
-                throw std::runtime_error("D3D11 unavailable");
-            software = true;
-        }
-        Microsoft::WRL::ComPtr<IDXGIDevice> gpu;
-        Microsoft::WRL::ComPtr<IDXGIAdapter> a;
-        DXGI_ADAPTER_DESC description{};
-        if (SUCCEEDED(device.As(&gpu)) && SUCCEEDED(gpu->GetAdapter(&a)) &&
-            SUCCEEDED(a->GetDesc(&description)))
-            adapter = utf8(description.Description);
-        renderer.init(device.Get(), context.Get());
-    }
-};
 template <class T> T number(const string& arg, T lo, T hi) {
     T v{};
     const auto end = arg.data() + arg.size();
@@ -198,9 +178,12 @@ json exportImage(const std::vector<string>& args) {
             h = number(args[i], 1, 8192);
         else if (movie && option == "--fps")
             fps = number(args[i], 1, 240);
-        else if (!movie && option == "--time")
-            time = number(args[i], 0.0, double(s.duration));
-        else if (option == "--out" && output.empty())
+        else if (!movie && option == "--time") {
+            time = number(args[i], 0.0, 3600.0);
+            if (float(time) > s.duration)
+                throw std::runtime_error("Time exceeds the sequence duration");
+            time = std::min(time, double(s.duration));
+        } else if (option == "--out" && output.empty())
             output = args[i];
         else
             throw std::runtime_error("Unsupported export option: " + option);
@@ -213,7 +196,7 @@ json exportImage(const std::vector<string>& args) {
     if (_wcsicmp(dest.extension().c_str(), movie ? L".mp4" : L".png") != 0)
         throw std::runtime_error(movie ? "Use .mp4 for movies" : "Use .png for frames");
     auto start = std::chrono::steady_clock::now();
-    Offscreen gpu(warp);
+    d3d::RenderDevice gpu(warp);
     auto& r = gpu.renderer;
     int frames = movie ? int(std::ceil(s.duration * fps)) : 1;
     std::unique_ptr<Media> media;
@@ -225,7 +208,7 @@ json exportImage(const std::vector<string>& args) {
     for (int i = 0; i < frames; ++i) {
         if (movie)
             time = double(i) / fps;
-        s.camera = sampleCamera(s, float(time));
+        s.camera = sampleCamera(s, time);
         sampleTransforms(s, time);
         r.draw(s, w, h, false);
         if (!r.warning().empty())
@@ -284,10 +267,46 @@ json exportImage(const std::vector<string>& args) {
     return result;
 }
 
+json exportProject(const std::vector<string>& args) {
+    string output, mode;
+    if (args.size() < 4 || args[1].empty() || args[1].starts_with("--"))
+        throw std::runtime_error("Package requires a scene and --out new-folder");
+    for (size_t i = 2; i < args.size(); i += 2) {
+        const auto& option = args[i];
+        if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+            throw std::runtime_error("Missing value for " + option);
+        if (option == "--out" && output.empty())
+            output = args[i + 1];
+        else if (option == "--mode" && mode.empty())
+            mode = args[i + 1];
+        else
+            throw std::runtime_error("Unknown or repeated package option: " + option);
+    }
+    if (output.empty())
+        throw std::runtime_error("Package requires --out new-folder");
+    if (mode.empty())
+        mode = "simulation";
+    if (mode != "simulation" && mode != "sequence")
+        throw std::runtime_error("Choose simulation or sequence for --mode");
+    const auto target = utf8(localFile(output).wstring());
+    const auto result =
+        packageProject(loadScene(args[1]), installedPlayerPath(), target,
+                       mode == "sequence" ? PlaybackMode::Sequence : PlaybackMode::Simulation);
+    return {{"ok", true},
+            {"output", target},
+            {"mode", mode},
+            {"bytes", result.bytes},
+            {"assetBytes", result.assetBytes},
+            {"assets", result.assets},
+            {"references", result.references}};
+}
+
 json run(std::vector<string> args) {
     if (args.empty() || args[0] == "--help" || args[0] == "-h")
         return {{"ok", true}, {"usage", usage()}};
     const auto command = args.front();
+    if (command == "package")
+        return exportProject(args);
     if (command == "render" || command == "movie")
         return exportImage(args);
     string output;

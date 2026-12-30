@@ -1,4 +1,5 @@
 #include "engine/scene.hpp"
+#include "engine/dependencies.hpp"
 #include "engine/fields.hpp"
 #include "engine/sprites.hpp"
 #include "engine/files.hpp"
@@ -89,18 +90,20 @@ template <class Key> struct Interval {
     float weight;
 };
 // Caller supplies a nonempty, time-ordered track. Cuts belong to the incoming key.
-template <class Key> static Interval<Key> interval(const std::vector<Key>& keys, float t) {
+template <class Key> static Interval<Key> interval(const std::vector<Key>& keys, double t) {
     auto i =
-        std::upper_bound(keys.begin(), keys.end(), t, [](float time, const Key& k) { return time < k.time; });
+        std::upper_bound(keys.begin(), keys.end(), t, [](double time, const Key& k) { return time < k.time; });
     if (i == keys.begin())
         return {*i, *i, 0};
     const auto& a = *(i - 1);
     if (i == keys.end() || i->cut)
         return {a, a, 0};
-    const float u = (t - a.time) / (i->time - a.time);
+    const float u = float((t - a.time) / (double(i->time) - a.time));
     return {a, *i, u * u * (3 - 2 * u)};
 }
-Camera sampleCamera(const Scene& s, float t) {
+Camera sampleCamera(const Scene& s, double t) {
+    if (!std::isfinite(t))
+        throw runtime_error("Invalid camera sample time");
     if (s.keys.empty())
         return s.camera;
     const auto [a, b, u] = interval(s.keys, t);
@@ -122,7 +125,7 @@ void sampleTransforms(Scene& s, double t) {
     for (auto& e : s.entities) {
         if (e.keys.empty())
             continue;
-        const auto [a, b, u] = interval(e.keys, float(t));
+        const auto [a, b, u] = interval(e.keys, t);
         e.position = mix(a.position, b.position, u);
         // Unwrapped Euler components preserve intentional multi-turn spins.
         e.rotation = mix(a.rotation, b.rotation, u);
@@ -354,28 +357,15 @@ Scene parseScene(const std::string& text) {
     validate(s);
     return s;
 }
-template <class S, class F> static void paths(S& s, F f) {
-    if (!s.environment.sky.empty())
-        f(s.environment.sky);
-    for (auto& e : s.entities)
-        if (!e.path.empty())
-            f(e.path);
-    for (auto& a : s.audio)
-        f(a.path);
-    for (auto& m : s.materials)
-        for (auto* path : {&m.albedo, &m.normal, &m.orm, &m.emissive})
-            if (!path->empty())
-                f(*path);
-}
 void resolveAssets(Scene& s, const std::string& sceneFile) {
     auto base = localFile(sceneFile).parent_path();
-    paths(s, [&](std::string& p) { p = utf8((base / wide(p)).lexically_normal().wstring()); });
+    visitAssetPaths(s, [&](std::string& p) { p = utf8((base / wide(p)).lexically_normal().wstring()); });
     validate(s);
 }
 bool referencesAsset(const Scene& s, const std::string& path) {
     auto dest = localFile(path);
     bool found = false;
-    paths(s, [&](const auto& p) {
+    visitAssetPaths(s, [&](const auto& p) {
         if (found)
             return;
         auto asset = localFile(p);
@@ -400,7 +390,8 @@ static void omitDefaults(json& value, const json& defaults) {
 }
 // Keep only one object's document tree alive. A compact file can contain
 // many ordinary objects and keys whose expanded defaults exceed the read limit.
-static std::string fileDocument(Scene&& scene, size_t limit) {
+std::string sceneDocument(Scene&& scene, size_t byteBudget) {
+    const auto limit = std::min(byteBudget, maxSceneBytes);
     validate(scene);
     auto objects = std::exchange(scene.entities, {});
     json header = scene;
@@ -459,12 +450,12 @@ void saveScene(const Scene& source, const std::string& path, bool replace, size_
     auto scene = source;
     if (referencesAsset(scene, path))
         throw runtime_error("Cannot overwrite a referenced asset");
-    paths(scene, [&](auto& p) {
+    visitAssetPaths(scene, [&](auto& p) {
         auto src = localFile(p);
         auto rel = src.lexically_relative(dest.parent_path());
         p = utf8((rel.empty() ? src : rel).generic_wstring());
     });
-    const auto text = fileDocument(std::move(scene), std::min(byteBudget, maxSceneBytes));
+    const auto text = sceneDocument(std::move(scene), byteBudget);
     publish(dest, text.data(), text.size(), replace);
 }
 } // namespace meridian

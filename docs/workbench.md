@@ -157,6 +157,23 @@ The PNG uses the scene camera or the current working cinematic pose with no edit
 
 In Cinematic, **K** records the edited pose and **Shift + K** stores an incoming cut. Press Delete to remove the single nearest key within 25 milliseconds of the playhead. Use the audio controls to select and edit clips. **Export > Movie (MP4)** writes the sequence with its recorded keys and audio mix.
 
+## Portable projects
+
+Open **Export > Portable project…**, **File > Portable project…** or search for **portable project** with **Ctrl + P**. Stop simulation or playback first. The export includes unsaved scene edits and the files currently on disk. In Cinematic, record any new pose with **K** before exporting. Scrubbing to a particular frame has no effect on the starting pose.
+
+1. Edit **Folder name**. Choose a single new folder name. A saved document starts with its own parent under **Save in**. For a new document, use **Browse…** to choose an existing folder on a local drive. Hover over a shortened path to read it in full.
+2. Choose what the included Windows player should run.
+
+   | Mode | What plays |
+   | --- | --- |
+   | **Simulation** (default) | Runs physics and force fields with scene audio. Camera keys and object transform tracks stay off. |
+   | **Sequence** | Plays the recorded camera and object tracks with the audio mix for the displayed duration. Physics stays off. |
+
+3. Select **Create folder**. The editor checks and copies the linked files in the background. Let it finish before closing Meridian. Existing folders and files cannot be replaced. If a name is taken, edit it and retry. If an asset is missing, restore the linked file and retry, or cancel and repair the link in the editor. Hidden objects and unused materials can still reference files that need to travel with the project.
+4. Check the destination, asset count and total size. Use **Copy path** or **Open folder** to find the result. Share the whole folder, including the player, licenses and assets. Open **MeridianPlayer.exe** in that folder to play the project.
+
+Tab and Shift + Tab move between controls. Press Space to select a focused mode. Enter finishes a name edit. Escape cancels an active edit first, then dismisses the dialog. Once copying starts the editor waits for the result before allowing dismissal. Exporting leaves the open document, its saved file and undo history in place. Save separately to keep your local changes.
+
 ## Protecting work
 
 If a viewport draw fails, the editor stops playback or simulation and displays the renderer's message. The previous image and picking controls stay hidden. Save your work, edit through the hierarchy or inspector, undo a change, or choose **Retry**. Edits and viewport size changes request a fresh draw automatically.
@@ -203,6 +220,7 @@ Review the PNGs at their saved sizes. Use the [independent editor suite](qa-work
 | Animation | In `sequence.png`, the timeline shows the final pose of a generated two-joint clip. The editor test compares every pixel of a PNG at the playhead with the clean viewport, then checks endpoint rewind, the playback clock and return to the rest pose. |
 | Sprite animation | Check the selected cell and frame order in `sprites.png`, then inspect the 904 × 572 controls in `sprites-compact.png` and `sheet-compact.png`. In `sprite-sequence.png`, frame 2 starts at 0.290 s. The test compares a clean PNG with the playhead and checks that the preceding representable instant still shows frame 1. |
 | Recovery and export | In `recovery.png`, verify that the message and Retry fit without covering the hierarchy. Compare `export.png` and `export-portrait.png` for the same shot at different aspects. A saved PNG should match the working pose without overlays. |
+| Portable projects | Check `project.png` and `project-compact.png` for folder controls and player modes at full and compact sizes. In `project-error.png`, a collision should leave the draft editable. In `project-created.png`, check the destination and a report of one asset for two references. In `project-moved.png`, the missing-folder error must clear the total size and footer. Verify native Browse, cancellation, clipboard and Open folder separately on Windows. |
 | Model import | The editor test removes its temporary GLB before first draw, then checks the rendered mesh, cached clip names and any unexpected asset loads. It covers rejected and successful replacements and one-step undo and redo. |
 | Display density | Compare all three DPI frames. The field border must remain visible, names must end at complete glyphs and the selected surface must stay in the same logical position. |
 
@@ -253,6 +271,14 @@ The 09:35:32 UTC integrated run passed all 32 test targets. The 09:33:32 editor 
 The editor test separately checked a 10 × 8 base image with an overriding 256 × 128 color map. Four columns by two rows produced a square cell. The sheet reused the resident material image, and **Fit cell** changed a 4 × 2 sprite to 2 × 2. The test also covered a material without a color map, a path serving as both fallback and active texture, each of the four map types on a hidden sprite, and retiming an existing clip with unavailable artwork.
 
 For 0.3.0, the final capture run passed 381 checks. All 23 PNGs matched the preceding 23-image review byte for byte. I rechecked the sheet and inspector at 904 × 572. The controls, frame holds and footer remained visible. Material overrides were verified through the editor's input, texture and scene-state checks. The screenshot fixture uses a sprite's original image.
+
+### Portable project review, 30 December 2026
+
+The initial integrated editor run passed 353 checks, including keyboard mode selection, a Unicode folder collision and retry, exporting unsaved edits without modifying the source file, and sampling a camera one representable instant before a cut. The independent run passed 973 checks. It restored a missing linked file, retried in the same dialog and reproduced the selected sequence frame with the original images offline. The separate audio transport test failed its 24 Hz recovery check in that run. Editor results alone do not verify native player audio.
+
+The subsequent transport and hidden player window checks passed. See the [player review](qa-player.md) for their scope. A separate early capture stopped during export from a deeply nested temporary directory. A console encoding error obscured the exact native failure. The staging license path measured 261 UTF-16 units in the reconstructed fixture. The editor test now uses a shorter private folder. Long destination paths are exercised separately by package tests.
+
+The updated editor run passed 442 checks in capture mode, including 28 software-rendered frames. I inspected all five project screens. Both modes mention audio, the keyboard-selected folder name preserves Unicode, and the 904 × 572 report keeps the missing-folder error clear of the size readout and footer. The compact mode picker also fits at 150% display density. The automated test exercises an unavailable destination without launching Explorer. Native folder selection and successful Explorer launch remain manual checks.
 
 | 0.3.0 Release test | SHA-256 |
 | --- | --- |

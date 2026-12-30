@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.3.0 LANGUAGES CXX)
+project(Meridian VERSION 0.4.0 LANGUAGES CXX)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "Meridian currently requires the Windows SDK and MSVC.")
 endif()
@@ -17,14 +17,28 @@ target_include_directories(studio_ui PUBLIC ${IM} ${IM}/backends)
 add_library(meridian STATIC engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
   engine/assets.cpp engine/geometry.cpp engine/image_io.cpp engine/rig.cpp engine/media.cpp
   engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
-  engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp)
+  engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
+  engine/playback.cpp engine/package.cpp)
 include(cmake/shaders.cmake)
 target_include_directories(meridian PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(meridian PUBLIC d3d11 dxgi ole32 windowscodecs)
 add_library(editor_core STATIC editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp
-  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp)
+  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
+  editor/project.cpp)
 target_link_libraries(editor_core PUBLIC meridian studio_ui comdlg32 shell32 dwmapi)
+add_executable(MeridianPlayer WIN32 player/main.cpp player/launch.cpp player/window.cpp editor/app.rc)
+target_compile_definitions(MeridianPlayer PRIVATE MERIDIAN_PLAYER)
+target_include_directories(MeridianPlayer PRIVATE editor)
+target_link_libraries(MeridianPlayer PRIVATE meridian shell32)
+set(player_notices vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt)
+set(notice_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/licenses")
+add_custom_target(player-notices
+  COMMAND ${CMAKE_COMMAND} -E make_directory "${notice_dir}"
+  COMMAND ${CMAKE_COMMAND} -E copy_if_different ${player_notices} "${notice_dir}"
+  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" VERBATIM)
+add_dependencies(MeridianPlayer player-notices)
 add_executable(MeridianStudio WIN32 editor/window.cpp editor/app.rc tools/cli.cpp)
+add_dependencies(MeridianStudio MeridianPlayer)
 target_include_directories(MeridianStudio PRIVATE editor)
 set_target_properties(MeridianStudio PROPERTIES OUTPUT_NAME Meridian)
 target_link_libraries(MeridianStudio PRIVATE editor_core)
@@ -36,7 +50,8 @@ include(CTest)
 if(BUILD_TESTING)
   foreach(test scene physics fields qa-fields sprites qa-sprites runtime media render materials rig rig-render cinematic editor layers
                qa-workbench qa-dynamics qa-sensors qa-rigging lighting radiance qa-radiance
-               prefilter qa-prefilter qa-rotation qa-sky qa-lights qa-bloom shading qa-shading)
+               prefilter qa-prefilter qa-rotation qa-sky qa-lights qa-bloom shading qa-shading
+               playback qa-playback package qa-package qa-transport)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -44,12 +59,21 @@ if(BUILD_TESTING)
   add_test(NAME cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  add_test(NAME player COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/player.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
+  set_tests_properties(player PROPERTIES TIMEOUT 120)
+  add_executable(test-qa-player-window tests/qa-player-window.cpp player/window.cpp)
+  target_link_libraries(test-qa-player-window PRIVATE meridian shell32)
+  add_test(NAME qa-player-window COMMAND test-qa-player-window)
+  set_tests_properties(qa-player-window PROPERTIES TIMEOUT 35)
+  add_dependencies(test-editor MeridianPlayer)
+  add_dependencies(test-qa-workbench MeridianPlayer)
   target_link_libraries(test-editor PRIVATE editor_core)
   target_link_libraries(test-layers PRIVATE editor_core)
   target_link_libraries(test-qa-workbench PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
   set_tests_properties(editor qa-workbench PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
-install(TARGETS MeridianStudio meridian-cli RUNTIME DESTINATION .)
+install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)
 install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)
-install(FILES vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt DESTINATION licenses)
+install(FILES ${player_notices} DESTINATION licenses)

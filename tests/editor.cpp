@@ -4,6 +4,7 @@
 #include "engine/fields.hpp"
 #include "rig-fixtures.hpp"
 #include <algorithm>
+#include <chrono>
 #include <DirectXMath.h>
 #include <cmath>
 #include <d3d11.h>
@@ -1431,6 +1432,200 @@ struct StudioChecks {
         fs::remove(project);
         s.loaded(Scene{}, {});
     }
+    void projectChecks() {
+        for (const auto* candidate : {"", ".", "..", " ", "sub/file", "..\\outside", "C:relative",
+                                      "clip:track", "AUX.mp4", "com1 .txt", "lpt²", "CONIN$", "NUL", "name.",
+                                      "trailing ", "st*ar", "invalid\xff", "two\nlines"})
+            require(Studio::projectNameIssue(candidate) != nullptr, "Reject an unsafe project folder name");
+        require(!Studio::projectNameIssue("Données Ω") && !Studio::projectNameIssue("COM12") &&
+                    !Studio::projectNameIssue(std::string(255, 'a')) &&
+                    Studio::projectNameIssue(std::string(256, 'a')) &&
+                    Studio::projectNameIssue(std::string("A\0B", 3)),
+                "Allow legitimate Unicode and distinguish a long name from a device or embedded NUL");
+        auto& io = ImGui::GetIO();
+        auto flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        io.DisplaySize = {1422, 853};
+        s.loaded({}, {});
+        s.showProject = true;
+        key(ImGuiKey_F5);
+        frame();
+        require(s.project.active && !s.simulating,
+                "The queued export blocks a simultaneous simulation shortcut");
+        io.AddInputCharactersUTF8("Draft Ω");
+        frame();
+        require(s.project.name == "Draft Ω", "The proposed name is ready to replace from the keyboard");
+        key(ImGuiKey_Escape);
+        require(s.project.active && s.project.name == "Untitled Player", "Escape cancels only the name edit");
+        require(s.project.active && s.project.parent.empty() && !s.startProject() && !s.packaging(),
+                "An untitled document needs an explicit export location");
+        click(533, 599);
+        require(!s.project.active && !s.dirty, "Cancel portable export without making a scene edit");
+
+        rigchecks::Temp tmp;
+        const auto parent = tmp.folder / L"Project export Ω";
+        const auto file = parent / L"Camera study.meridian", sheet = parent / L"Registration.png";
+        const auto occupied = parent / L"Camera study Ω Player", destination = parent / L"Étude Ω";
+        require(fs::create_directories(occupied), "Temporary export workspace");
+        publish(occupied / L"keep.txt", "keep", 4);
+        savePNG({2, 1, {139, 67, 83, 255, 218, 180, 118, 255}}, utf8(sheet.wstring()));
+        Scene world;
+        world.name = "Camera study Ω";
+        world.dimension = Dimension::Flat;
+        world.style = Style::Clean;
+        world.camera = defaultCamera(world.dimension);
+        auto camera = world.camera;
+        camera.position.x = 2;
+        world.keys = {{0, world.camera, false}, {.5f, camera, true}};
+        for (uint32_t id : {1u, 2u}) {
+            auto& e = world.entities.emplace_back();
+            e.name = id == 1 ? "First sample" : "Second sample";
+            e.id = id;
+            e.shape = Shape::Sprite;
+            e.position.x = id == 1 ? -3.5f : 3.5f;
+            e.size = {2, 1, 1};
+            e.path = utf8(sheet.wstring());
+        }
+        const auto source = utf8(file.wstring());
+        saveScene(world, source, false);
+        const auto original = readBytes(source, maxSceneBytes);
+        s.loaded(world, source);
+        s.switchWorkspace(2);
+        s.seek(std::nextafter(.5, 0.));
+        require(s.motion.camera.position.x == 0, "Camera keeps its prior pose one double before a cut");
+        s.seek(.5);
+        require(s.motion.camera.position.x == 2, "Camera switches on the exact cut");
+        s.switchWorkspace(0);
+        s.scene.duration = 3.75f;
+        s.commit("Updated duration");
+        s.select(2);
+        auto revision = s.revision;
+        frame();
+        frame();
+        chord(ImGuiKey_P);
+        frame();
+        io.AddInputCharactersUTF8("portable project");
+        frame();
+        frame();
+        io.AddKeyEvent(ImGuiKey_Enter, true);
+        frame();
+        s.import(utf8(sheet.wstring()));
+        require(s.showProject && s.scene.entities.size() == 2 && s.revision == revision,
+                "A shell drop between the command and the modal cannot edit the document");
+        io.AddKeyEvent(ImGuiKey_Enter, false);
+        frame();
+        frame();
+        frame();
+        require(s.project.active && s.project.mode == PlaybackMode::Simulation &&
+                    s.project.parent == utf8(parent.wstring()) && s.project.name == "Camera study Ω Player",
+                "Commands opens a simulation draft beside the saved scene");
+        capture(L"project.png");
+
+        key(ImGuiKey_Tab); // Browse
+        key(ImGuiKey_Tab); // Simulation
+        key(ImGuiKey_Tab); // Sequence
+        key(ImGuiKey_Space);
+        require(s.project.mode == PlaybackMode::Sequence && !s.simulating && !s.playing,
+                "Tab and Space choose Sequence without affecting playback");
+        modifier(ImGuiMod_Shift, true);
+        key(ImGuiKey_Tab);
+        modifier(ImGuiMod_Shift, false);
+        key(ImGuiKey_Space);
+        require(s.project.mode == PlaybackMode::Simulation, "Shift+Tab and Space return to Simulation");
+
+        // Exercise the same logical hit areas after moving the open modal to two compact displays.
+        for (auto density : {1.25f, 1.5f}) {
+            io.DisplaySize = {904, 572};
+            io.DisplayFramebufferScale = {density, density};
+            frame();
+            frame();
+            click(465, 319);
+            require(s.project.mode == PlaybackMode::Sequence && !s.playing && !s.simulating,
+                    "Compact Sequence control changes the player mode without starting playback");
+            if (density == 1.5f)
+                capture(L"project-compact.png");
+            click(242, 319);
+            require(s.project.mode == PlaybackMode::Simulation, "Compact Simulation remains in reach");
+        }
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        frame();
+        frame();
+        click(724, 459);
+        auto finish = [&] {
+            using namespace std::chrono;
+            auto deadline = steady_clock::now() + seconds(30);
+            while (s.packaging() && steady_clock::now() < deadline) {
+                s.project.job.wait_for(milliseconds(10));
+                frame();
+            }
+            require(!s.packaging(), "The portable project worker returned");
+            frame();
+            frame();
+        };
+        click(825, 599);
+        finish();
+        require(!s.project.report && s.project.error.find("already exists") != std::string::npos &&
+                    s.project.mode == PlaybackMode::Sequence && s.project.name == "Camera study Ω Player" &&
+                    fs::file_size(occupied / L"keep.txt") == 4 && !fs::exists(occupied / L"main.meridian"),
+                "A collision preserves the existing folder, name and player mode");
+        capture(L"project-error.png");
+        chord(ImGuiKey_A);
+        io.AddInputCharactersUTF8("Étude Ω");
+        frame();
+        key(ImGuiKey_Enter);
+        require(s.project.name == "Étude Ω" && s.project.error.empty() && !s.packaging() &&
+                    !fs::exists(destination),
+                "Name correction keeps Unicode intact and Enter commits only the edit");
+        io.AddMousePosEvent(825, 599);
+        frame();
+        io.AddMouseButtonEvent(0, true);
+        frame();
+        io.AddMouseButtonEvent(0, false);
+        frame();
+        require(s.packaging() && !s.mayClose(), "A pending copy blocks close before the first result poll");
+        finish();
+        if (!s.project.error.empty())
+            throw std::runtime_error(s.project.error);
+        require(s.project.active && s.project.report &&
+                    s.project.destination == utf8(destination.wstring()) && s.project.report->assets == 1 &&
+                    s.project.report->references == 2 &&
+                    s.project.report->assetBytes == fs::file_size(sheet) &&
+                    s.project.report->bytes > s.project.report->assetBytes,
+                "The report counts one copied asset for two source references");
+        capture(L"project-created.png");
+        auto prepared = loadScene(utf8((destination / L"main.meridian").wstring()));
+        auto mode = readBytes(utf8((destination / L"playback.txt").wstring()), 64);
+        require(std::string(mode.begin(), mode.end()) == "sequence\n" && prepared.duration == 3.75f &&
+                    prepared.entities.size() == 2 && prepared.entities[0].path == prepared.entities[1].path &&
+                    localFile(prepared.entities[0].path) == destination / L"assets" / L"a1.png",
+                "The project contains the unsaved edit and portable image links");
+        // Remove only this test's published files before exercising the missing-folder path.
+        for (const auto* item :
+             {L"assets/a1.png", L"assets", L"licenses/cgltf-LICENSE.txt", L"licenses/json-LICENSE.txt",
+              L"licenses", L"MeridianPlayer.exe", L"main.meridian", L"playback.txt"})
+            fs::remove(destination / item);
+        require(fs::remove(destination), "The test project is no longer at the published location");
+        io.DisplaySize = {904, 572};
+        frame();
+        frame();
+        click(421, 459);
+        require(s.project.report && !s.project.error.empty() && s.project.active,
+                "A missing destination keeps the report open with a recoverable error");
+        capture(L"project-moved.png");
+        click(589, 459);
+        require(!s.project.active && s.path == source && s.revision == revision && s.dirty &&
+                    s.selection == 2 && s.history.size() == 1 && readBytes(source, maxSceneBytes) == original,
+                "Done preserves document bytes, selection, undo and dirty state");
+        s.undo(false);
+        require(!s.dirty && s.scene.duration == world.duration,
+                "Undo after export reaches the saved revision");
+        s.loaded({}, {});
+        io.ConfigFlags = flags;
+        io.DisplaySize = {1422, 853};
+        for (const auto& item : {occupied / L"keep.txt", occupied, sheet, file, parent})
+            fs::remove(item);
+    }
     void displayChecks() {
         auto& io = ImGui::GetIO();
         RenderStats one;
@@ -1704,6 +1899,7 @@ struct StudioChecks {
         modelImportChecks();
         animatedPreviewChecks();
         spriteChecks();
+        projectChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

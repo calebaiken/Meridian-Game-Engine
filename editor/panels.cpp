@@ -114,6 +114,8 @@ void Studio::header(float w) {
             showStill = true;
         if (I::MenuItem("Export movie…"))
             showExport = true;
+        if (I::MenuItem("Portable project…"))
+            showProject = true;
         if (workspace == 0 && !scene.spriteClips.empty()) {
             I::Separator();
             if (I::MenuItem("Unused sprite clips…"))
@@ -195,6 +197,8 @@ void Studio::header(float w) {
             showStill = true;
         if (I::MenuItem("Movie (MP4)…"))
             showExport = true;
+        if (I::MenuItem("Portable project…"))
+            showProject = true;
         I::EndPopup();
     }
     I::EndDisabled();

@@ -1,0 +1,70 @@
+Meridian 0.4.0 | Windows x64 Release | 2026-12-30 03:27 UTC
+Selected native test output. Launch paths and CTest prefixes omitted.
+
+editor
+358 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.
+
+qa-workbench
+WARP sky RGB at the viewport center  (197, 96, 197)  (213, 118, 213)  (152, 118, 230)  (35, 107, 42)
+976 independent workbench checks passed.
+
+playback
+209 playback checks passed
+
+qa-playback
+Simulation 0 at 1.25 s x 6.875 callback trace BEABSABXABEABSABSABSABSABSABSA
+Simulation 1 at 1.25 s x 6.875 callback trace BEABSABXABEABSABSABSABSABSABSA
+Simulation 2 at 1.25 s x 6.875 callback trace BEABSABXABEABSABSABSABSABSABSA
+Sequence checked 5 clock boundaries and 100 centisecond advances, simulation callbacks 0
+24 fps strip sampled at 24, 48 and 120 Hz across both clocks
+750 ms wall time, 3 stalled or 6 unstalled simulation ticks, same sequence pose
+Rate switches 1 to 64 to 32 Hz, ran 3 ticks and discarded 0.71875 s
+Simulation 24 to 48 Hz after 9 ticks, time 0.20833333333333334 s, cell 5
+Simulation 24 to 120 Hz after 21 ticks, time 0.20833333333333334 s, cell 5
+25 capture timestamps, 3 request orders, peak horizontal error 7.0642541949439419e-07 m
+Ordinary allocations over 240 calls each, sequence 0 simulation 0 seek 0
+Focus input trace 0 6 0 0 3 0 0
+1539 playback checks and 0 failures
+
+package
+15 references, 6 files, 100957 asset bytes, 103309 package bytes after relocation
+Windows path limits, parents 181 and 230 units, 259 accepted, 260 refused before copy
+351 package checks passed
+
+qa-package
+  15 references, 11 unique media, 50162 media bytes, 52979 total bytes
+  Three WARP frames, 46080 pixels identical, 12 picks, 24000 PCM samples and HDR decoded
+PASS Unicode relocation and independent WARP readback
+  0 references, 0 unique media, 0 media bytes, 1017 total bytes
+PASS Asset-free simulation layout
+  Eight preexisting or unavailable targets preserved
+PASS Destination and unrelated file preservation
+  10 missing sources rejected with owner and filename
+PASS Missing scene media
+  Three missing, three empty and two exclusively opened files left no partial package
+PASS Runtime sources and exclusive locks
+  Five malformed media and four invalid bindings rejected
+PASS Decode, animation and active map validation
+  Six invalid paths and incompatible file uses rejected
+PASS Path validation and file identity
+  15 references, 11 unique media, 50162 media bytes, 52979 total bytes
+  One late rejection and a successful retry preserved a staging-like neighbor
+PASS Late rejection, retry and staging isolation
+  15 references, 11 unique media, 50162 media bytes, 52979 total bytes
+  Parent 185 UTF-16 units, notice 259 published and read, 260 rejected without residue
+PASS Long Unicode output and exact Windows path limit
+43 rejected exports preserved the scratch inventory
+526 package assertions passed, 0 cases failed
+
+qa-transport
+3127 player transport checks passed
+
+qa-player-window
+Hidden WARP player passed simulation and sequence window checks
+
+interference (separate run, 2026-12-30 03:22 UTC)
+15 references, 6 files, 100957 asset bytes, 103309 package bytes after relocation
+Windows path limits, parents 181 and 230 units, 259 accepted, 260 refused before copy
+Added file preserved, no project published
+Edited file preserved, no project published
+368 package checks passed

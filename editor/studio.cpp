@@ -54,6 +54,11 @@ void Studio::alert(const std::string& e) {
     status = "Check the last action";
 }
 bool Studio::mayClose() {
+    // Minimized windows suspend frames. Collect a completed job on a taskbar close too.
+    if (packaging() && window && IsIconic(window))
+        pollProject();
+    if (packaging())
+        return false;
     if (spriteEdit.entity && MessageBoxW(window, L"Discard the open sprite sheet draft?", L"Meridian",
                                          MB_YESNO | MB_ICONQUESTION) != IDYES)
         return false;
@@ -215,7 +220,7 @@ void Studio::loaded(Scene s, const std::string& name) {
     status = path.empty() ? "New scene" : "Scene opened";
 }
 void Studio::open(const std::string& file) {
-    if (file.empty())
+    if (file.empty() || showProject || project.active)
         return;
     try {
         if (mayClose())
@@ -519,7 +524,7 @@ Media& Studio::audio() {
     return *media;
 }
 void Studio::import(const std::string& file) {
-    if (file.empty() || simulating || playing || writer)
+    if (file.empty() || simulating || playing || writer || showProject || project.active)
         return;
     // A shell drop can arrive outside the ImGui event loop. Keep a pending
     // sheet draft intact instead of switching scenes or changing its revision.
@@ -701,7 +706,7 @@ void Studio::seek(double t) {
     time = std::clamp(t, 0., double(scene.duration));
     if (!playing)
         motion = scene;
-    motion.camera = sampleCamera(scene, float(time));
+    motion.camera = sampleCamera(scene, time);
     sampleTransforms(motion, time);
     repaint = true;
 }
@@ -757,7 +762,7 @@ void Studio::exportFrame() {
         const int h = heights[output], w = (h * 16 / 9) & ~1, fps = frameRates[fpsIndex];
         if (exportIndex < frameCount) {
             const double t = double(exportIndex) / fps;
-            preview.camera = sampleCamera(scene, float(t));
+            preview.camera = sampleCamera(scene, t);
             sampleTransforms(preview, t);
             renderer.draw(preview, w, h, false, 0);
             if (!renderer.warning().empty())
@@ -806,7 +811,8 @@ void Studio::exportPNG() {
 }
 void Studio::actions() {
     auto& io = I::GetIO();
-    if (io.WantTextInput ||
+    // The command palette closes one frame before its requested modal opens.
+    if (showProject || project.active || io.WantTextInput ||
         I::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || writer)
         return;
     auto pressed = [](ImGuiKey k) { return I::IsKeyPressed(k, false); };

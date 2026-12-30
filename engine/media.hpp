@@ -9,6 +9,9 @@ class Media {
     Media();
     ~Media();
     float duration(const std::string& path);
+    // Decode a complete source through the playback PCM format without an
+    // output device. Throws for an empty, malformed or over-budget stream.
+    void verifyAudio(const std::string& path);
     void play(const std::vector<AudioClip>& clips, float time);
     void stop();
 

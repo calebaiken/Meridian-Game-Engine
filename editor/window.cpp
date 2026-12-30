@@ -311,7 +311,11 @@ int run(HINSTANCE module, int show) {
                 break;
             if (minimized || (capture.empty() && settle == 0 && !studio.busy() &&
                               !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive())) {
-                MsgWaitForMultipleObjectsEx(0, nullptr, INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+                // Poll the file worker at 10 Hz without continuously redrawing the viewport.
+                DWORD wait = !minimized && studio.packaging() ? 100 : INFINITE;
+                if (MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
+                    WAIT_TIMEOUT)
+                    settle = 1;
                 last = clock::now();
                 continue;
             }

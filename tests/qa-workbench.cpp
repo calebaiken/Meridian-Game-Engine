@@ -2,6 +2,7 @@
 #include "editor/studio.hpp"
 #include "engine/assets.hpp"
 #include "engine/files.hpp"
+#include "engine/playback.hpp"
 #include "imgui_impl_dx11.h"
 #include <algorithm>
 #include <array>
@@ -9,6 +10,7 @@
 #include <cmath>
 #include <cstring>
 #include <d3d11.h>
+#include <future>
 #include <iostream>
 #include <numbers>
 #include <wrl/client.h>
@@ -61,12 +63,20 @@ bool same(Vector a, Vector b) {
     return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]) < .00002;
 }
 struct Files {
-    fs::path folder = fs::current_path() / (L"qa-editor-" + std::to_wstring(GetCurrentProcessId()));
+    static fs::path testFolder(size_t minimum) {
+        auto path = fs::current_path() / (L"qa-editor-" + std::to_wstring(GetCurrentProcessId()));
+        if (path.native().size() < minimum)
+            path += std::wstring(minimum - path.native().size(), L'q');
+        return path;
+    }
+    fs::path folder;
     fs::path scene = folder / L"Editor Δ.meridian";
     fs::path sky = folder / L"Sunset Ω.hdr";
     fs::path sheet = folder / L"Grid Σ.png";
     fs::path linked = folder / L"Link Ω.png";
-    Files() { expect(fs::create_directory(folder), "Fresh destination for the save checks"); }
+    explicit Files(size_t minimum = 0) : folder(testFolder(minimum)) {
+        expect(fs::create_directory(folder), "Fresh destination for the save checks");
+    }
     ~Files() {
         std::error_code ec;
         fs::remove(scene, ec);
@@ -74,6 +84,22 @@ struct Files {
         fs::remove(sheet, ec);
         fs::remove(linked, ec);
         fs::remove(folder, ec);
+    }
+};
+struct ProjectFiles : Files {
+    // The former GUID staging path took the first license to 262 UTF-16 units for this parent.
+    // The requested project and all its final files fit well within the ordinary Windows path limit.
+    static constexpr size_t minimumParent = 181;
+    ProjectFiles() : Files(minimumParent) {}
+    const fs::path output = folder / L"Project Ω";
+    const fs::path offline = folder / L"Offline.png";
+    const fs::path held = folder / L"Held.png";
+    ~ProjectFiles() {
+        // Files creates a fresh process-specific folder. Clean up only this test's outputs.
+        std::error_code ec;
+        fs::remove(offline, ec);
+        fs::remove(held, ec);
+        fs::remove_all(output, ec);
     }
 };
 Scene spriteFixture(const std::string& path) {
@@ -1323,6 +1349,184 @@ struct StudioChecks {
         expect(!app.dirty && app.scene.spriteClips == library.spriteClips,
                "Undo restores the complete clip in a document without sprites");
     }
+    void submitProject(const ProjectFiles& files) {
+        const auto& dialog = app.project;
+        expect(dialog.active && !dialog.report && !app.packaging() &&
+                   dialog.name == utf8(files.output.filename().wstring()) &&
+                   fs::equivalent(localFile(dialog.parent), files.folder),
+               "Publish only to the fresh test directory");
+        mouse(826, 599); // Create folder
+        button(0, true);
+        button(0, false);
+        // Check before the next frame polls the job, even if the small export has already finished.
+        expect(app.packaging() && !app.startProject(), "The running export must reject a second submission");
+        // Model an Escape press queued during copying, delivered on the first frame with a ready result.
+        // Waiting here leaves the future intact for the editor to consume in its normal frame loop.
+        if (dialog.job.wait_for(std::chrono::seconds(30)) != std::future_status::ready)
+            throw std::runtime_error("The editor did not receive the portable export result");
+        io.AddKeyEvent(ImGuiKey_Escape, true);
+        frame();
+        expect(ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !app.packaging() && dialog.active,
+               "Escape queued during export must leave the just-received result visible");
+        io.AddKeyEvent(ImGuiKey_Escape, false);
+        frame();
+    }
+    void portableProject() {
+        ProjectFiles files;
+        const auto path = utf8(files.scene.wstring()), image = utf8(files.sheet.wstring());
+        const auto fallback = utf8(files.linked.wstring());
+        auto source = spriteFixture(image);
+        // The inactive fallback must travel too, but only the displayed map uses the two-column grid.
+        savePNG({9, 8, std::vector<uint8_t>(9 * 8 * 4, 255)}, fallback);
+        auto& surface = source.materials.emplace_back();
+        surface.id = 11;
+        surface.albedo = image;
+        surface.unlit = true;
+        source.entities.front().material = surface.id;
+        source.entities.front().path = fallback;
+        source.entities.front().spriteClip = 0;
+        auto& right = source.entities.back();
+        setTransformKey(right, 0);
+        right.position.x = 2;
+        setTransformKey(right, .5f);
+        right.position.x = 1.5f;
+        saveScene(source, path, false);
+        const auto disk = readBytes(path, 65536), pixels = readBytes(image, 4096);
+        const auto original = readBytes(fallback, 4096);
+        const auto stamp = fs::last_write_time(files.scene);
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        app.loaded(loadScene(path), path);
+        expect(app.assignSpriteClip(app.scene.entities.front(), 42) &&
+                   app.scene.entities.front().spriteClip == 42 && app.history.size() == 1,
+               "The displayed 16-pixel albedo accepts two columns despite a 9-pixel inactive fallback");
+        app.select(8);
+        frame();
+        frame();
+        click(1142, 344); // Keep an unsaved horizontal mirror and a redoable vertical mirror.
+        click(1220, 344);
+        control(ImGuiKey_Z);
+        app.switchWorkspace(2);
+        app.select(8);
+        app.seek(.25);
+        frame();
+        frame();
+        expect(app.dirty && app.history.size() == 2 && app.future.size() == 1 &&
+                   app.scene.entities.at(1).flipX && !app.scene.entities.at(1).flipY &&
+                   app.scene.entities.at(1).position.x == 1.5f &&
+                   app.motion.entities.at(1).position.x == 1.75f,
+               "Start export with an unsaved change and a distinct sampled pose");
+        spriteColors(6, 5); // Cyan on the left, mirrored magenta on the right.
+        const auto authored = serializeScene(app.scene), pose = serializeScene(app.motion);
+        const auto revision = app.revision, saved = app.savedRevision;
+        const auto preview = app.renderer.pixels();
+        auto unchanged = [&] {
+            expect(app.path == path && app.sourceRecorded && app.revision == revision &&
+                       app.savedRevision == saved && app.dirty && app.history.size() == 2 &&
+                       app.future.size() == 1 && serializeScene(app.scene) == authored,
+                   "Export must preserve the unsaved scene, path and both history branches");
+            expect(app.workspace == 2 && app.selection == 8 && app.chosen.size() == 1 &&
+                       app.chosen.contains(8) && app.time == .25 && serializeScene(app.motion) == pose,
+                   "Export must preserve the selected sprite and cinematic playhead");
+            expect(readBytes(path, 65536) == disk && fs::last_write_time(files.scene) == stamp,
+                   "Export must never save the source document as a side effect");
+        };
+
+        control(ImGuiKey_P);
+        frame();
+        io.AddInputCharactersUTF8("Portable project");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        frame();
+        auto& dialog = app.project;
+        expect(dialog.active && fs::equivalent(localFile(dialog.parent), files.folder),
+               "The portable project command uses the source scene's parent directory");
+        expect(wide(dialog.parent).size() >= ProjectFiles::minimumParent &&
+                   dialog.parent == utf8(files.folder.wstring()),
+               "The shortened path label must preserve the complete long parent for export");
+        const auto name = utf8(files.output.filename().wstring());
+        click(750, 327); // Folder name
+        control(ImGuiKey_A);
+        io.AddInputCharactersUTF8(name.c_str());
+        frame();
+        click(724, 459); // Sequence
+        expect(dialog.name == name && dialog.mode == PlaybackMode::Sequence,
+               "Enter a Unicode project name and choose sequence playback");
+        control(ImGuiKey_Z);
+        control(ImGuiKey_S);
+        app.import(image); // A shell drop arrives outside the ImGui shortcut handlers.
+        unchanged();
+
+        // The fallback is absent from the displayed material but must still travel with the sprite.
+        fs::rename(files.linked, files.offline);
+        submitProject(files);
+        expect(dialog.active && !dialog.report && dialog.name == name &&
+                   dialog.mode == PlaybackMode::Sequence && dialog.error.find("Left") != std::string::npos &&
+                   dialog.error.find("Link") != std::string::npos,
+               "An inline export failure must identify the missing fallback and keep the retry settings");
+        const std::array expected{files.scene, files.sheet, files.offline};
+        std::vector<fs::path> remaining;
+        for (const auto& entry : fs::directory_iterator(files.folder))
+            remaining.push_back(entry.path());
+        expect(std::is_permutation(remaining.begin(), remaining.end(), expected.begin(), expected.end()),
+               "A failed export must leave only the source scene and two images");
+        unchanged();
+        fs::rename(files.offline, files.linked);
+        submitProject(files);
+        expect(dialog.active && dialog.error.empty() && dialog.report && fs::is_directory(files.output) &&
+                   fs::equivalent(localFile(dialog.destination), files.output),
+               "Retry in the same dialog publishes the restored project");
+        uint64_t total = 0;
+        for (const auto& entry : fs::recursive_directory_iterator(files.output))
+            if (entry.is_regular_file())
+                total += entry.file_size();
+        expect(dialog.report->assets == 2 && dialog.report->references == 3 &&
+                   dialog.report->assetBytes == pixels.size() + original.size() &&
+                   dialog.report->bytes == total,
+               "The UI report counts the repeated sheet once and includes all published bytes");
+        key(ImGuiKey_Escape);
+        frame();
+        expect(!dialog.active && !app.packaging(), "Dismiss the completed export without opening a shell");
+        unchanged();
+        control(ImGuiKey_Y);
+        expect(app.scene.entities.at(1).flipY, "A pre-export redo remains usable");
+        control(ImGuiKey_Z);
+        unchanged();
+
+        auto outputPath = [&](const char* relative) { return utf8((files.output / relative).wstring()); };
+        const auto mode = readBytes(outputPath("playback.txt"), 64);
+        expect(std::string(mode.begin(), mode.end()) == "sequence\n" &&
+                   fs::file_size(files.output / "MeridianPlayer.exe") > 0 &&
+                   fs::file_size(files.output / "licenses" / "cgltf-LICENSE.txt") > 0 &&
+                   fs::file_size(files.output / "licenses" / "json-LICENSE.txt") > 0,
+               "The export contains the player, both licenses and exact sequence marker");
+        expect(readBytes(image, 4096) == pixels && readBytes(fallback, 4096) == original,
+               "Successful export must preserve both source images");
+        fs::rename(files.linked, files.offline);
+        fs::rename(files.sheet, files.held);
+        app.renderer.clearAssets();
+        const auto bundled = loadScene(outputPath("main.meridian"));
+        const auto& first = bundled.entities.at(0).path;
+        const auto& second = bundled.entities.at(1).path;
+        expect(readBytes(first, 4096) == original && readBytes(second, 4096) == pixels &&
+                   bundled.materials.at(0).albedo == second &&
+                   fs::equivalent(localFile(first).parent_path(), files.output / "assets") &&
+                   fs::equivalent(localFile(second).parent_path(), files.output / "assets"),
+               "Both packaged images resolve inside the project with the originals offline");
+        auto normalized = bundled;
+        normalized.entities.at(0).path = fallback;
+        normalized.entities.at(1).path = normalized.materials.at(0).albedo = image;
+        expect(serializeScene(normalized) == authored,
+               "Export the authored unsaved scene without baking in the paused cinematic pose");
+        Playback player(bundled, PlaybackMode::Sequence);
+        expect(player.scene().entities.at(1).position.x == 1.5f, "Packaged playback starts at the first key");
+        player.seek(.25);
+        app.renderer.draw(player.scene(), app.viewWidth, app.viewHeight, false);
+        spriteColors(6, 5);
+        expect(player.scene().entities.at(1).position.x == 1.75f && app.renderer.pixels() == preview,
+               "Packaged playback recovers the original viewport pixels from its own files");
+    }
     void run(ID3D11Device* device, ID3D11DeviceContext* context) {
         app.init(nullptr, device, context);
         io.DisplaySize = {1422, 853};
@@ -1345,6 +1549,7 @@ struct StudioChecks {
         fieldEditing();
         fieldSimulation();
         spriteEditing();
+        portableProject();
     }
 };
 } // namespace meridian

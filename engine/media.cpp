@@ -332,6 +332,68 @@ float Media::duration(const std::string& path) {
     return float(double(length) / ticks);
 }
 
+void Media::verifyAudio(const std::string& path) {
+    const auto file = localFile(path);
+    // Some WAV readers accept a playable prefix of a truncated RIFF file.
+    // Check the advertised container extent before asking the decoder.
+    {
+        std::ifstream in(file, std::ios::binary);
+        char header[12];
+        if (in.read(header, sizeof header) && std::memcmp(header, "RIFF", 4) == 0 &&
+            std::memcmp(header + 8, "WAVE", 4) == 0) {
+            uint32_t length;
+            std::memcpy(&length, header + 4, sizeof length);
+            if (length < 4 || uint64_t(length) + 8 > fs::file_size(file))
+                throw runtime_error("Truncated RIFF audio container");
+            // Check each declared chunk against its parent. A data chunk can
+            // be truncated even if the outer RIFF length matches the file.
+            uint64_t remaining = length - 4;
+            for (unsigned chunk = 0; remaining; ++chunk) {
+                if (chunk >= 65536 || remaining < 8 || !in.read(header, 8))
+                    throw runtime_error("Invalid or excessive RIFF audio chunks");
+                uint32_t size;
+                std::memcpy(&size, header + 4, sizeof size);
+                remaining -= 8;
+                if (size > remaining)
+                    throw runtime_error("Truncated RIFF audio chunk");
+                auto extent = uint64_t(size) + (size < remaining ? size % 2 : 0);
+                remaining -= extent;
+                if (remaining)
+                    in.seekg(std::streamoff(extent), std::ios::cur);
+            }
+        }
+    }
+    auto reader = openAudio(file);
+    // The scene schema permits up to one day of trim plus one day of audio.
+    constexpr Frame maxFrames = Frame(2 * 86400) * rate;
+    Frame frames = 0;
+    unsigned empty = 0;
+    for (unsigned packet = 0; packet < (32u << 20); ++packet) {
+        ComPtr<IMFSample> sample;
+        DWORD flags = 0, bytes = 0;
+        LONGLONG timestamp{};
+        check(reader->ReadSample(audioStream, 0, nullptr, &flags, &timestamp, &sample), "Verify audio block");
+        if (flags & (MF_SOURCE_READERF_ERROR | MF_SOURCE_READERF_CURRENTMEDIATYPECHANGED))
+            throw runtime_error("Audio stream changed format or failed while decoding");
+        if (sample)
+            check(sample->GetTotalLength(&bytes), "Measure decoded audio block");
+        if (bytes % frameBytes || bytes > (32u << 20))
+            throw runtime_error("Invalid or oversized PCM block");
+        frames += bytes / frameBytes;
+        if (frames > maxFrames)
+            throw runtime_error("Audio exceeds the 48-hour package limit");
+        if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
+            if (!frames)
+                throw runtime_error("Audio contains no decoded samples");
+            return;
+        }
+        empty = bytes ? 0 : empty + 1;
+        if (empty > 256)
+            throw runtime_error("Audio decoder made no progress");
+    }
+    throw runtime_error("Audio exceeds the package decoder packet limit");
+}
+
 void Media::play(const std::vector<AudioClip>& clips, float time) {
     stop();
     if (clips.empty())
