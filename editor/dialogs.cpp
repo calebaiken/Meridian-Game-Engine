@@ -11,6 +11,9 @@ void Studio::palette() {
         SaveAs,
         Import,
         Reload,
+        NewSpriteClip,
+        EditSpriteClip,
+        UnusedSpriteClips,
         Still,
         Movie,
         Help,
@@ -55,6 +58,8 @@ void Studio::palette() {
         bool enabled = true;
     };
     const bool object = (selection || fieldSelection) && workspace != 2;
+    auto* sprite = workspace == 0 && chosen.size() == 1 ? find(scene, selection) : nullptr;
+    const bool sheet = sprite && !sprite->locked && sprite->shape == Shape::Sprite;
     Entry commands[] = {
         {"New scene", "Ctrl N", Op::New},
         {"Open scene…", "Ctrl O", Op::Open},
@@ -62,6 +67,9 @@ void Studio::palette() {
         {"Save as…", "Ctrl Shift S", Op::SaveAs},
         {"Import model, image or audio…", "Ctrl I", Op::Import},
         {"Reload linked visuals", "", Op::Reload},
+        {"New sprite clip…", "", Op::NewSpriteClip, sheet},
+        {"Edit sprite sheet…", "", Op::EditSpriteClip, sheet && sprite->spriteClip != 0},
+        {"Unused sprite clips…", "", Op::UnusedSpriteClips, workspace == 0 && !scene.spriteClips.empty()},
         {"Export frame as PNG…", "Ctrl E", Op::Still},
         {"Export movie as MP4…", "", Op::Movie},
         {"Find object", "Ctrl F", Op::Find},
@@ -187,6 +195,13 @@ void Studio::palette() {
         break;
     case Op::Import:
         import(choose(false, assetFilter));
+        break;
+    case Op::NewSpriteClip:
+    case Op::EditSpriteClip:
+        beginSpriteEdit(*sprite, op == Op::NewSpriteClip);
+        break;
+    case Op::UnusedSpriteClips:
+        unusedClips.open = true;
         break;
     case Op::Reload:
         renderer.clearAssets();
@@ -376,6 +391,10 @@ void Studio::modals() {
     launch("Export frame", showStill);
     launch("2.5D lighting preview", showLighting);
     launch("Commands", showCommands);
+    launch("Sprite sheet", showSprite);
+    launch("Unused sprite clips", unusedClips.open);
+    spriteDialog();
+    unusedClipDialog();
     if (modal("Commands")) {
         if (esc)
             close();

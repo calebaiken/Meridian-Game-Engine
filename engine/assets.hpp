@@ -45,6 +45,9 @@ struct Model {
     std::shared_ptr<const Rig> rig; // Only allocated for models with animation clips.
 };
 Image loadImage(const std::string& path);
+// Probe only the first frame metadata. Requires COM, returns false and zeros
+// on a missing or unsupported source. Pixel decoding is checked at load time.
+bool imageDimensions(const std::string& path, int& width, int& height) noexcept;
 // Top-down, tightly packed RGBA8. COM must be initialized on this thread.
 std::vector<uint8_t> encodePNG(const Image&);
 void savePNG(const Image&, const std::string& path, bool replace = false);

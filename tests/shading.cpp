@@ -41,8 +41,8 @@ struct Probe {
             throw std::runtime_error(r.warning());
         const auto stats = r.stats();
         const uint64_t output = uint64_t(w) * h * 4;
-        const uint64_t internal =
-            uint64_t(stats.width) * stats.height * (s.style <= Style::Pixel32 ? 16 : 12);
+        const int channels = (s.style <= Style::Pixel32 ? 2 : 1) + 1 + int(s.dimension != Dimension::Flat);
+        const uint64_t internal = uint64_t(stats.width) * stats.height * channels * 4;
         const uint64_t sun = uint64_t(stats.shadowSize) * stats.shadowSize * 4;
         expect(internal <= 96u * 1024 * 1024, "Viewport exceeded 96 MiB");
         expect(stats.targetBytes == output + internal + sun + stats.shadowAtlasBytes + stats.bloomBytes,
@@ -192,6 +192,13 @@ void budget(Probe& probe) {
     const auto pixels = uint64_t(stats.width) * stats.height;
     expect(pixels > 8'380'000 && pixels <= 8'388'608, "Rounded target budget misapplied");
     std::cout << "Budget-limited viewport " << stats.width << " x " << stats.height << '\n';
+    s.dimension = Dimension::Flat;
+    s.camera = defaultCamera(s.dimension);
+    probe.draw(s, 1866, 1788);
+    stats = probe.r.stats();
+    const auto flatPixels = uint64_t(stats.width) * stats.height;
+    expect(flatPixels > 12'570'000 && flatPixels <= 12'582'912, "Flat target budget misapplied");
+    std::cout << "Budget-limited 2D viewport " << stats.width << " x " << stats.height << '\n';
 }
 } // namespace
 

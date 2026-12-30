@@ -13,9 +13,14 @@ The final shader converts the selected palette index to a byte explicitly. For `
 | Internal storage per pixel | Pixel16 and Pixel32 | Other styles |
 | --- | ---: | ---: |
 | Scene color | 8 bytes | 4 bytes |
-| Object ID and depth | 8 bytes | 8 bytes |
-| Total | 16 bytes | 12 bytes |
-| Pixel count at the 96 MiB limit | 6,291,456 | 8,388,608 |
+| Object ID | 4 bytes | 4 bytes |
+| Depth when a view needs it | 4 bytes | 4 bytes |
+| Total in 2D with sprites and primitives | 12 bytes | 8 bytes |
+| Total with depth | 16 bytes | 12 bytes |
+| Maximum pixels without depth at 96 MiB | 8,388,608 | 12,582,912 |
+| Maximum pixels with depth at 96 MiB | 6,291,456 | 8,388,608 |
+
+Flat 2D sprites, planes and convex primitives use layer order. The GPU culls the back faces of solid boxes, spheres and cylinders in this mode. Each silhouette contributes its opacity once. A scene with an enabled drawable GLB uses the depth budget even in 2D. The renderer clears depth at the beginning of each model layer and shares it only between that model's parts. Layers before and after it remain independent. This requires separate draws for adjacent model layers. Ordinary 2.5D and 3D views share depth across the full view.
 
 The renderer retains the existing scale and dimension limits. It checks the product after integer rounding and lowers the longer dimension if rounding would exceed the limit. `RenderStats::targetBytes` adds the output, internal targets, sun map, local shadow atlas and bloom levels once each. This counts logical texture payload, excluding row alignment, driver allocations and staging resources.
 

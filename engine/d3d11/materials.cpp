@@ -20,14 +20,20 @@ ImageView uploadImage(const DeviceContext& ctx, const Image& image, bool srgb, u
     desc.Width = image.width;
     desc.Height = image.height;
     desc.ArraySize = desc.SampleDesc.Count = 1;
-    desc.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+    // A color texture may also be displayed directly in the editor. Two
+    // typed views share the same storage and generated mip chain.
+    desc.Format = srgb ? DXGI_FORMAT_R8G8B8A8_TYPELESS : DXGI_FORMAT_R8G8B8A8_UNORM;
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_RENDER_TARGET;
     desc.MiscFlags = D3D11_RESOURCE_MISC_GENERATE_MIPS;
     ComPtr<ID3D11Texture2D> texture;
     check(ctx.device->CreateTexture2D(&desc, nullptr, &texture), "image texture");
     ctx.dc->UpdateSubresource(texture.Get(), 0, nullptr, image.rgba.data(), image.width * 4, 0);
     ImageView view;
-    check(ctx.device->CreateShaderResourceView(texture.Get(), nullptr, &view), "texture view");
+    D3D11_SHADER_RESOURCE_VIEW_DESC sampling{};
+    sampling.Format = srgb ? DXGI_FORMAT_R8G8B8A8_UNORM_SRGB : DXGI_FORMAT_R8G8B8A8_UNORM;
+    sampling.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    sampling.Texture2D.MipLevels = UINT(-1);
+    check(ctx.device->CreateShaderResourceView(texture.Get(), &sampling, &view), "texture view");
     ctx.dc->GenerateMips(view.Get());
     unsigned w = image.width, h = image.height;
     for (;;) {
@@ -51,6 +57,36 @@ bool colorMap(unsigned slot) {
     return slot == Base || slot == Emissive;
 }
 } // namespace
+// The editor uses an uncorrected UNORM target, so expose the original
+// encoded bytes without copying the texture or applying sRGB transfer twice.
+ID3D11ShaderResourceView* displayColor(const DeviceContext& ctx, const ImageView& source, ImageView& preview,
+                                       MapSize size, int& width, int& height) {
+    if (!source)
+        return nullptr;
+    if (!preview) {
+        ComPtr<ID3D11Resource> texture;
+        source->GetResource(&texture);
+        D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+        desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        desc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+        desc.Texture2D.MipLevels = 1;
+        if (FAILED(ctx.device->CreateShaderResourceView(texture.Get(), &desc, &preview)))
+            return nullptr;
+    }
+    width = int(size.width);
+    height = int(size.height);
+    return preview.Get();
+}
+
+ID3D11ShaderResourceView* MaterialLibrary::colorPreview(const DeviceContext& ctx, const std::string& path,
+                                                        int& width, int& height) {
+    const auto it = textures.find({path, true});
+    if (it == textures.end())
+        return nullptr;
+    auto& map = it->second;
+    return displayColor(ctx, map.resource, map.preview, map.size, width, height);
+}
+
 GpuMaterial uploadMaterial(const DeviceContext& ctx, const Material& src, UploadPool& pool, uint64_t& bytes) {
     GpuMaterial material;
     MaterialData m{};
@@ -73,6 +109,7 @@ GpuMaterial uploadMaterial(const DeviceContext& ctx, const Material& src, Upload
         if (!image)
             image = uploadImage(ctx, *map.image, srgb, bytes);
         material.image[i] = image;
+        material.sizes[i] = {uint32_t(map.image->width), uint32_t(map.image->height)};
         material.wrap[i] = unsigned(map.addressU) + 3 * unsigned(map.addressV);
     }
     material.constants = ctx.buffer(D3D11_BIND_CONSTANT_BUFFER, sizeof(m), &m);
@@ -102,12 +139,15 @@ GpuMaterial MaterialLibrary::build(const DeviceContext& ctx, const SurfaceMateri
         auto& map = textures[{*files[i], colorMap(i)}];
         if (!map.resource) {
             uint64_t bytes = 0;
-            map.resource = uploadImage(ctx, loadImage(*files[i]), colorMap(i), bytes);
+            const auto image = loadImage(*files[i]);
+            map.resource = uploadImage(ctx, image, colorMap(i), bytes);
+            map.size = {uint32_t(image.width), uint32_t(image.height)};
             map.bytes = bytes;
             ++stats.mapLoads;
         }
         map.used = true;
         mat.image[i] = map.resource;
+        mat.sizes[i] = map.size;
     }
     mat.constants = ctx.buffer(D3D11_BIND_CONSTANT_BUFFER, sizeof(data), &data);
     ++stats.materialUpdates;

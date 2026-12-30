@@ -1,0 +1,55 @@
+test-qa-sprites.exe
+  4632 rational samples, runtime tick 3480 at 29 s
+PASS Rational playback, flips and fixed ticks
+  2175 binary64 boundary samples, 0 mismatches
+PASS Before, at and after tick boundaries
+  1164 transformed boundary samples, 0 mismatches
+PASS Rate and offset boundary neighbors
+PASS Very large finite times
+PASS Maximum sheet, tick and validation limits
+PASS Scene, snapshot and malformed fields
+D3D11 sprites on hardware
+  113922 covered pixels, 0 changed, worst error 0, 0 wrong corner IDs
+PASS Magnification, minification and one-texel cells
+PASS Point, linear and mirrored sampling
+PASS Maximum grid addressing
+  Flat layers 3 draws, center ID 2147483647 RGB 187 188 0
+PASS Painter order, picking and outline
+  64 instances, one draw and 6144 uploaded bytes per pass across a seek and a clip edit
+PASS Instance stream and clip edits
+PASS Perspective projection
+PASS Mask, repeat and emission
+  Red channel for normal and tangent 202 8, AO blocked and open 0 196
+PASS Normal and ORM maps
+PASS Grid warnings and recovery
+  14 H.264 frames at 24 fps, 350 probes per sequence, peak preview RGB error 1, decoded luma error 2
+PASS Motion and H.264 timing
+5334 sprite assertions passed, 0 cases failed
+test-qa-sprites.exe --warp
+  4632 rational samples, runtime tick 3480 at 29 s
+PASS Rational playback, flips and fixed ticks
+  2175 binary64 boundary samples, 0 mismatches
+PASS Before, at and after tick boundaries
+  1164 transformed boundary samples, 0 mismatches
+PASS Rate and offset boundary neighbors
+PASS Very large finite times
+PASS Maximum sheet, tick and validation limits
+PASS Scene, snapshot and malformed fields
+D3D11 sprites on WARP
+  113922 covered pixels, 0 changed, worst error 0, 0 wrong corner IDs
+PASS Magnification, minification and one-texel cells
+PASS Point, linear and mirrored sampling
+PASS Maximum grid addressing
+  Flat layers 3 draws, center ID 2147483647 RGB 187 188 0
+PASS Painter order, picking and outline
+  64 instances, one draw and 6144 uploaded bytes per pass across a seek and a clip edit
+PASS Instance stream and clip edits
+PASS Perspective projection
+PASS Mask, repeat and emission
+  Red channel for normal and tangent 202 8, AO blocked and open 0 196
+PASS Normal and ORM maps
+PASS Grid warnings and recovery
+  14 H.264 frames at 24 fps, 350 probes per sequence, peak preview RGB error 1, decoded luma error 2
+PASS Motion and H.264 timing
+5334 sprite assertions passed, 0 cases failed
+2 runs, 0 nonzero exits

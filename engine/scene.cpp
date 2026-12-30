@@ -1,5 +1,6 @@
 #include "engine/scene.hpp"
 #include "engine/fields.hpp"
+#include "engine/sprites.hpp"
 #include "engine/files.hpp"
 #include "vendor/json.hpp"
 #include <algorithm>
@@ -49,11 +50,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Light, kind, color, intensity, r
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SurfaceMaterial, id, name, albedo, normal, orm, emissive,
                                                 uScale, vScale, normalScale, occlusion, opacity, cutoff, glow,
                                                 glowColor, alpha, unlit)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SpriteFrame, cell, ticks)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SpriteClip, id, name, columns, rows, fps, frames)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Entity, id, name, path, shape, position, rotation, size,
                                                 velocity, color, roughness, metallic, emission, body,
                                                 collider, mass, friction, restitution, rotateBody,
                                                 angularVelocity, enabled, locked, segments, keys, animation,
-                                                light, material, castShadow, category, mask, sensor)
+                                                light, material, castShadow, category, mask, sensor,
+                                                spriteClip, flipX, flipY)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Camera, position, target, fov, span)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Environment, sun, background, intensity, ambient, exposure,
                                                 shadows, sunColor, bloom, threshold, fog, fogColor, sky,
@@ -67,7 +71,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ForceField, id, kind, enabled, c
                                                 speedLimit, start, propagationSpeed, rise, mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Scene, name, dimension, style, camera, environment, physics,
                                                 entities, duration, keys, audio, renderScale, materials,
-                                                fields)
+                                                fields, spriteClips)
 
 Camera defaultCamera(Dimension dim) {
     if (dim == Dimension::Flat)
@@ -111,14 +115,14 @@ Camera sampleCamera(const Scene& s, float t) {
         result.position.z = result.target.z + (result.target.z < 0 ? .125f : -.125f);
     return result;
 }
-void sampleTransforms(Scene& s, float t) {
+void sampleTransforms(Scene& s, double t) {
     if (!std::isfinite(t))
         throw runtime_error("Invalid transform sample time");
     s.sampleTime = t;
     for (auto& e : s.entities) {
         if (e.keys.empty())
             continue;
-        const auto [a, b, u] = interval(e.keys, t);
+        const auto [a, b, u] = interval(e.keys, float(t));
         e.position = mix(a.position, b.position, u);
         // Unwrapped Euler components preserve intentional multi-turn spins.
         e.rotation = mix(a.rotation, b.rotation, u);
@@ -191,6 +195,7 @@ static bool label(const std::string& t) {
 void validate(const Scene& s) {
     require(label(s.name) && s.entities.size() <= 100000, "scene name or object count");
     validateFields(s.fields, s.dimension);
+    validateSprites(s);
     require(range(s.renderScale, .25f, 2), "render scale");
     check(s.camera);
     const auto& p = s.physics;
@@ -327,6 +332,22 @@ Scene parseScene(const std::string& text) {
         for (const auto& v : sources)
             fields(v, source);
     }
+    if (j.contains("spriteClips")) {
+        const auto& clips = j.at("spriteClips");
+        require(clips.size() <= 4096, "sprite clip count");
+        const json clip = SpriteClip{}, entry = SpriteFrame{};
+        size_t count = 0;
+        for (const auto& c : clips) {
+            fields(c, clip);
+            if (c.contains("frames")) {
+                const auto& frames = c.at("frames");
+                count += frames.size();
+                require(frames.size() <= 4096 && count <= 65536, "sprite frame count");
+                for (const auto& v : frames)
+                    fields(v, entry);
+            }
+        }
+    }
     Scene s = j.get<Scene>();
     if (!j.contains("camera"))
         s.camera = defaultCamera(s.dimension);
@@ -391,6 +412,17 @@ static std::string fileDocument(Scene&& scene, size_t limit) {
         const json defaults = ForceField{};
         for (auto& source : header["fields"])
             omitDefaults(source, defaults);
+    }
+    if (scene.spriteClips.empty())
+        header.erase("spriteClips");
+    else {
+        const json defaults = SpriteClip{}, frame = SpriteFrame{};
+        for (auto& clip : header["spriteClips"]) {
+            omitDefaults(clip, defaults);
+            if (auto i = clip.find("frames"); i != clip.end())
+                for (auto& entry : *i)
+                    omitDefaults(entry, frame);
+        }
     }
     header["version"] = 1;
     std::string text = "{\n";

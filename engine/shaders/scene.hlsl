@@ -36,7 +36,7 @@ struct Vertex {
 struct Instance {
     float4 a:WORLD0; float4 b:WORLD1; float4 c:WORLD2;
     float3 invSq:INV_SQ; uint id:OBJECT_ID;
-    float4 tint:TINT; float2 metalEmission:MATERIAL; uint options:FLAGS;
+    float4 tint:TINT; float2 metalEmission:MATERIAL; uint2 options:FLAGS;
 };
 struct Surface {
     float4 position:SV_Position;
@@ -47,7 +47,7 @@ struct Surface {
     float4 color:TEXCOORD8;
     nointerpolation float4 tint:TEXCOORD3;
     nointerpolation float2 metalEmission:TEXCOORD4;
-    nointerpolation uint options:TEXCOORD5;
+    nointerpolation uint2 options:TEXCOORD5;
     nointerpolation uint id:TEXCOORD6;
 };
 struct Fullscreen { float4 position:SV_Position; float2 uv:TEXCOORD0; };
@@ -70,6 +70,9 @@ Surface meshVS(Vertex v, Instance data) {
     o.color=v.color;
     o.normal=float3(dot(n,data.a.xyz),dot(n,data.b.xyz),dot(n,data.c.xyz));
     o.uv=v.uv;
+    // The packed sprite flags are zero for every mesh and untouched sprite.
+    if (data.options.x&1) o.uv.x=1-o.uv.x;
+    if (data.options.x&2) o.uv.y=1-o.uv.y;
     o.tint=data.tint;
     o.metalEmission=data.metalEmission;
     o.id=data.id;
@@ -85,9 +88,29 @@ float2 texUV(float4 uv,int idx) {
     float3 p=float3(uvU[idx].w>.5?uv.zw:uv.xy,1);
     return float2(dot(p,uvU[idx].xyz),dot(p,uvV[idx].xyz));
 }
+float4 readMap(Texture2D<float4> image, Surface i, int idx) {
+    float2 uv=texUV(i.uv,idx);
+    float2 dx=ddx(uv),dy=ddy(uv);
+    float4 value=0;
+    [branch] if (i.options.x&4u) {
+        const uint bits=i.options.y;
+        float2 grid=1+float2(bits&255u,(bits>>8)&255u);
+        float2 cell=float2((bits>>16)&255u,bits>>24);
+        uint w,h;
+        image.GetDimensions(w,h);
+        // Material tiling repeats the selected cell, never the entire sheet.
+        if(uvU[idx].x>1) uv.x=frac(uv.x);
+        if(uvV[idx].y>1) uv.y=frac(uv.y);
+        // Clamp the bilinear footprint to this cell's outer texel centers.
+        // Whole-image mipmaps contain neighboring cells and are unsuitable here.
+        float2 inset=.5*grid/float2(w,h);
+        value=image.SampleLevel(mapSampler[idx],(cell+clamp(uv,inset,1-inset))/grid,0);
+    } else value=image.SampleGrad(mapSampler[idx],uv,dx,dy);
+    return value;
+}
 float4 baseColor(Surface i) {
     float4 b=colorOpacity*i.color;
-    if (maps&1) b*=mapBase.Sample(mapSampler[0],texUV(i.uv,0));
+    if (maps&1) b*=readMap(mapBase,i,0);
     return b;
 }
 void shadowPS(Surface i, bool front:SV_IsFrontFace) {
@@ -191,7 +214,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     if(alphaMode==2)clip(texel.a-.001);
     float3 base=texel.rgb*i.tint.rgb;
     float3 emission=glowNormal.rgb;
-    if(maps&16)emission*=mapEmissive.Sample(mapSampler[4],texUV(i.uv,4)).rgb;
+    if(maps&16)emission*=readMap(mapEmissive,i,4).rgb;
     emission+=base*i.metalEmission.y;
     float3 outColor;
     if(unlit || dimension==Flat) {
@@ -200,8 +223,10 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
         float3 v=normalize(eyeExposure.xyz-i.wp);
         float3 n=normalize(i.normal);
         if(maps&2) {
-            float3 normalSample=mapNormal.Sample(mapSampler[1],texUV(i.uv,1)).xyz*2-1;
+            float3 normalSample=readMap(mapNormal,i,1).xyz*2-1;
             normalSample.xy*=glowNormal.w;
+            if(i.options.x&1u)normalSample.x=-normalSample.x;
+            if(i.options.x&2u)normalSample.y=-normalSample.y;
             float3 tangent=i.tangent.xyz-n*dot(n,i.tangent.xyz);
             tangent*=rsqrt(max(dot(tangent,tangent),1e-16));
             float3 bitangent=cross(n,tangent)*sign(i.tangent.w);
@@ -214,9 +239,9 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
         float rough=i.tint.w,metal=i.metalEmission.x;
         if(style>=Realistic) {
             float2 mr=materialParams.xy;
-            if(maps&4)mr*=mapMetalRough.Sample(mapSampler[2],texUV(i.uv,2)).bg;
+            if(maps&4)mr*=readMap(mapMetalRough,i,2).bg;
             float ao=1;
-            if(maps&8)ao=lerp(1,mapOcclusion.Sample(mapSampler[3],texUV(i.uv,3)).r,materialParams.z);
+            if(maps&8)ao=lerp(1,readMap(mapOcclusion,i,3).r,materialParams.z);
             rough=mr.y*i.tint.w;
             metal=max(mr.x,i.metalEmission.x);
             color=pbr(base,n,v,nl,lit,rough,metal,ao);

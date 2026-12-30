@@ -71,6 +71,9 @@ struct Bundle {
         root["buffers"] = {{{"byteLength", payload.size()}}};
         root["materials"] = json::array({material});
         root["meshes"] = {{{"primitives", {{{"attributes", attributes}, {"material", 0}}}}}};
+        writeDocument(path);
+    }
+    void writeDocument(const fs::path& path) {
         auto doc = root.dump();
         while (doc.size() % 4)
             doc += " ";
@@ -127,6 +130,174 @@ void materialExtensions(const fs::path& file) {
         rejected = true;
     }
     expect(rejected, "Out-of-range emissive factor accepted");
+}
+void atlasPreview(Renderer& r, ID3D11DeviceContext* context, const fs::path& folder) {
+    const auto path = utf8((folder / L"sheet.png").wstring());
+    savePNG(Image{2, 1, {255, 0, 0, 255, 0, 0, 255, 255}}, path);
+    int w = 42, h = 17;
+    expect(imageDimensions(path, w, h) && w == 2 && h == 1, "Header-only sheet dimensions");
+    for (const auto& invalid : {std::string(), path + ".missing", path + '\0' + "ignored",
+                                utf8(folder.wstring()), std::string("\xff")}) {
+        w = 42;
+        h = 17;
+        expect(!imageDimensions(invalid, w, h) && !w && !h, "Invalid image header returned a grid");
+    }
+    expect(!Renderer().spriteView(path, w, h) && !w && !h, "Uninitialized renderer returned a preview");
+    expect(!r.spriteView(path, w, h) && !w && !h, "A preview request implicitly loaded an asset");
+    Scene s;
+    s.dimension = Dimension::Flat;
+    s.style = Style::Clean;
+    s.camera = defaultCamera(s.dimension);
+    s.spriteClips.push_back({1, "Sheet", 2, 1, 12});
+    auto& e = s.entities.emplace_back();
+    e.id = 11;
+    e.shape = Shape::Sprite;
+    e.size = {5, 5, 1};
+    e.path = path;
+    e.color = {1, 1, 1};
+    e.spriteClip = 1;
+
+    const auto center = [&] {
+        r.draw(s, 32, 32, false);
+        expect(r.warning().empty() && r.pick(s, .5f, .5f) == e.id, "Sprite preview fixture failed");
+        const auto p = r.pixels();
+        const size_t k = (16 * 32 + 16) * 4;
+        return Pixel{p[k], p[k + 1], p[k + 2], p[k + 3]};
+    };
+    e.position.x = 2000;
+    r.draw(s, 32, 32, false);
+    const auto before = r.pixels();
+    expect(!r.spriteView(path, w, h) && !r.stats().assetLoads, "Culled sprite should not load implicitly");
+    for (const auto& invalid : {std::string(), path + ".missing"}) {
+        bool rejected = false;
+        try {
+            r.prepareSprite(invalid);
+        } catch (const std::runtime_error&) {
+            rejected = true;
+        }
+        expect(rejected && !r.spriteView(invalid, w, h) && !w && !h, "Invalid sheet primed the cache");
+    }
+    r.prepareSprite(path);
+    ComPtr<ID3D11ShaderResourceView> early = r.spriteView(path, w, h);
+    expect(early && w == 2 && h == 1 && !r.stats().assetLoads && !r.stats().assetBytes &&
+               before == r.pixels() && !r.pick(s, .5f, .5f),
+           "Explicit sheet load disturbed the last render");
+    r.prepareSprite(path);
+    e.position.x = 0;
+    const auto red = center();
+    expect(early.Get() == r.spriteView(path, w, h) && !r.stats().assetLoads,
+           "Draw reloaded a prepared sheet");
+    expect(red[0] >= 250 && red[1] < 2 && red[2] < 2, "Wrong initial sprite color");
+    const auto bytes = r.stats().assetBytes;
+    ComPtr<ID3D11ShaderResourceView> preview = r.spriteView(path, w, h);
+    expect(preview && w == 2 && h == 1 && bytes, "Preview lost the original sheet dimensions");
+    expect(preview.Get() == r.spriteView(path, w, h), "Repeated preview request allocated another view");
+    D3D11_SHADER_RESOURCE_VIEW_DESC desc{};
+    preview->GetDesc(&desc);
+    expect(desc.Format == DXGI_FORMAT_R8G8B8A8_UNORM && desc.ViewDimension == D3D11_SRV_DIMENSION_TEXTURE2D &&
+               desc.Texture2D.MostDetailedMip == 0 && desc.Texture2D.MipLevels == 1,
+           "Editor preview needs the original encoded colors at mip zero");
+
+    // Modify exactly one texel of this disposable preview fixture through the
+    // editor view. The renderer sees it only if the views share GPU storage.
+    ComPtr<ID3D11Resource> original;
+    preview->GetResource(&original);
+    const D3D11_BOX first{0, 0, 0, 1, 1, 1};
+    const Pixel green{0, 255, 0, 255};
+    context->UpdateSubresource(original.Get(), 0, &first, green.data(), 4, 0);
+    const auto live = center();
+    expect(live[1] >= 250 && live[0] < 2 && live[2] < 2, "Editor preview duplicated the sheet texture");
+    expect(!r.stats().assetLoads && bytes == r.stats().assetBytes, "Sheet preview changed GPU asset usage");
+    r.reloadAsset(path);
+    expect(!r.spriteView(path, w, h) && !w && !h, "Stale preview survived asset reload");
+    expect(center() == red && r.stats().assetLoads == 1, "Reload failed to restore the on-disk sheet");
+    auto* renewed = r.spriteView(path, w, h);
+    expect(renewed && renewed != preview.Get(), "Reuse of the stale preview on reimport");
+    ComPtr<ID3D11Resource> reloaded;
+    renewed->GetResource(&reloaded);
+    expect(original.Get() != reloaded.Get(), "Old retained preview changed across reimport");
+    // The active material can substitute a layout different from e.path.
+    // Check the actual bound color map and avoid loading an extra sprite.
+    const auto overridePath = utf8((folder / L"override.png").wstring());
+    savePNG(Image{3, 1, {0, 0, 255, 255, 0, 255, 0, 255, 255, 0, 0, 255}}, overridePath);
+    s.spriteClips[0].columns = 3;
+    e.material = 1;
+    s.materials.push_back(SurfaceMaterial{1, "Color override"});
+    s.materials[0].albedo = overridePath;
+    s.materials[0].unlit = true;
+    expect(center()[2] >= 250 && r.stats().mapLoads == 1, "Active color sheet did not override the original");
+    const auto occupied = r.stats().assetBytes;
+    ComPtr<ID3D11ShaderResourceView> color = r.spriteView(overridePath, w, h);
+    expect(color && w == 3 && h == 1, "Color map dimensions are unavailable to the sheet editor");
+    ComPtr<ID3D11Resource> bound;
+    color->GetResource(&bound);
+    context->UpdateSubresource(bound.Get(), 0, &first, green.data(), 4, 0);
+    expect(center()[1] >= 250 && !r.stats().mapLoads && !r.stats().assetLoads &&
+               r.stats().assetBytes == occupied && r.spriteView(overridePath, w, h) == color.Get(),
+           "Color map preview duplicated a resident image");
+    r.reloadAsset(overridePath);
+    expect(!r.spriteView(overridePath, w, h) && !w && !h, "Color map reload retained an old view");
+    expect(center()[2] >= 250 && r.stats().mapLoads == 1, "Color override failed to reload");
+    r.clearAssets();
+    expect(!r.spriteView(path, w, h) && !w && !h, "Preview remained cached across project close");
+    ComPtr<ID3D11Resource> retained;
+    preview->GetResource(&retained);
+    expect(retained.Get() == original.Get(), "Preview held by the UI was invalidated mid-frame");
+}
+void modelLayers(Renderer& r, const fs::path& folder) {
+    // Two independent primitives occupy the same projected area. Submit the
+    // red front part before the blue rear part, so painter order alone fails.
+    Bundle glb;
+    auto& doc = glb.root;
+    doc["buffers"] = {{{"byteLength", glb.payload.size()}}};
+    doc["nodes"] = {{{"mesh", 0}, {"translation", {0, 0, .5}}}, {{"mesh", 1}, {"translation", {0, 0, -.5}}}};
+    doc["scenes"][0]["nodes"] = {0, 1};
+    for (int i = 0; i < 2; ++i) {
+        doc["materials"].push_back(
+            {{"doubleSided", true}, {"pbrMetallicRoughness", {{"baseColorFactor", {1 - i, 0, i, 1}}}}});
+        doc["meshes"].push_back({{"primitives", {{{"attributes", glb.attributes}, {"material", i}}}}});
+    }
+    const auto file = folder / L"layer.glb";
+    glb.writeDocument(file);
+    Scene s;
+    s.dimension = Dimension::Flat;
+    s.camera = defaultCamera(s.dimension);
+    s.style = Style::Clean;
+    Entity model;
+    model.id = 1;
+    model.shape = Shape::Model;
+    model.path = utf8(file.wstring());
+    model.size = {2, 2, 2};
+    model.color = {1, 1, 1};
+    auto checkLayer = [&](uint32_t id, int red, int green, bool hasModel = true) {
+        r.draw(s, 64, 64, false);
+        const auto image = r.pixels();
+        const int k = 4 * (32 * 64 + 32);
+        expect(r.warning().empty() && r.pick(s, .5f, .5f) == id, "Flat model layer picked the wrong object");
+        expect(std::abs(int(image[k]) - red) <= 2 && std::abs(int(image[k + 1]) - green) <= 2 &&
+                   image[k + 2] <= 2,
+               "Incorrect depth between model parts or adjacent layers");
+        expect(r.stats().targetBytes == 64ull * 64 * (hasModel ? 16 : 12), "Flat model depth allocation");
+    };
+    s.entities.push_back(model);
+    checkLayer(1, 255, 0);
+    model.id = 2;
+    model.position.z = 3;
+    model.color = {.5f, 1, 1};
+    s.entities.push_back(model);
+    checkLayer(2, 128, 0);
+    Entity card;
+    card.shape = Shape::Plane;
+    card.id = 3;
+    card.position.z = 7;
+    card.color = {0, 1, 0};
+    s.entities.push_back(card);
+    checkLayer(3, 0, 255);
+    std::swap(s.entities[1], s.entities[2]);
+    checkLayer(2, 128, 0);
+    s.entities[0].enabled = s.entities[2].enabled = false;
+    checkLayer(3, 0, 255, false);
+    r.clearAssets();
 }
 void test(Renderer& r, const fs::path& folder) {
     auto png = utf8((folder / L"map.png").wstring());
@@ -197,9 +368,9 @@ void test(Renderer& r, const fs::path& folder) {
     m["pbrMetallicRoughness"]["baseColorTexture"] = {{"index", split}, {"texCoord", 1}};
     // Put sample (40.5,64.5) exactly on the center of texel 1. This is a
     // two-texel texture and even a small offset causes bilinear mixing.
-    scene.camera.fov=2.f*std::atan(128.f/(4.f*23.5f*3.f))*180.f/3.14159265f;
+    scene.camera.fov = 2.f * std::atan(128.f / (4.f * 23.5f * 3.f)) * 180.f / 3.14159265f;
     auto blue = render(m, 40);
-    std::cout<<"UV1 sample "<<int(blue[0])<<' '<<int(blue[1])<<' '<<int(blue[2])<<'\n';
+    std::cout << "UV1 sample " << int(blue[0]) << ' ' << int(blue[1]) << ' ' << int(blue[2]) << '\n';
     expect(blue[2] > 240 && blue[0] < 12, "Second UV channel");
     m["pbrMetallicRoughness"]["baseColorTexture"]["extensions"] = {
         {"KHR_texture_transform", {{"offset", {.5, 0}}}}};
@@ -285,6 +456,8 @@ int main(int argc, char** argv) {
         }
         Renderer renderer;
         renderer.init(device.Get(), ctx.Get());
+        atlasPreview(renderer, ctx.Get(), dir);
+        modelLayers(renderer, dir);
         test(renderer, dir);
         std::cout << checks << " material and image checks passed (" << (software ? "WARP" : "hardware")
                   << ")\n";
@@ -292,9 +465,15 @@ int main(int argc, char** argv) {
         std::cerr << "After " << checks << " checks: " << e.what() << '\n';
         code = 1;
     }
-    fs::remove(dir / L"map.png");
-    fs::remove(dir / L"model.glb");
-    fs::remove(dir);
+    for (const auto& file : {dir / L"sheet.png", dir / L"override.png", dir / L"layer.glb", dir / L"map.png",
+                             dir / L"model.glb", dir}) {
+        std::error_code ec;
+        fs::remove(file, ec);
+        if (ec) {
+            std::cerr << "Test fixture cleanup failed for " << file.filename() << " (" << ec.value() << ")\n";
+            code = 1;
+        }
+    }
     CoUninitialize();
     return code;
 }

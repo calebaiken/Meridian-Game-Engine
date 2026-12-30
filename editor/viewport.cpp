@@ -941,8 +941,10 @@ void Studio::timeline() {
         seek(0);
     I::SameLine();
     I::SetNextItemWidth(76);
-    float t = time;
-    if (I::DragFloat("##seconds", &t, .01f, 0, scene.duration, "%.2f s", ImGuiSliderFlags_AlwaysClamp))
+    double t = time;
+    const double first = 0, last = scene.duration;
+    if (I::DragScalar("##seconds", ImGuiDataType_Double, &t, .01f, &first, &last, "%.3f s",
+                      ImGuiSliderFlags_AlwaysClamp))
         seek(t);
     I::SameLine();
     I::BeginDisabled(selected && selected->locked);
@@ -984,7 +986,7 @@ void Studio::timeline() {
         dl->AddText({x - I::CalcTextSize(s).x / 2, p.y}, ink(muted), s);
         dl->AddLine({x, p.y + 19}, {x, p.y + 82}, ink(edge));
     }
-    auto x = [&](float t) { return start + std::clamp(t / scene.duration, 0.f, 1.f) * len; };
+    auto x = [&](double t) { return start + float(std::clamp(t / scene.duration, 0., 1.)) * len; };
     track([&](auto& keys) {
         for (auto& key : keys) {
             float a = x(key.time);
@@ -1008,7 +1010,7 @@ void Studio::timeline() {
     I::InvisibleButton("Scrub", {len + 12, 88});
     if (I::IsItemActive()) {
         auto m = I::GetMousePos();
-        float value = (m.x - start) * scene.duration / len;
+        double value = double(m.x - start) * scene.duration / len;
         if (m.y - p.y < 52) {
             float best = 6;
             track([&](auto& keys) {
@@ -1063,6 +1065,8 @@ void Studio::footer(float w) {
 }
 
 void Studio::frame(double dt) {
+    // Any sheet texture submitted in the last ImGui frame is now safe to release.
+    spriteAtlas.Reset();
     // ImGui counts clicks globally, even across a scene reload or a focus change.
     // Only a plain pick in the same view can start a double-click to frame.
     const auto& io = I::GetIO();
@@ -1078,7 +1082,7 @@ void Studio::frame(double dt) {
         int ticks = runtime.advance(preview, dt);
         repaint |= ticks > 0;
     } else if (playing) {
-        seek(float(I::GetTime() - playStart));
+        seek(I::GetTime() - playStart);
         if (time >= scene.duration)
             endPlay();
     }

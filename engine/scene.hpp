@@ -46,6 +46,17 @@ struct Animation {
     float speed = 1, offset = 0;
     bool loop = true;
 };
+struct SpriteFrame {
+    int cell = 0, ticks = 1;
+    bool operator==(const SpriteFrame&) const = default;
+};
+struct SpriteClip {
+    uint32_t id = 0;
+    std::string name = "Clip";
+    int columns = 1, rows = 1, fps = 12;
+    std::vector<SpriteFrame> frames;
+    bool operator==(const SpriteClip&) const = default;
+};
 enum class FieldKind { InverseSquare, Radial, Directional, Vortex };
 struct ForceField {
     bool operator==(const ForceField&) const = default;
@@ -80,6 +91,8 @@ struct Entity {
     bool castShadow = true;
     uint32_t category = 1, mask = 0x7fffffffu;
     bool sensor = false;
+    uint32_t spriteClip = 0;
+    bool flipX = false, flipY = false;
 };
 struct Camera {
     Vec3 position{6, 4.5f, -9}, target{0, 0, 0};
@@ -127,13 +140,14 @@ struct Scene {
     float renderScale = 1;
     std::vector<SurfaceMaterial> materials;
     std::vector<ForceField> fields;
+    std::vector<SpriteClip> spriteClips;
     double sampleTime = 0; // Transient playback clock in seconds. Never saved.
 };
 Camera defaultCamera(Dimension);
 Camera sampleCamera(const Scene&, float time);
 void setKey(Scene&, float time, const Camera&, bool cut = false);
 void setTransformKey(Entity&, float time, bool cut = false);
-void sampleTransforms(Scene&, float time);
+void sampleTransforms(Scene&, double time);
 void validate(const Scene&);
 void resolveAssets(Scene&, const std::string& sceneFile);
 bool referencesAsset(const Scene&, const std::string& path);

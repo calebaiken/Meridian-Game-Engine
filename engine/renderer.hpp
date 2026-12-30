@@ -51,6 +51,12 @@ class Renderer {
     void draw(const Scene&, int width, int height, bool grid, uint32_t selected = 0,
               const std::unordered_set<uint32_t>* group = nullptr);
     ID3D11ShaderResourceView* view() const;
+    // Explicitly load a sheet outside the viewport, reusing a resident asset.
+    // Throws on failure. Leaves the latest draw and its statistics untouched.
+    void prepareSprite(const std::string& path);
+    // Borrowed UNORM view of a resident sheet or shared sRGB color map for
+    // the editor. Returns null and zeros on a cache miss. Retain before eviction.
+    ID3D11ShaderResourceView* spriteView(const std::string& path, int& width, int& height) const;
     // Both read operations refer to the last completed draw. Only pick()'s
     // requested texel is transferred. Caller coordinates are normalized top-left.
     uint32_t pick(const Scene&, float normalizedX, float normalizedY) const;

@@ -22,6 +22,34 @@ static void verify(bool ok, const char* s) {
     if (!ok)
         throw std::runtime_error(s);
 }
+static bool supportedSize(UINT w, UINT h) {
+    return w && h && w <= 8192 && h <= 8192;
+}
+bool imageDimensions(const std::string& name, int& width, int& height) noexcept {
+    width = height = 0;
+    try {
+        const auto path = localFile(name);
+        std::error_code ec;
+        const auto bytes = fs::file_size(path, ec);
+        if (ec || !bytes || bytes > (256u << 20))
+            return false;
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        UINT w = 0, h = 0;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                      WICDecodeMetadataCacheOnDemand, &decoder)) ||
+            FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !supportedSize(w, h))
+            return false;
+        width = int(w);
+        height = int(h);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
 static Image decode(const uint8_t* data, size_t bytes, size_t remaining = 256u << 20) {
     ComPtr<IWICImagingFactory> f;
     ComPtr<IWICStream> stream;
@@ -40,8 +68,7 @@ static Image decode(const uint8_t* data, size_t bytes, size_t remaining = 256u <
                                           nullptr, 0, WICBitmapPaletteTypeCustom)),
            "Unable to decode texture. Use a PNG or JPEG.");
     UINT w = 0, h = 0;
-    verify(SUCCEEDED(conv->GetSize(&w, &h)) && w && h && w <= 8192 && h <= 8192,
-           "Image exceeds 8192 pixels per side");
+    verify(SUCCEEDED(conv->GetSize(&w, &h)) && supportedSize(w, h), "Image exceeds 8192 pixels per side");
     verify(size_t(w) * h * 4 <= remaining, "GLB texture budget exceeds 384 MiB");
     Image result{int(w), int(h), std::vector<uint8_t>(size_t(w) * h * 4)};
     verify(SUCCEEDED(conv->CopyPixels(nullptr, w * 4, UINT(result.rgba.size()), result.rgba.data())),

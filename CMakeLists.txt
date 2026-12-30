@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.2.1 LANGUAGES CXX)
+project(Meridian VERSION 0.3.0 LANGUAGES CXX)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "Meridian currently requires the Windows SDK and MSVC.")
 endif()
@@ -17,12 +17,12 @@ target_include_directories(studio_ui PUBLIC ${IM} ${IM}/backends)
 add_library(meridian STATIC engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
   engine/assets.cpp engine/geometry.cpp engine/image_io.cpp engine/rig.cpp engine/media.cpp
   engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
-  engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp)
+  engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp)
 include(cmake/shaders.cmake)
 target_include_directories(meridian PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(meridian PUBLIC d3d11 dxgi ole32 windowscodecs)
 add_library(editor_core STATIC editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp
-  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp)
+  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp)
 target_link_libraries(editor_core PUBLIC meridian studio_ui comdlg32 shell32 dwmapi)
 add_executable(MeridianStudio WIN32 editor/window.cpp editor/app.rc tools/cli.cpp)
 target_include_directories(MeridianStudio PRIVATE editor)
@@ -34,7 +34,7 @@ target_link_libraries(meridian-cli PRIVATE kernel32)
 add_dependencies(meridian-cli MeridianStudio)
 include(CTest)
 if(BUILD_TESTING)
-  foreach(test scene physics fields qa-fields runtime media render materials rig rig-render cinematic editor
+  foreach(test scene physics fields qa-fields sprites qa-sprites runtime media render materials rig rig-render cinematic editor layers
                qa-workbench qa-dynamics qa-sensors qa-rigging lighting radiance qa-radiance
                prefilter qa-prefilter qa-rotation qa-sky qa-lights qa-bloom shading qa-shading)
     add_executable(test-${test} tests/${test}.cpp)
@@ -45,6 +45,7 @@ if(BUILD_TESTING)
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
   target_link_libraries(test-editor PRIVATE editor_core)
+  target_link_libraries(test-layers PRIVATE editor_core)
   target_link_libraries(test-qa-workbench PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
   set_tests_properties(editor qa-workbench PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")

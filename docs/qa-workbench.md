@@ -188,3 +188,59 @@ A separate call to the editor's dimension change handler checks that a 3D direct
 All 19 WARP captures decoded and matched their recorded hashes. Twelve matched the earlier reference byte for byte. I inspected the other seven, including both new field views. With a 10 m camera span, the 2.5 m radius and 1.5 m inner feather boundary should project to 179.75 and 107.85 pixels in the 719-pixel-high viewport. At 438 pixels high they should measure 109.5 and 65.7 pixels. Sampling ring crossings above and below the center on a line 15 pixels to the right gave a maximum absolute error of 0.8 pixels. The compact inspector displayed a Z component beside the planar direction controls. The solver correctly ignored it. I recommended a hint explaining when Z applies.
 
 The final 0.2.1 retest above confirms the revised planar controls and portable startup.
+
+## Sprite sheet authoring under development
+
+**Passed on the December 29, 2026 development build.** The Windows x64 Release retest finished at 09:25:07 UTC. All 936 independent checks passed in 6.62 seconds, including 65 sprite checks. The process returned 0 and all 14 monitored files retained their SHA-256 hashes throughout. This result applies to the native WARP editor test harness and is separate from the verified 0.2.0 and 0.2.1 packages above.
+
+| File | Modified UTC | SHA-256 |
+| --- | --- | --- |
+| `test-qa-workbench.exe` | 09:23:00 | `e1c144912665b11b2e0eb04edc93e3f4ccf9acdb70aed17fc2ae1b6d781c7b77` |
+| `tests/qa-workbench.cpp` | 09:18:14 | `17c4d30009c5d7f265864f88109f6313e6394114cc3156c7d6957babe59cd2c1` |
+
+### Initial sprite build
+
+At 09:05:17 UTC the first Windows x64 Release test returned 0 in 5.25 seconds. All 927 independent checks passed, including 56 new sprite checks. The twelve monitored files retained their SHA-256 hashes throughout.
+
+| File | Modified UTC | SHA-256 |
+| --- | --- | --- |
+| `test-qa-workbench.exe` | 09:04:19 | `da72c9951915ed301ba01d8852fb3fdeacb5e7b1997f506e78ac3b2e46a1142c` |
+| `tests/qa-workbench.cpp` | 09:03:18 | `ac3687944f9209c1d5b2110c55eb12c3002e40955ce4fe4c37fab740c9437c14` |
+
+The scene uses two sprites, a shared clip and a 16 × 8 PNG generated in the test directory. The eight colored quadrants distinguish cell changes from horizontal and vertical flips. Applying three columns to a 16-pixel sheet displayed an error and left the scene, history and file intact. Escape discarded the draft. A valid edit lengthened the first hold for both sprites in a single undo step.
+
+Locking the other sprite blocked an indirect timing change. **Make a copy** preserved the draft on the editable sprite and left the locked sprite unchanged. Undo removed the copy and restored the shared binding without unlocking the other sprite.
+
+Typing a speed of −1,000 bounded it to −100. Undo restored the original speed. The second sprite then received both mirrors, a speed of −1, an offset of 0.75 seconds and a disabled loop. Each action produced a separate undo record. Saving and reloading preserved both bindings and left the source PNG bytes unchanged. Detaching kept the mirror flags. Reassignment reused the clip and undo restored the saved revision. An unused clip with 128 frames confirmed the undo budget includes the name and frame storage.
+
+At four ticks per second the edited sequence holds cell 0 for two ticks and cell 1 for one tick. The left sprite loops forward. The right sprite starts at 0.75 seconds and runs backward once. The top-left quadrant of each sprite in the cinematic viewport matched these colors within two display codes per RGB channel.
+
+| Playhead in seconds | Left | Right |
+| --- | --- | --- |
+| 0 and 0.25 | Red | White |
+| The nearest double below 0.5 | Red | Yellow |
+| 0.5 | Cyan | Yellow |
+| 0.75 and 1 | Red | Yellow |
+| Back to 0.25 | Red | White |
+
+### Native sprite controls
+
+I verified that all 22 PNGs supplied by the separate editor run decoded successfully. The 1422 × 853 sheet showed three holds of 29, 13 and 1 ticks at 100 Hz. The highlighted cell and its frame 3 thumbnail had the same most common RGB value, (237, 163, 100). At 0.290 seconds the cinematic viewport showed frame 2, cell 7, with the expected (81, 143, 136) color.
+
+At 904 × 572 the inspector kept both mirror controls and Loop on one line, with Speed, Offset and Fit cell visible. Its first cell matched the expected color within one display code per channel. The compact sheet footer had an interaction test. This capture set showed the compact inspector and the full-size sheet. Hardware display scaling and portable startup remain outside this development check.
+
+### Compact sheet and image handling
+
+The next Windows x64 build of `test-qa-workbench.exe` at 09:15:07 UTC had SHA-256 `fb21f9591e957c4a584c6e3f3304fba55190d5911f43b900ddd5f00c65ebfa3a`. It passed the same 927 checks at 09:16:04 UTC. The separate editor run passed 289 ordinary and 358 capture checks. All 23 PNGs decoded. The 22 existing views matched the previous run byte for byte. The added 904 × 572 sheet showed all eight cells, the selected thumbnail, all three holds and the four footer actions without clipping. The selected first cell and its thumbnail both measured RGB (178, 89, 111).
+
+The editor suite covered opening a sheet outside the camera view, retaining its preview across cache eviction, reporting a missing image and removing an unused clip while protecting a hidden locked binding. Source review found a gap in the assignment path. The editor could accept an incompatible grid when the renderer had never loaded the image.
+
+### Corrected offscreen assignments
+
+Iris added an image dimension check on assignment and shared grid edits. Nine additional assertions passed on the 09:23:00 UTC binary.
+
+- An offscreen 16-pixel image rejected three columns, accepted two and stayed out of the GPU texture cache. Undo restored the full image.
+- A visible 16-pixel image and an unseen 10-pixel image shared a two-column clip. The editor rejected a change to four columns, displayed an error inside the draft and preserved the camera, selection, history and authored scene. The second texture remained outside the GPU cache.
+- With no sprites left, the command palette opened the unused clip dialog. Deleting its sole entry created one undo record. Undo restored all 128 frames, the clip name and the clean document state.
+
+The 23 visual captures above preceded the metadata correction. The final retest exercised the correction through native editor interactions and state checks.

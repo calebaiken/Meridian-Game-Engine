@@ -36,10 +36,17 @@ json schema() {
     s.entities.push_back(e);
     s.materials.push_back({1});
     s.fields.push_back({1});
+    s.spriteClips.push_back({1});
+    s.spriteClips.back().frames.emplace_back();
     json defaults = json::parse(serializeScene(s));
     json entity = defaults.at("entities").at(0);
     json material = defaults.at("materials").at(0);
     json field = defaults.at("fields").at(0);
+    json sprite = defaults.at("spriteClips").at(0);
+    const json frame = sprite.at("frames").at(0);
+    sprite["frames"].clear();
+    sprite.erase("id");
+    defaults["spriteClips"].clear();
     defaults["fields"].clear();
     field.erase("id");
     defaults["materials"].clear();
@@ -66,6 +73,15 @@ json schema() {
         {"fieldTiming", "Seconds since the first fixed tick. Each step command starts at zero."},
         {"fieldStrengthUnits",
          {{"inverseSquare", "m^3/s^2"}, {"radial", "m/s^2"}, {"directional", "m/s^2"}, {"vortex", "rad/s"}}},
+        {"spriteClipDefaults", sprite},
+        {"spriteFrameDefaults", frame},
+        {"spriteLimits",
+         {{"clips", 4096},
+          {"framesPerClip", 4096},
+          {"totalFrames", 65536},
+          {"axisCells", 256},
+          {"fps", 1000},
+          {"ticks", 1000000}}},
         {"maxTicks", maxTicks},
         {"sceneDefaults", defaults},
         {"entityDefaults", entity},
@@ -115,6 +131,7 @@ json report(const Scene& s) {
             {"entityCount", s.entities.size()},
             {"materialCount", s.materials.size()},
             {"fieldCount", s.fields.size()},
+            {"spriteClipCount", s.spriteClips.size()},
             {"lightCount",
              std::count_if(s.entities.begin(), s.entities.end(),
                            [](const Entity& e) { return e.enabled && e.light.kind != LightKind::Off; })},
@@ -165,7 +182,7 @@ json exportImage(const std::vector<string>& args) {
     auto s = loadScene(args[1]);
     int w = 1280, h = 720, fps = 24;
     bool warp = false;
-    float time = 0;
+    double time = 0;
     string output;
     for (size_t i = 2; i < args.size(); ++i) {
         auto option = args[i];
@@ -182,7 +199,7 @@ json exportImage(const std::vector<string>& args) {
         else if (movie && option == "--fps")
             fps = number(args[i], 1, 240);
         else if (!movie && option == "--time")
-            time = number(args[i], 0.f, s.duration);
+            time = number(args[i], 0.0, double(s.duration));
         else if (option == "--out" && output.empty())
             output = args[i];
         else
@@ -207,8 +224,8 @@ json exportImage(const std::vector<string>& args) {
     }
     for (int i = 0; i < frames; ++i) {
         if (movie)
-            time = float(i) / fps;
-        s.camera = sampleCamera(s, time);
+            time = double(i) / fps;
+        s.camera = sampleCamera(s, float(time));
         sampleTransforms(s, time);
         r.draw(s, w, h, false);
         if (!r.warning().empty())

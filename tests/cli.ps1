@@ -217,6 +217,12 @@ try {
  "entities":[{"id":1,"color":[1,0,0],"size":[3,3,1]}],"audio":[{"path":"silent.wav","duration":0.25}]}
 '@
     Write-SilentWave (New-FixtureFile 'inputs\silent.wav')
+    $spriteScene = New-FixtureFile 'inputs\sheet.meridian' @'
+{"version":1,"dimension":"2D","style":"clean","duration":1,"environment":{"shadows":false},
+ "spriteClips":[{"id":47,"columns":2,"fps":100,"frames":[{"ticks":29},{"cell":1}]}],
+ "entities":[{"id":1,"shape":"sprite","path":"sheet.png","color":[1,1,1],"size":[7.5,7.5,0.1],
+              "spriteClip":47,"flipX":true,"flipY":true}]}
+'@
 
     Test-InterfaceCase 'bridge, schema and default scene' {
         $schema = Invoke-MeridianCommand @('schema')
@@ -237,8 +243,18 @@ try {
         Assert-Meridian (!$defaults.PSObject.Properties['id'] -and $defaults.kind -ceq 'inverseSquare' -and
             $defaults.enabled -and $defaults.mask -eq 2147483647 -and $defaults.accelerationLimit -eq 100 -and
             $defaults.strength -eq 10 -and $defaults.softening -eq 0.5) 'Unexpected field defaults'
+        $clip = $schema.spriteClipDefaults
+        $limits = $schema.spriteLimits
+        Assert-Meridian ($new.spriteClips -is [array] -and !$new.spriteClips.Count -and
+            $schema.entityDefaults.spriteClip -eq 0 -and !$schema.entityDefaults.flipX -and !$schema.entityDefaults.flipY) 'Sprites must default to the full unmirrored image'
+        Assert-Meridian (!$clip.PSObject.Properties['id'] -and $clip.name -ceq 'Clip' -and $clip.columns -eq 1 -and
+            $clip.rows -eq 1 -and $clip.fps -eq 12 -and $clip.frames -is [array] -and !$clip.frames.Count -and
+            $schema.spriteFrameDefaults.cell -eq 0 -and $schema.spriteFrameDefaults.ticks -eq 1) 'Unexpected sprite clip or frame defaults'
+        Assert-Meridian ($limits.clips -eq 4096 -and $limits.framesPerClip -eq 4096 -and $limits.totalFrames -eq 65536 -and
+            $limits.axisCells -eq 256 -and $limits.fps -eq 1000 -and $limits.ticks -eq 1000000) 'Unexpected sprite limits'
         $lit = New-FixtureFile 'lit.meridian' @'
-{"version":1,"fields":[{"id":1},{"id":2,"enabled":false}],"materials":[{"id":8}],"entities":[{"id":1,"material":8,"light":{"kind":"spot"}},
+{"version":1,"spriteClips":[{"id":1},{"id":2,"frames":[{}]}],"fields":[{"id":1},{"id":2,"enabled":false}],
+ "materials":[{"id":8}],"entities":[{"id":1,"material":8,"light":{"kind":"spot"}},
  {"id":2,"enabled":false,"light":{"kind":"point"}}]}
 '@
         $report = Invoke-MeridianCommand @('inspect',$lit)
@@ -250,6 +266,11 @@ try {
         $field = $report.scene.fields[0]
         $field.PSObject.Properties.Remove('id')
         Assert-Meridian ((ConvertTo-Json $field -Compress) -ceq (ConvertTo-Json $defaults -Compress)) 'schema.fieldDefaults differs from inspect'
+        $source = $report.scene.spriteClips[0]
+        $source.PSObject.Properties.Remove('id')
+        $first = $report.scene.spriteClips[1].frames[0]
+        Assert-Meridian ($report.spriteClipCount -eq 2 -and (ConvertTo-Json $source -Compress) -ceq (ConvertTo-Json $clip -Compress) -and
+            (ConvertTo-Json $first -Compress) -ceq (ConvertTo-Json $schema.spriteFrameDefaults -Compress)) 'Sprite defaults differ from inspect'
     }
 
     Test-InterfaceCase 'Unicode paths, nonoverwrite and large redirected JSON' {
@@ -269,6 +290,7 @@ try {
         $valid = Invoke-MeridianCommand @('validate',$seed)
         Assert-Meridian ($valid.name -ceq $tag -and $valid.entityCount -eq 1) 'UTF-8 source name not preserved'
         Assert-Meridian ($valid.fieldCount -eq 0) 'Legacy scene gained a force field'
+        Assert-Meridian ($valid.spriteClipCount -eq 0) 'Legacy scene gained a sprite clip'
         $edits = New-FixtureFile 'edits.json' @'
 [{"op":"test","path":"/entities/0/id","value":42},
  {"op":"replace","path":"/entities/0/friction","value":0.25},
@@ -480,6 +502,53 @@ try {
         }
     }
 
+    Test-InterfaceCase 'sprite defaults, guarded edits and sheet path round-trip' {
+        $valid = Invoke-MeridianCommand @('validate',$spriteScene)
+        Assert-Meridian ($valid.spriteClipCount -eq 1) 'Validate missed the referenced clip'
+        $patch = New-FixtureFile 'sprite-edits.json' @'
+[{"op":"test","path":"/spriteClips/0/frames/1/ticks","value":1},
+ {"op":"replace","path":"/spriteClips/0/name","value":"Meridian \u0394\u6c34"},
+ {"op":"replace","path":"/entities/0/animation/speed","value":-1},
+ {"op":"replace","path":"/entities/0/animation/offset","value":0.125},
+ {"op":"replace","path":"/entities/0/animation/loop","value":false}]
+'@
+        $saved = New-FixtureFile 'sheet-copy.meridian'
+        $report = Invoke-MeridianCommand @('patch',$spriteScene,$patch,'--out',$saved)
+        $scene = (Invoke-MeridianCommand @('inspect',$saved)).scene
+        $clip = $scene.spriteClips[0]
+        $sprite = $scene.entities[0]
+        Assert-Meridian ($report.spriteClipCount -eq 1 -and $clip.id -eq 47 -and $clip.name -ceq $tag -and
+            $clip.columns -eq 2 -and $clip.rows -eq 1 -and $clip.fps -eq 100 -and $clip.frames.Count -eq 2 -and
+            $clip.frames[0].cell -eq 0 -and $clip.frames[0].ticks -eq 29 -and $clip.frames[1].cell -eq 1 -and
+            $clip.frames[1].ticks -eq 1) 'Saved clip lost its name, layout or frame timing'
+        Assert-Meridian ($sprite.path -ceq (Join-Path $inputs 'sheet.png') -and $sprite.spriteClip -eq 47 -and
+            $sprite.flipX -and $sprite.flipY -and $sprite.animation.clip -eq -1 -and $sprite.animation.speed -eq -1 -and
+            $sprite.animation.offset -eq 0.125 -and !$sprite.animation.loop -and !$scene.PSObject.Properties['sampleTime']) 'Saved sprite lost its source, mirrors or playback settings'
+    }
+
+    Test-InterfaceCase 'invalid sprite references and frame data leave no output' {
+        $invalid = [ordered]@{
+            missing = '{"spriteClips":[]}'
+            disabled = '{"entities":[{"id":1,"shape":"sprite","path":"sheet.png","enabled":false,"spriteClip":48}]}'
+            modelTrack = '{"entities":[{"id":1,"shape":"sprite","path":"sheet.png","animation":{"clip":0}}]}'
+            duplicate = '{"spriteClips":[{"id":47},{"id":47}]}'
+            wrongShape = '{"entities":[{"id":1,"spriteClip":47}]}'
+            wrongMirror = '{"entities":[{"id":1,"flipY":true}]}'
+            cell = '{"spriteClips":[{"id":47,"columns":2,"frames":[{"cell":2}]}]}'
+            duration = '{"spriteClips":[{"id":47,"frames":[{"ticks":0}]}]}'
+            fraction = '{"spriteClips":[{"id":47,"frames":[{"ticks":1.5}]}]}'
+            typo = '{"spriteClips":[{"id":47,"frames":[{"tick":2}]}]}'
+        }
+        $before = Get-MeridianDigest $spriteScene
+        $blocked = New-FixtureFile 'blocked-sprite.meridian'
+        foreach ($key in $invalid.Keys) {
+            $patch = New-FixtureFile "sprite-$key.json" $invalid[$key]
+            try { $null = Invoke-MeridianCommand @('patch',$spriteScene,$patch,'--out',$blocked) -Reject }
+            catch { throw "$key - $($_.Exception.Message)" }
+        }
+        Assert-Meridian ($before -ceq (Get-MeridianDigest $spriteScene) -and ![IO.File]::Exists($blocked)) 'Invalid sprite patch changed the input or created a file'
+    }
+
     Test-InterfaceCase 'WARP frame pixels and PNG nonoverwrite' {
         Add-Type -AssemblyName System.Drawing
         $png = New-FixtureFile "$tag.png"
@@ -495,6 +564,54 @@ try {
                 $center.G -lt 30 -and $center.B -lt 30 -and $image.GetPixel(2,2).R -lt 150) 'Wrong PNG format, dimensions or colors'
         } finally { $image.Dispose() }
         Assert-Preserved $png $words
+    }
+
+    Test-InterfaceCase 'WARP sprite tick boundaries, mirrored cells and loop' {
+        Add-Type -AssemblyName System.Drawing
+        # Two 4x4 cells. The first is red. The second has four distinct corners.
+        $sheet = [Drawing.Bitmap]::new(8,4)
+        try {
+            $paint = [Drawing.Graphics]::FromImage($sheet)
+            try {
+                $paint.Clear([Drawing.Color]::Red)
+                $paint.FillRectangle([Drawing.Brushes]::Blue,4,0,2,2)
+                $paint.FillRectangle([Drawing.Brushes]::Lime,6,0,2,2)
+                $paint.FillRectangle([Drawing.Brushes]::Yellow,4,2,2,2)
+                $paint.FillRectangle([Drawing.Brushes]::Magenta,6,2,2,2)
+            } finally { $paint.Dispose() }
+            $sheet.Save((New-FixtureFile 'inputs\sheet.png'),[Drawing.Imaging.ImageFormat]::Png)
+        } finally { $sheet.Dispose() }
+
+        # Both first timestamps become the same float. Even as a double,
+        # 0.29 * 100 rounds below 29. The exact boundary selects the second cell.
+        $red = @(0xff0000,0xff0000,0xff0000,0xff0000)
+        $probes = [ordered]@{
+            '0.289999999' = $red
+            '0.29' = @(0xff00ff,0xffff00,0x00ff00,0x0000ff)
+            '0.30' = $red
+        }
+        foreach ($time in $probes.Keys) {
+            $out = New-FixtureFile "sprite-$time.png"
+            $frame = Invoke-MeridianCommand @('render',$spriteScene,'--width','64','--height','64','--time',$time,'--warp','--out',$out)
+            $seconds = [double]::Parse($time,[Globalization.CultureInfo]::InvariantCulture)
+            Assert-Meridian ($frame.software -and $frame.spriteClipCount -eq 1 -and
+                [math]::Abs([double]$frame.time - $seconds) -lt 1e-14) "Sprite timestamp changed at $time s"
+            $image = [Drawing.Bitmap]::new($out)
+            try {
+                for ($i = 0; $i -lt 4; $i++) {
+                    $rgb = $image.GetPixel(20 + 24 * ($i % 2),20 + 24 * ($i -shr 1)).ToArgb() -band 0xffffff
+                    Assert-Meridian ($rgb -eq $probes[$time][$i]) "Sprite at $time s, quadrant $i returned RGB $($rgb.ToString('X6'))"
+                }
+            } finally { $image.Dispose() }
+        }
+        # The document is valid, but the decoded image is eight pixels wide.
+        $badGrid = New-FixtureFile 'inputs\bad-grid.meridian' @'
+{"version":1,"dimension":"2D","spriteClips":[{"id":47,"columns":3}],
+ "entities":[{"id":1,"shape":"sprite","path":"sheet.png","spriteClip":47}]}
+'@
+        $blocked = New-FixtureFile 'bad-grid.png'
+        $failure = Invoke-MeridianCommand @('render',$badGrid,'--width','64','--height','64','--warp','--out',$blocked) -Reject
+        Assert-Meridian ($failure.error -match 'divisible|clip grid') 'Image dimensions failed without a sprite-grid diagnostic'
     }
 
     Test-InterfaceCase 'WARP movie, PCM fixture and MP4 sample tables' {

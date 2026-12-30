@@ -1,5 +1,6 @@
 // Editor QA. Independent of the builder's checks and captured images.
 #include "editor/studio.hpp"
+#include "engine/assets.hpp"
 #include "engine/files.hpp"
 #include "imgui_impl_dx11.h"
 #include <algorithm>
@@ -63,14 +64,50 @@ struct Files {
     fs::path folder = fs::current_path() / (L"qa-editor-" + std::to_wstring(GetCurrentProcessId()));
     fs::path scene = folder / L"Editor Δ.meridian";
     fs::path sky = folder / L"Sunset Ω.hdr";
+    fs::path sheet = folder / L"Grid Σ.png";
+    fs::path linked = folder / L"Link Ω.png";
     Files() { expect(fs::create_directory(folder), "Fresh destination for the save checks"); }
     ~Files() {
         std::error_code ec;
         fs::remove(scene, ec);
         fs::remove(sky, ec);
+        fs::remove(sheet, ec);
+        fs::remove(linked, ec);
         fs::remove(folder, ec);
     }
 };
+Scene spriteFixture(const std::string& path) {
+    // Two 8 by 8 cells. Bits 0, 1 and 2 switch red, green and blue on independently.
+    // Each quadrant has a different color so a mirror or a stale cell is observable.
+    Image image{16, 8, {}};
+    constexpr int ink[2][4] = {{1, 2, 4, 3}, {6, 5, 0, 7}};
+    for (int y = 0; y < 8; ++y)
+        for (int x = 0; x < 16; ++x) {
+            const auto color = ink[x / 8][2 * (y / 4) + (x % 8) / 4];
+            for (int bit : {1, 2, 4})
+                image.rgba.push_back(color & bit ? 255 : 0);
+            image.rgba.push_back(255);
+        }
+    savePNG(image, path);
+    Scene scene;
+    scene.dimension = Dimension::Flat;
+    scene.camera = defaultCamera(scene.dimension);
+    scene.style = Style::Clean;
+    scene.environment.shadows = false;
+    scene.spriteClips = {{42, "Two cells Δ", 2, 1, 4, {{0, 1}, {1, 1}}}};
+    for (uint32_t id : {7u, 8u}) {
+        auto& e = scene.entities.emplace_back();
+        e.id = id;
+        e.name = id == 7 ? "Left" : "Right";
+        e.shape = Shape::Sprite;
+        e.spriteClip = 42;
+        e.path = path;
+        e.position.x = id == 7 ? -1.5f : 1.5f;
+        e.size = {2, 2, .1f};
+        e.color = {1, 1, 1};
+    }
+    return scene;
+}
 } // namespace
 
 struct StudioChecks {
@@ -1035,6 +1072,257 @@ struct StudioChecks {
                "Rejecting a depth-only direction must preserve camera, field, selection and history");
         app.error.clear();
     }
+    void spriteColors(int left, int right) {
+        if (!app.viewportError.empty() || !app.renderer.warning().empty())
+            throw std::runtime_error("Sprite viewport failed. " + app.viewportError + app.renderer.warning());
+        const auto pixels = app.renderer.pixels();
+        // Probe the top-left quadrant of each quad, well clear of the selection outline.
+        const double unit = app.viewHeight / 10.;
+        const int y = int(app.viewHeight * .5 - unit * .5);
+        auto check = [&](double x, int expected) {
+            const auto column = int(app.viewWidth * .5 + x * unit);
+            const size_t i = 4 * (size_t(y) * app.viewWidth + column);
+            for (int channel = 0; channel < 3; ++channel) {
+                const int target = (expected & (1 << channel)) ? 255 : 0;
+                if (std::abs(int(pixels.at(i + channel)) - target) > 2) {
+                    std::cerr << "Sprite sample at " << std::hexfloat << app.time << std::defaultfloat
+                              << " s, pixel (" << column << ", " << y << "), channel " << channel
+                              << " expected " << target << " and saw " << int(pixels.at(i + channel)) << '\n';
+                    return false;
+                }
+            }
+            return true;
+        };
+        expect(check(-2, left), "Left sprite must follow the shared hold without per-sprite changes");
+        expect(check(1, right), "Right sprite must show the independently timed and mirrored quadrant");
+    }
+    void spritePlayback(const Files& files) {
+        const auto png = utf8(files.sheet.wstring()), path = utf8(files.scene.wstring());
+        const auto bytes = readBytes(png, 4096);
+        const auto before = serializeScene(app.scene);
+        const auto edits = app.history.size();
+        app.select(8);
+        frame();
+        frame();
+        if (app.grid)
+            key(ImGuiKey_G);
+        typeNumber(1270, 381, "-1000");
+        expect(app.scene.entities.at(1).animation.speed == -100 && app.history.size() == edits + 1,
+               "Direct numeric entry must respect the lower speed bound");
+        control(ImGuiKey_Z);
+        expect(serializeScene(app.scene) == before, "Undo the bounded speed without touching the clip");
+        spriteColors(1, 1); // Both red.
+        click(1142, 344);   // Flip X
+        spriteColors(1, 2); // Right shows the green top-right quadrant.
+        click(1220, 344);   // Flip Y
+        spriteColors(1, 3); // Right now shows the yellow bottom-right quadrant.
+        click(1290, 344);   // Loop off
+        typeNumber(1270, 381, "-1");
+        typeNumber(1270, 418, "0.75");
+        const auto& left = app.scene.entities.at(0);
+        const auto& right = app.scene.entities.at(1);
+        expect(left.spriteClip == 42 && !left.flipX && !left.flipY && left.animation.speed == 1 &&
+                   left.animation.offset == 0 && left.animation.loop,
+               "Local overrides must leave the other user of a clip untouched");
+        expect(right.spriteClip == 42 && right.flipX && right.flipY && right.animation.speed == -1 &&
+                   right.animation.offset == .75f && !right.animation.loop && right.animation.clip == -1,
+               "Independent sprite playback must not assign a model clip");
+        expect(app.history.size() == edits + 5 && !app.liveEdit && app.dirty && app.path == path,
+               "The five playback gestures each commit once and retain the save destination");
+        const auto edited = serializeScene(app.scene);
+        for (int i = 0; i < 5; ++i)
+            control(ImGuiKey_Z);
+        expect(serializeScene(app.scene) == before, "Undo local playback without reverting the shared hold");
+        for (int i = 0; i < 5; ++i)
+            control(ImGuiKey_Y);
+        control(ImGuiKey_S);
+        expect(!app.dirty && serializeScene(loadScene(path)) == edited && readBytes(png, 4096) == bytes,
+               "Redo and save both sprite bindings without rewriting the source texture");
+        click(1368, 270); // Clip
+        click(1300, 302); // Full image
+        const auto& full = app.scene.entities.at(1);
+        expect(!full.spriteClip && full.flipX && full.flipY && app.scene.entities.at(0).spriteClip == 42 &&
+                   app.scene.spriteClips.size() == 1 && app.dirty,
+               "Detaching a sprite keeps its mirrors and leaves the other binding in place");
+        click(1368, 270);
+        click(1300, 327); // Existing clip
+        expect(app.scene.entities.at(1).spriteClip == 42 && app.scene.spriteClips.size() == 1,
+               "Assign the same clip again without duplicating its timeline");
+        control(ImGuiKey_Z);
+        expect(!app.scene.entities.at(1).spriteClip && app.dirty, "Undo reassignment to the full image");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == edited, "Undo detach to the saved shared binding");
+
+        app.loaded(loadScene(path), path);
+        app.switchWorkspace(2);
+        auto sample = [&](double time, int a, int b) {
+            app.seek(time);
+            frame();
+            expect(app.motion.sampleTime == time, "Cinematic scrubbing retains the requested double time");
+            spriteColors(a, b);
+        };
+        // At 4 Hz cell 0 holds for two ticks, then cell 1 for one. The right
+        // sprite runs backward from .75 s with both axes mirrored and no loop.
+        sample(0, 1, 7); // Red, white.
+        sample(.25, 1, 7);
+        sample(std::nextafter(.5, 0.), 1, 3);
+        sample(.5, 6, 3); // Cyan, yellow.
+        sample(.75, 1, 3);
+        sample(1, 1, 3);
+        sample(.25, 1, 7); // Rewind after the nonlooping sprite has stopped.
+        expect(!app.dirty && app.history.empty() && serializeScene(app.scene) == edited,
+               "Seeking the saved sequence cannot change its authored values");
+    }
+    void spriteStorage(const Files& files) {
+        const auto sheet = utf8(files.sheet.wstring()), linked = utf8(files.linked.wstring());
+        auto scene = loadScene(utf8(files.scene.wstring()));
+        auto single = scene;
+        single.entities.resize(1);
+        single.entities.front().position.x = 10000;
+        single.entities.front().spriteClip = 0;
+        single.spriteClips.push_back({77, "Three columns", 3, 1, 4});
+        app.loaded(single, {});
+        app.select(7);
+        frame();
+        frame();
+        int w, h;
+        expect(!app.renderer.spriteView(sheet, w, h) && !app.renderer.stats().visible,
+               "An offscreen sprite starts with no resident image");
+        const auto before = serializeScene(app.scene);
+        expect(!app.assignSpriteClip(app.scene.entities.front(), 77) && !app.dirty && app.history.empty() &&
+                   app.selection == 7 && serializeScene(app.scene) == before,
+               "A cold 16-pixel image rejects three columns before assignment");
+        expect(app.assignSpriteClip(app.scene.entities.front(), 42) && app.history.size() == 1 &&
+                   app.scene.entities.front().spriteClip == 42 && !app.renderer.spriteView(sheet, w, h),
+               "A compatible offscreen binding needs no GPU upload");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == before, "Undo restores the offscreen full image");
+
+        // The visible 16-pixel sheet accepts four columns. The unseen 10-pixel sheet does not.
+        savePNG({10, 8, std::vector<uint8_t>(10 * 8 * 4, 255)}, linked);
+        auto& other = scene.entities.at(1);
+        other.path = linked;
+        other.position.x = 10000;
+        app.loaded(scene, {});
+        app.select(7);
+        frame();
+        frame();
+        const auto shared = serializeScene(app.scene);
+        expect(app.renderer.spriteView(sheet, w, h) && !app.renderer.spriteView(linked, w, h),
+               "Only the selected sprite has a resident image before the shared edit");
+        click(1336, 307); // Edit sheet
+        frame();
+        typeNumber(970, 218, "4");
+        click(1038, 701); // Apply
+        expect(!app.spriteEdit.error.empty() && app.spriteEdit.clip.columns == 4 && !app.dirty &&
+                   app.history.empty() && app.selection == 7 && !app.renderer.spriteView(linked, w, h) &&
+                   serializeScene(app.scene) == shared,
+               "Reject an incompatible shared grid on a never-visible user without changing the scene");
+        key(ImGuiKey_Escape);
+        frame();
+    }
+    void spriteEditing() {
+        Files files;
+        const auto png = utf8(files.sheet.wstring()), path = utf8(files.scene.wstring());
+        saveScene(spriteFixture(png), path, false);
+        const auto imageBytes = readBytes(png, 4096), sceneBytes = readBytes(path, 65536);
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        app.loaded(loadScene(path), path);
+        app.select(7);
+        frame();
+        frame();
+        const auto before = serializeScene(app.scene);
+        auto openSheet = [&]() {
+            click(1336, 307); // Edit sheet
+            frame();
+            expect(app.spriteEdit.clip == app.scene.spriteClips.at(0),
+                   "Open a fresh draft from the selected shared clip");
+        };
+        openSheet();
+        typeNumber(970, 399, "2"); // Hold the first frame.
+        expect(app.spriteEdit.clip.frames.at(0).ticks == 2 && serializeScene(app.scene) == before,
+               "A draft hold must not affect either sprite before Apply");
+        typeNumber(970, 218, "3"); // The 16-pixel sheet cannot be split into three columns.
+        click(1038, 701);
+        expect(!app.spriteEdit.error.empty() && app.history.empty() && !app.dirty &&
+                   serializeScene(app.scene) == before && readBytes(path, 65536) == sceneBytes,
+               "An incompatible grid stays in the draft without changing history or the saved file");
+        key(ImGuiKey_Escape);
+        frame();
+        expect(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+                   app.history.empty() && !app.dirty && app.selection == 7,
+               "Escape discards the invalid sheet and returns to the original sprite");
+        openSheet();
+        typeNumber(970, 399, "2");
+        auto edited = app.scene;
+        edited.spriteClips.at(0).frames.at(0).ticks = 2;
+        click(1038, 701);
+        expect(app.history.size() == 1 && app.dirty && !app.liveEdit &&
+                   serializeScene(app.scene) == serializeScene(edited),
+               "Apply changes only the shared hold and commits it in one undo step");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == before, "Undo the entire shared edit");
+        control(ImGuiKey_Y);
+        expect(app.dirty && serializeScene(app.scene) == serializeScene(edited),
+               "Redo restores the shared clip without changing either reference");
+        app.select(8);
+        control(ImGuiKey_L);
+        expect(app.scene.entities.at(1).locked, "Lock the other user of the shared clip");
+        const auto locked = serializeScene(app.scene);
+        app.select(7);
+        frame();
+        frame();
+        openSheet();
+        typeNumber(970, 399, "3");
+        click(1038, 701); // Apply
+        expect(!app.spriteEdit.error.empty() && app.history.size() == 2 &&
+                   serializeScene(app.scene) == locked,
+               "A locked user prevents an indirect timing change through another sprite");
+        click(510, 701);  // Make a copy
+        click(1038, 701); // Apply
+        const auto copyId = app.scene.entities.at(0).spriteClip;
+        expect(copyId && copyId != 42 && app.scene.entities.at(1).spriteClip == 42 &&
+                   app.scene.entities.at(1).locked && app.scene.spriteClips.size() == 2 &&
+                   app.scene.spriteClips.at(0) == edited.spriteClips.at(0) &&
+                   app.scene.spriteClips.at(1).id == copyId &&
+                   app.scene.spriteClips.at(1).frames.at(0).ticks == 3 && app.history.size() == 3,
+               "Make a copy keeps the rejected draft local to the editable sprite");
+        control(ImGuiKey_Z);
+        expect(serializeScene(app.scene) == locked, "One undo removes the copy and restores the binding");
+        control(ImGuiKey_Z);
+        expect(serializeScene(app.scene) == serializeScene(edited), "A separate undo restores the lock");
+        spritePlayback(files);
+        spriteStorage(files);
+        expect(readBytes(png, 4096) == imageBytes, "Authoring and playback must preserve every source byte");
+        Scene library;
+        auto& clip = library.spriteClips.emplace_back();
+        clip.id = 2;
+        clip.name = std::string(64, 'S');
+        clip.frames.resize(128);
+        app.loaded(library, {});
+        frame();
+        frame();
+        control(ImGuiKey_P);
+        frame();
+        io.AddInputCharactersUTF8("unused sprite");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        frame();
+        expect(app.unusedClips.rows == std::vector<size_t>{0} && !app.unusedClips.id,
+               "Unused clips remain reachable after every sprite has been removed");
+        click(715, 335);
+        click(820, 583);
+        expect(app.scene.spriteClips.empty() && app.history.size() == 1 && app.dirty,
+               "The cleanup dialog removes only the selected unused clip");
+        expect(app.historyBytes >= sizeof(Scene) + sizeof(SpriteClip) + clip.name.size() +
+                                       clip.frames.size() * sizeof(SpriteFrame),
+               "The undo budget must include clip names and explicit frame storage");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && app.scene.spriteClips == library.spriteClips,
+               "Undo restores the complete clip in a document without sprites");
+    }
     void run(ID3D11Device* device, ID3D11DeviceContext* context) {
         app.init(nullptr, device, context);
         io.DisplaySize = {1422, 853};
@@ -1056,6 +1344,7 @@ struct StudioChecks {
         bloomControls();
         fieldEditing();
         fieldSimulation();
+        spriteEditing();
     }
 };
 } // namespace meridian

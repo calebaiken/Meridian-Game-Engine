@@ -86,7 +86,7 @@ void neutral(Device& t) {
         const auto stats = t.r.stats();
         const bool retro = style <= Style::Pixel32;
         expect(stats.width == w && stats.height == h &&
-                   stats.targetBytes == uint64_t(w) * h * (retro ? 20 : 16),
+                   stats.targetBytes == uint64_t(w) * h * (retro ? 16 : 12),
                "Same-sized style switch retained wrong target accounting");
         if (!retro)
             continue;

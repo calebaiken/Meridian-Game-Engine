@@ -31,6 +31,8 @@ Right-click a row for selection commands. A lock preserves the current object, i
 
 The gold stripe identifies the primary row. Rose stripes mark the remaining selected rows. Hover over an eye or padlock to see how many objects would change.
 
+In 2D, later hierarchy rows draw on top. Select one or more objects in Scene and scroll to **Layer order**. **Back one** and **Forward one** move the selection by one layer. **Send to back** and **Bring to front** move it to the edge or the nearest locked layer. Selected objects keep their order relative to one another. Each move can be undone in one step.
+
 The marquee uses each object's projected center. It can include objects obscured by nearer surfaces. A single click uses the renderer's visible ID. The primary selection has a gold outline, and the viewport marks up to 256 group centers to limit overlay work. The Cinematic workspace edits one track at a time.
 
 ## Transforms and navigation
@@ -119,6 +121,32 @@ Choose **Import asset** or press **Ctrl + I** to select a GLB. The model appears
 
 The initial mesh upload and the inspector’s clip list use the same decoded model. An explicit reimport replaces the cached mesh for every object linked to that file. Other asset paths keep their caches. Use **File > Reload linked visuals** to refresh all linked files after editing them elsewhere. Undo restores scene edits and camera movement. It cannot restore earlier versions of an external file.
 
+## Sprite sheets
+
+1. Import a PNG, JPEG or BMP using **Ctrl + I**. Select the image in Scene and choose **New clip** under **Sprite animation**.
+2. Give the clip a name. Set **Columns** and **Rows** to the number of cells across and down. Each must divide the corresponding image dimension evenly. Enter **FPS** as the number of ticks per second. Ctrl + click a numeric field to type an exact value.
+3. Leave the frame list empty to play every cell once in sheet order, starting at cell 0 in the upper left. For a custom order, click a cell, set **Hold ticks**, then press **Add**. At 12 fps a three-tick hold lasts a quarter of a second. Repeat a cell to revisit it later.
+4. Select a frame in the list to edit its cell and hold. **Earlier** and **Later** move it with its hold intact. **Remove** deletes a single frame. **Use full sheet** clears the custom order in the draft.
+5. **Play clip** loops the draft at its base rate. **Apply** commits the draft and its assignment as one undo step. **Cancel** or Esc discards the draft. **Fit cell** adjusts the sprite's width to match one cell's aspect ratio while preserving its height.
+
+Choose an existing clip in **Clip** to reuse its timing on a different sprite. **Edit sheet** changes the shared clip. The dialog shows how many sprites use it. **Make a copy** gives the selected sprite a private version when you press Apply. If any sprite using the clip is locked, the editor protects the shared original.
+
+**Full image** detaches the clip and keeps the sprite's flip and timing settings. To delete an assigned clip, detach all other users, choose **Edit sheet > Delete clip…**, then confirm. This restores the full image on the last sprite and deletes the clip in one undo step.
+
+In Scene, **File > Unused sprite clips…** lists clips without any bindings, including after the last sprite has been removed. Choose a single row and press **Delete selected clip**. Hidden and locked sprites still count as users. The same dialog is available from **Clip > Unused clips…** and **Ctrl + P**. Undo restores the clip in its original position. The source image remains untouched.
+
+**Flip X**, **Flip Y**, **Loop**, **Speed** and **Offset** apply to one sprite. Offset gives the local clip time in seconds at the beginning of the scene. A speed of zero holds that pose. To play backwards once, disable Loop, set Speed to −1, and set Offset to the clip duration. The [sprite timing guide](sprites.md) explains the sampling rules and limits.
+
+Choose **Cinematic** in the sprite inspector to scrub the scene. **Frame**, **Previous** and **Next** jump by playback order, counting frames from 1. Cell numbers count from 0 and can repeat. When possible, a jump stays in the current repetition. The playhead stays in place if the current speed, offset or sequence length makes that frame unreachable. Store pending transform changes with **K** before jumping.
+
+The sheet preview reuses the image loaded by the renderer. Opening a sheet outside the viewport loads its image once on demand without moving the camera. A missing image leaves an editable grid. Hover over **Image unavailable** to read the error. After restoring the file, reload linked visuals and reopen the sheet.
+
+Assigning a clip checks its sprite sheet. Changing a shared grid also checks hidden and offscreen sprites. For images outside the renderer cache, the editor reads the dimensions once per distinct path during that action, without uploading a texture. An incompatible grid or unreadable image header blocks the new layout and the message identifies the affected sprite by ID. You can still rename and retime an existing clip on its original grid, choose **Full image** to detach, or make a copy for a sprite with compatible artwork.
+
+If the scene assigns a material to a sprite, that material replaces the original surface. Its color, normal, ORM and emission maps must each divide evenly into the grid. The original sprite file must remain available, but its dimensions no longer determine the grid. The sheet and **Fit cell** use the material's color map. Without a color map, the editor shows the grid alone and disables **Fit cell**.
+
+The thumbnail displays the source colors with the sprite's mirror settings. Use the viewport to inspect tint, lighting, material effects and texture scaling. A successful dimension check confirms the header. Rendering still needs to decode the complete files.
+
 ## Still images and movie editing
 
 Choose **Export > Frame (PNG)** or press **Ctrl + E**. Use a preset, the viewport dimensions or a custom width and height. The limit is 8,192 pixels on either axis and 16,777,216 pixels total.
@@ -173,6 +201,7 @@ Review the PNGs at their saved sizes. Use the [independent editor suite](qa-work
 | Bloom and sky | Check strength and threshold in `bloom.png`. Undo both and verify that 2D and pixel styles retain saved values. In `environment.png`, verify the Unicode filename, gain, degree units and visibility checkbox. Check the failed replacement, same-file reload and undo cases in the editor test. |
 | Force fields | In `fields.png`, check the layer grid, field radius and feather guides. In `fields-compact.png`, verify the direction and center controls at 904 × 572. Confirm that picking, copying and removing a field leave an object with the same ID untouched. |
 | Animation | In `sequence.png`, the timeline shows the final pose of a generated two-joint clip. The editor test compares every pixel of a PNG at the playhead with the clean viewport, then checks endpoint rewind, the playback clock and return to the rest pose. |
+| Sprite animation | Check the selected cell and frame order in `sprites.png`, then inspect the 904 × 572 controls in `sprites-compact.png` and `sheet-compact.png`. In `sprite-sequence.png`, frame 2 starts at 0.290 s. The test compares a clean PNG with the playhead and checks that the preceding representable instant still shows frame 1. |
 | Recovery and export | In `recovery.png`, verify that the message and Retry fit without covering the hierarchy. Compare `export.png` and `export-portrait.png` for the same shot at different aspects. A saved PNG should match the working pose without overlays. |
 | Model import | The editor test removes its temporary GLB before first draw, then checks the rendered mesh, cached clip names and any unexpected asset loads. It covers rejected and successful replacements and one-step undo and redo. |
 | Display density | Compare all three DPI frames. The field border must remain visible, names must end at complete glyphs and the selected surface must stay in the same logical position. |
@@ -199,3 +228,33 @@ The 07:48:37 UTC Release editor test passed 209 ordinary checks and 260 with cap
 - The bloom caption and shadow warning were readable at 1422 × 1140. Raising bloom in a 2.5D scene activated its render passes. Both pixel styles and flat 2D retained the original values, with zero bloom passes and zero dedicated bloom bytes.
 
 These results use Direct3D's software device and injected input. The physical display and input checks above remain open.
+
+### Sprite review, 29 December 2026
+
+The 09:05:35 UTC Release editor test passed 274 checks and 340 with capture. Its SHA-256 was `A74D475975D267E3458A458FB33F8FE179C6CBFE154E67AE0B9E2F81BA0DFFFB`. I inspected the three new screenshots and the ten existing screenshots that differed from the previous release. The other nine images matched byte for byte.
+
+The draft displayed the selected cell, matching thumbnail and holds of 29, 13 and 1 ticks at 100 fps. The 904 × 572 inspector kept both mirrors and Loop on one line, with Speed, Offset, Cinematic and Fit cell visible. In Cinematic, 0.290 seconds selected frame 2 and cell 7. A clean PNG matched the viewport and the previous representable instant selected the earlier hold. The [independent suite](qa-workbench.md) passed 927 assertions on the initial sprite build, including copying a clip shared with a locked sprite and checking the colors during reverse playback.
+
+The next build passed the following software-rendered checks. The capture run includes the ordinary editor checks plus three readback checks per image.
+
+| Release executable | Build time UTC | Passed | SHA-256 |
+| --- | --- | --- | --- |
+| `test-editor.exe` | 09:14:54 | 289 ordinary, 358 with capture | `5BA28E32453DF260A674F0629F272E7DA62561BD417CAB43DF9418C35C3C2ABB` |
+| `test-qa-workbench.exe` | 09:15:07 | 927 independent | `FB21F9591E957C4A584C6E3F3304FBA55190D5911F43B900DDD5F00C65EBFA3A` |
+
+All 22 existing PNGs were byte-identical to the first sprite run. The additional `sheet-compact.png` shows the complete dialog at 904 × 572, including the preview, three holds and every footer action.
+
+The editor test opened a sheet that had never entered the camera view. The scene and viewport pixels stayed unchanged. Clearing the renderer cache left the draft's texture available across two more frames without repopulating the cache. A missing file left its grid editable. A hidden, locked sprite kept its clip while the test removed a different unused clip and restored it through undo. The test also crossed a loop boundary in both directions at 1.280 and 1.290 seconds. These checks use Windows software Direct3D and injected input. Physical display and device checks remain separate.
+
+### Sprite grid validation, 29 December 2026
+
+The 09:35:32 UTC integrated run passed all 32 test targets. The 09:33:32 editor binary passed 312 checks, including material overrides. The 09:34:23 independent workbench binary passed 936 assertions, including offscreen assignment and shared-grid rejection. The independent tests used an unseen 16 × 8 image with a three-column proposal and an unseen 10 × 8 partner with a four-column proposal. Both edits were rejected without uploading the unseen image or changing the scene.
+
+The editor test separately checked a 10 × 8 base image with an overriding 256 × 128 color map. Four columns by two rows produced a square cell. The sheet reused the resident material image, and **Fit cell** changed a 4 × 2 sprite to 2 × 2. The test also covered a material without a color map, a path serving as both fallback and active texture, each of the four map types on a hidden sprite, and retiming an existing clip with unavailable artwork.
+
+For 0.3.0, the final capture run passed 381 checks. All 23 PNGs matched the preceding 23-image review byte for byte. I rechecked the sheet and inspector at 904 × 572. The controls, frame holds and footer remained visible. Material overrides were verified through the editor's input, texture and scene-state checks. The screenshot fixture uses a sprite's original image.
+
+| 0.3.0 Release test | SHA-256 |
+| --- | --- |
+| `test-editor.exe` | `199DCBD9380D1B19EE1ED372EFB0445FFA613FD397AA8E8529DE0FB3F0E980EB` |
+| `test-qa-workbench.exe` | `C35D6E2FDFA38F5F2857BD26A3C8CE02F781EC85F2F36000F9E7EDCDCBE2CDA5` |

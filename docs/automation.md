@@ -74,3 +74,9 @@ When `step` writes a file, the report separates counts of affected ticks under `
 `step FILE TICKS --out PATH` returns `fieldTotals` over every simulated tick and `lastTick.fields` for the most recent tick. `bodies` counts affected dynamic bodies once per tick. `contributions` counts source-body pairs. `limited` counts per-source acceleration clamps. `aggregateLimits` counts bodies that reached the combined acceleration cap. `fieldTotals.firstLimitTick` is the first one-based tick with either clamp, or null when neither occurred. These counters are separate from contact limits. The same body can contribute to these totals on multiple ticks.
 
 A saved scene contains authored fields, positions and velocities. Each new invocation starts its field clock at zero. A sequence of short invocations can therefore yield a different result from a single long run if activation times or fronts are present. To carry time and contact history across frames, keep one C++ `Runtime` alive.
+
+## Sprite sheets
+
+`schema` reports `spriteClipDefaults`, `spriteFrameDefaults` and `spriteLimits`. `inspect` includes the scene's `spriteClips` list, each sprite's `spriteClip`, `flipX` and `flipY`, and the count `spriteClipCount`. See [sprite sheets](sprites.md) for the frame order, timing and validation limits. Assign a positive clip ID to a sprite. Use zero to detach the clip. References on hidden sprites still count. Keep `animation.clip` at -1 for sprites.
+
+Use `render --time` to sample the same double-precision clock as movie export. The tick beginning at 0.29 seconds on a 100 Hz clip includes 0.29 and excludes 0.289999999. A `movie` frame at index `i` is sampled at `i / fps`. Per-sprite offsets and rates affect the selected cell independently of the object's transform. Missing media and image dimensions that do not fit the sheet grid can pass structural validation. A visible, loaded asset is required for a render to test those dimensions.

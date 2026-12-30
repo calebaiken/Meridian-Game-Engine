@@ -1,0 +1,21 @@
+First full candidate, December 29, 2026, 09:20 UTC. Selected output.
+      Start 20: lighting
+20/32 Test #20: lighting .........................***Failed    1.09 sec
+After 14 checks: Half coverage must blend linear white and black
+97% tests passed, 1 tests failed out of 32
+Total Test time (real) =  66.03 sec
+The following tests FAILED:
+	 20 - lighting (Failed)
+
+Reproduction using the same lighting fixture with RGB output added
+Default device  Flat half-white over black, center RGB 224 224 224
+WARP            Flat half-white over black, center RGB 225 225 225
+
+After the correction, including rotated shapes and reversed planes
+Default device  Flat half-white over black, center RGB 188 188 188
+WARP            Flat half-white over black, center RGB 188 188 188
+
+Each device passed 59 lighting and surface checks, 77 image and material
+checks and 5,334 sprite checks in the second full build. The expected
+center stayed at 188 with tolerance two. See tests/lighting.cpp and
+tests/materials.cpp for the additional checks.

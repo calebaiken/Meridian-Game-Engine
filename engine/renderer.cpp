@@ -4,6 +4,7 @@
 #include "engine/d3d11/lights.hpp"
 #include "engine/d3d11/sky.hpp"
 #include "engine/rig.hpp"
+#include "engine/sprites.hpp"
 #include "meridian/shaders.hpp"
 #include <d3d11.h>
 #include <DirectXMath.h>
@@ -38,7 +39,7 @@ struct Instance {
     uint32_t id;
     XMFLOAT4 tintRoughness;
     XMFLOAT2 metalEmission;
-    uint32_t flags, padding;
+    uint32_t flags, tile; // Address one atlas cell without expanding the instance stride.
 };
 struct GpuVertex {
     Vec3 position;
@@ -90,6 +91,7 @@ struct Animated {
 };
 struct Asset {
     Model model;
+    ImageView spriteDisplay;
     using Phase = std::pair<int, double>;
     std::map<Phase, size_t> phases;
     std::vector<std::unique_ptr<Animated>> animation;
@@ -99,11 +101,16 @@ struct Asset {
     uint64_t bytes = 0;
     uint64_t lastDraw = 0;
 };
+// A flat layer is drawn in authored order. Closed primitives have one
+// exterior silhouette. An imported mesh can be concave or have many parts,
+// so only its own parts share depth, never a previous layer's depth.
+enum class Coverage { Card, Convex, BeginModel, ContinueModel };
 struct Batch {
     const Part* part;
     const GpuMaterial* material;
     uint32_t count = 0, begin = 0, cursor = 0;
     uint32_t faces = 0;
+    Coverage coverage = Coverage::Card;
 };
 struct Packet {
     Instance data;
@@ -137,6 +144,7 @@ constexpr DXGI_FORMAT depthFormat = DXGI_FORMAT_R32_TYPELESS;
 
 struct Renderer::State : d3d::DeviceContext {
     d3d::MaterialLibrary library;
+    SpriteLibrary spriteLibrary;
     d3d::Sky sky;
     d3d::LightGrid lights;
     ComPtr<ID3D11VertexShader> meshVS, shadowVS, fullscreenVS;
@@ -149,7 +157,7 @@ struct Renderer::State : d3d::DeviceContext {
     ComPtr<ID3D11SamplerState> samplers[2][9];
     uint64_t frameIndex = 0;
     bool retroPass = false;
-    ComPtr<ID3D11RasterizerState> doubleSided, shadowRaster;
+    ComPtr<ID3D11RasterizerState> doubleSided, frontOnly, shadowRaster;
     ComPtr<ID3D11DepthStencilState> depthTest;
     ComPtr<ID3D11BlendState> blend;
     Target color, ids, depth, shadow, localShadow, output;
@@ -197,7 +205,7 @@ struct Renderer::State : d3d::DeviceContext {
             {"OBJECT_ID", 0, DXGI_FORMAT_R32_UINT, 1, 60, D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"TINT", 0, DXGI_FORMAT_R32G32B32A32_FLOAT, 1, 64, D3D11_INPUT_PER_INSTANCE_DATA, 1},
             {"MATERIAL", 0, DXGI_FORMAT_R32G32_FLOAT, 1, 80, D3D11_INPUT_PER_INSTANCE_DATA, 1},
-            {"FLAGS", 0, DXGI_FORMAT_R32_UINT, 1, 88, D3D11_INPUT_PER_INSTANCE_DATA, 1}};
+            {"FLAGS", 0, DXGI_FORMAT_R32G32_UINT, 1, 88, D3D11_INPUT_PER_INSTANCE_DATA, 1}};
         check(device->CreateInputLayout(elements, UINT(std::size(elements)), shaders::meshVS,
                                         sizeof(shaders::meshVS), &layout),
               "vertex layout");
@@ -228,6 +236,9 @@ struct Renderer::State : d3d::DeviceContext {
         raster.CullMode = D3D11_CULL_NONE;
         raster.DepthClipEnable = TRUE;
         check(device->CreateRasterizerState(&raster, &doubleSided), "raster state");
+        raster.CullMode = D3D11_CULL_BACK;
+        check(device->CreateRasterizerState(&raster, &frontOnly), "flat solid raster state");
+        raster.CullMode = D3D11_CULL_NONE;
         raster.SlopeScaledDepthBias = 1.1f;
         raster.DepthBias = 32;
         raster.DepthBiasClamp = .001f;
@@ -342,6 +353,19 @@ struct Renderer::State : d3d::DeviceContext {
         created.lastDraw = frameIndex;
         return created;
     }
+    Asset uploadSprite(const std::string& path) {
+        auto mesh = primitive(Shape::Sprite, 0);
+        auto& map = mesh.material.maps[Base];
+        map.image = std::make_shared<Image>(loadImage(path));
+        map.addressU = map.addressV = Wrap::Clamp;
+        mesh.material.alpha = Alpha::Blend;
+        mesh.material.unlit = true;
+        UploadPool uploaded;
+        Asset created;
+        created.parts.push_back(uploadMesh(mesh, uploaded, created.bytes));
+        created.lastDraw = frameIndex;
+        return created;
+    }
     Asset& geometry(const Entity& e) {
         bool curved = e.shape == Shape::Sphere || e.shape == Shape::Cylinder;
         bool file = e.shape == Shape::Model || e.shape == Shape::Sprite;
@@ -355,15 +379,10 @@ struct Renderer::State : d3d::DeviceContext {
             try {
                 if (e.shape == Shape::Model) {
                     created = uploadModel(loadModel(e.path));
+                } else if (e.shape == Shape::Sprite) {
+                    created = uploadSprite(e.path);
                 } else {
-                    auto mesh = primitive(e.shape, detail);
-                    if (e.shape == Shape::Sprite) {
-                        mesh.material.maps[Base].image = std::make_shared<Image>(loadImage(e.path));
-                        mesh.material.maps[Base].addressU = mesh.material.maps[Base].addressV = Wrap::Clamp;
-                        mesh.material.alpha = Alpha::Blend;
-                        mesh.material.unlit = true;
-                    }
-                    created.parts.push_back(uploadMesh(mesh, uploaded, created.bytes));
+                    created.parts.push_back(uploadMesh(primitive(e.shape, detail), uploaded, created.bytes));
                 }
             } catch (const std::exception& err) {
                 if (!file)
@@ -516,6 +535,7 @@ struct Renderer::State : d3d::DeviceContext {
         const XMVECTOR look = direction(point3(scene.camera.target) - eye);
         const bool flat = scene.dimension == Dimension::Flat;
         library.begin(scene.materials);
+        spriteLibrary.sync(scene.spriteClips);
         // Imported and default surfaces cache their batch slots in Part. Only
         // overrides need a lookup keyed by both geometry and material.
         struct Slots {
@@ -534,9 +554,15 @@ struct Renderer::State : d3d::DeviceContext {
             ++groups[slot].count;
             return slot;
         };
-        auto ordered = [&](const Part* part, const GpuMaterial* material) {
-            if (surfaces.empty() || surfaces.back().part != part || surfaces.back().material != material)
-                surfaces.push_back({part, material});
+        auto ordered = [&](const Part* part, const GpuMaterial* material,
+                           Coverage coverage = Coverage::Card) {
+            if (coverage == Coverage::BeginModel || surfaces.empty() || surfaces.back().part != part ||
+                surfaces.back().material != material || surfaces.back().coverage != coverage) {
+                auto& batch = surfaces.emplace_back();
+                batch.part = part;
+                batch.material = material;
+                batch.coverage = coverage;
+            }
             ++surfaces.back().count;
             return uint32_t(surfaces.size() - 1);
         };
@@ -609,6 +635,34 @@ struct Renderer::State : d3d::DeviceContext {
             const auto* shared = e.material && asset.error.empty()
                                      ? library.resolve(*this, e.material, stats, warning)
                                      : nullptr;
+            if (e.shape == Shape::Sprite && asset.error.empty() && (e.spriteClip || e.flipX || e.flipY)) {
+                const auto uv = spriteLibrary.sample(e, scene.sampleTime);
+                object.flags = (uv.flipX ? 1u : 0u) | (uv.flipY ? 2u : 0u);
+                if (uv.rows > 1 || uv.columns > 1) {
+                    const auto& mat = shared ? *shared : asset.parts.front().material;
+                    const auto columns = uint32_t(uv.columns), rows = uint32_t(uv.rows);
+                    bool fits = true;
+                    for (const auto& size : mat.sizes)
+                        if (size.width % columns || size.height % rows)
+                            fits = false;
+                    if (!fits) {
+                        if (warning.empty())
+                            warning =
+                                e.name + " - Sprite sheet dimensions must be divisible by the clip grid";
+                    } else {
+                        object.flags |= 4u;
+                        object.tile = (columns - 1) | ((rows - 1) << 8) | ((uv.cell % columns) << 16) |
+                                      ((uv.cell / columns) << 24);
+                    }
+                }
+            }
+            Coverage coverage = Coverage::Card;
+            if (flat) {
+                if (e.shape == Shape::Model)
+                    coverage = Coverage::BeginModel;
+                else if (e.shape == Shape::Box || e.shape == Shape::Sphere || e.shape == Shape::Cylinder)
+                    coverage = Coverage::Convex;
+            }
             for (auto& part : pose ? pose->parts : asset.parts) {
                 auto* slots = shared ? &sharedSlots[{&part, e.material}] : nullptr;
                 const auto* material = shared ? shared : &part.material;
@@ -637,9 +691,11 @@ struct Renderer::State : d3d::DeviceContext {
                 if (visible) {
                     ++stats.instances;
                     stats.triangles += part.count / 3;
-                    if (flat)
-                        packet.surface = ordered(&part, material);
-                    else if (material->blend)
+                    if (flat) {
+                        packet.surface = ordered(&part, material, coverage);
+                        if (coverage == Coverage::BeginModel)
+                            coverage = Coverage::ContinueModel;
+                    } else if (material->blend)
                         transparent.push_back({&part, material, z, uint32_t(packets.size() - 1)});
                     else
                         packet.surface =
@@ -769,7 +825,8 @@ struct Renderer::State : d3d::DeviceContext {
             if (bloom[i].texture)
                 bloom[i] = {};
     }
-    void drawMeshes(bool casting, uint32_t faceBit = 0) {
+    void drawMeshes(bool casting, uint32_t faceBit = 0, ID3D11RenderTargetView** flatTargets = nullptr) {
+        bool volume = false, model = false;
         dc->IASetInputLayout(layout.Get());
         dc->VSSetShader(casting ? shadowVS.Get() : meshVS.Get(), nullptr, 0);
         dc->PSSetShader(casting ? shadowPS.Get() : surfacePS.Get(), nullptr, 0);
@@ -780,6 +837,20 @@ struct Renderer::State : d3d::DeviceContext {
                 if (!(batch.faces & faceBit))
                     continue;
                 ++stats.shadowFaceDraws;
+            }
+            if (flatTargets) {
+                const auto rule = batch.coverage;
+                if (volume != (rule == Coverage::Convex)) {
+                    volume = rule == Coverage::Convex;
+                    dc->RSSetState(volume ? frontOnly.Get() : doubleSided.Get());
+                }
+                const bool wantsDepth = rule == Coverage::BeginModel || rule == Coverage::ContinueModel;
+                if (model != wantsDepth) {
+                    model = wantsDepth;
+                    dc->OMSetRenderTargets(2, flatTargets, model ? depth.dsv.Get() : nullptr);
+                }
+                if (rule == Coverage::BeginModel)
+                    dc->ClearDepthStencilView(depth.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
             }
             auto* part = batch.part;
             dc->IASetVertexBuffers(0, 1, part->vertices.GetAddressOf(), &stride, &offset);
@@ -796,6 +867,8 @@ struct Renderer::State : d3d::DeviceContext {
             dc->PSSetSamplers(3, MapCount, filtering);
             dc->DrawIndexedInstanced(part->count, batch.count, 0, 0, batch.begin);
         }
+        if (volume)
+            dc->RSSetState(doubleSided.Get());
     }
     void drawLocalShadows(Frame& frame) {
         if (localCasters.empty()) {
@@ -831,15 +904,21 @@ struct Renderer::State : d3d::DeviceContext {
         const bool wantShadows =
             scene.environment.shadows && scene.dimension != Dimension::Flat && !scene.entities.empty();
         // Equal RGB precision keeps neutral colors on the same palette step.
-        // Budget the scene color, object ID and depth targets together.
+        // Flat cards and built-in solids do not need a depth texture.
         const auto sceneFormat = retro ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R11G11B10_FLOAT;
-        const int bytesPerPixel = retro ? 16 : 12;
+        const bool flat = scene.dimension == Dimension::Flat;
+        const bool needsDepth =
+            !flat || std::any_of(scene.entities.begin(), scene.entities.end(), [](const auto& e) {
+                return e.enabled && e.shape == Shape::Model &&
+                       (e.light.kind == LightKind::Off || !e.light.hideMesh);
+            });
+        const int bytesPerPixel = (retro ? 8 : 4) + 4 + (needsDepth ? 4 : 0);
         const int maxPixels = (96 * 1024 * 1024) / bytesPerPixel;
         float scale = std::clamp(scene.renderScale, .25f, 2.f) * (cinema ? 1.5f : 1.f);
         if (retro)
             scale *= std::min(1.f, (scene.style == Style::Pixel16 ? 180.f : 360.f) / height);
-        scale = std::min({scale, 8192.f / std::max(width, height),
-                          std::sqrt(float(maxPixels) / (float(width) * height))});
+        scale = std::min(
+            {scale, 8192.f / std::max(width, height), std::sqrt(float(maxPixels) / (float(width) * height))});
         int w = std::max(1, int(std::lround(width * scale))),
             h = std::max(1, int(std::lround(height * scale)));
         // The nearest integer dimensions can round past the area limit.
@@ -856,7 +935,10 @@ struct Renderer::State : d3d::DeviceContext {
         resize(output, width, height, colorFormat);
         resize(color, w, h, sceneFormat);
         resize(ids, w, h, DXGI_FORMAT_R32_UINT);
-        resize(depth, w, h, depthFormat);
+        if (!needsDepth)
+            depth = {};
+        else
+            resize(depth, w, h, depthFormat);
         Frame frame = constants(scene, grid, selected, wantShadows);
         prepare(scene, frame, group);
         const bool shadows = stats.shadowDraws != 0;
@@ -898,12 +980,15 @@ struct Renderer::State : d3d::DeviceContext {
             dc->PSSetShaderResources(11, 1, localShadow.srv.GetAddressOf());
         fullscreen(backdropPS.Get());
         ID3D11RenderTargetView* targets[] = {color.rtv.Get(), ids.rtv.Get()};
-        dc->OMSetRenderTargets(2, targets, depth.dsv.Get());
+        // Flat mode follows scene order for both blending and object IDs. A
+        // retained 3D depth must not prevent a later XY layer from drawing.
+        dc->OMSetRenderTargets(2, targets, flat ? nullptr : depth.dsv.Get());
         constexpr float zero[4]{};
         dc->ClearRenderTargetView(ids.rtv.Get(), zero);
-        dc->ClearDepthStencilView(depth.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
+        if (!flat)
+            dc->ClearDepthStencilView(depth.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
         dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
-        drawMeshes(false);
+        drawMeshes(false, 0, flat ? targets : nullptr);
         dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
         drawBloom(frame.post.x);
         stats.targetBytes = uint64_t(width) * height * 4 + uint64_t(w) * h * bytesPerPixel +
@@ -937,6 +1022,7 @@ void Renderer::clearAssets() {
     if (state) {
         state->assets.clear();
         state->library.clear();
+        state->spriteLibrary.clear();
         state->sky.clear();
     }
 }
@@ -963,6 +1049,30 @@ void Renderer::draw(const Scene& scene, int width, int height, bool grid, uint32
 }
 ID3D11ShaderResourceView* Renderer::view() const {
     return state ? state->output.srv.Get() : nullptr;
+}
+void Renderer::prepareSprite(const std::string& path) {
+    if (!state || path.empty())
+        throw std::runtime_error("A sprite preview needs a renderer and an image path.");
+    AssetKey key{Shape::Sprite, 0, path};
+    auto found = state->assets.find(key);
+    if (found != state->assets.end() && found->second.error.empty())
+        return;
+    // No draw or camera change. Publish only after decoding and GPU upload
+    // succeed, preserving a previous failure diagnostic if import fails again.
+    auto loaded = state->uploadSprite(path);
+    state->assets.insert_or_assign(std::move(key), std::move(loaded));
+}
+ID3D11ShaderResourceView* Renderer::spriteView(const std::string& path, int& width, int& height) const {
+    width = height = 0;
+    if (!state || path.empty())
+        return nullptr;
+    auto entry = state->assets.find({Shape::Sprite, 0, path});
+    if (entry == state->assets.end() || !entry->second.error.empty() || entry->second.parts.empty())
+        return state->library.colorPreview(*state, path, width, height);
+    auto& asset = entry->second;
+    const auto& material = asset.parts.front().material;
+    return displayColor(*state, material.image[Base], asset.spriteDisplay, material.sizes[Base], width,
+                        height);
 }
 const std::string& Renderer::warning() const {
     static const std::string none;

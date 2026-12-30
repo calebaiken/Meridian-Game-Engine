@@ -949,6 +949,393 @@ struct StudioChecks {
                 "Stop and scrub back to the original pose without an undo entry");
         s.loaded({}, {});
     }
+    void spriteChecks() {
+        rigchecks::Temp tmp;
+        auto& io = ImGui::GetIO();
+        const auto size = io.DisplaySize;
+        io.DisplaySize = {1422, 853};
+        const auto sheet = tmp.folder / L"Calibration Ω.png", out = tmp.folder / L"clip.meridian",
+                   still = tmp.folder / L"frame.png";
+        const auto path = utf8(sheet.wstring());
+        // Eight distinct calibration cells with an asymmetric registration mark.
+        Image image{256, 128, std::vector<uint8_t>(256 * 128 * 4, 255)};
+        constexpr int tones[]{0xb2596f, 0xeda364, 0x8abda0, 0x537e9a, 0xcc778a, 0xb290d3, 0xdabe72, 0x518f88};
+        for (int y = 0; y < image.height; ++y)
+            for (int x = 0; x < image.width; ++x) {
+                const int cell = x / 64 + 4 * (y / 64);
+                int u = x % 64, v = y % 64;
+                const int r = (u - 31) * (u - 31) + (v - 31) * (v - 31);
+                const int color = (r >= 425 && r < 529) || (u >= 13 && u < 19 && v >= 12 && v < 18) ? 0xfff5e4
+                                  : u < 2 || v < 2 || u > 61 || v > 61 || r < 20 * (cell + 1) ? 0x302536
+                                                                                              : tones[cell];
+                for (int k = 0; k < 3; ++k)
+                    image.rgba[4 * (y * image.width + x) + k] = uint8_t(color >> (16 - 8 * k));
+            }
+        savePNG(image, path);
+        Scene scene;
+        scene.dimension = Dimension::Flat;
+        scene.style = Style::Clean;
+        scene.camera = defaultCamera(scene.dimension);
+        scene.duration = 2;
+        s.loaded(scene, {});
+        s.import(path);
+        frame();
+        frame();
+        const auto id = s.selection;
+        const auto revision = s.revision;
+        int w, h;
+        auto* tex = s.renderer.spriteView(path, w, h);
+        require(id && tex && w == 256 && h == 128, "Imported image is resident as a sprite sheet");
+        click(1190, 307);
+        frame();
+        require(s.spriteEdit.create && s.spriteEdit.entity == id && s.spriteAtlas.Get() == tex,
+                "New clip uses a retained view of the resident texture");
+        auto type = [&](float x, float y, const char* value) {
+            modifier(ImGuiMod_Ctrl, true);
+            click(x, y);
+            modifier(ImGuiMod_Ctrl, false);
+            io.AddInputCharactersUTF8(value);
+            frame();
+            key(ImGuiKey_Enter);
+        };
+        click(970, 181);
+        chord(ImGuiKey_A);
+        io.AddInputCharactersUTF8("Registration Δ");
+        frame();
+        key(ImGuiKey_Enter);
+        type(970, 218, "4");
+        type(970, 255, "2");
+        type(970, 292, "100");
+        auto& draft = s.spriteEdit.clip;
+        require(draft.name == "Registration Δ" && draft.columns == 4 && draft.rows == 2 && draft.fps == 100 &&
+                    draft.frames.empty() && SpriteTimeline(draft).frameCount() == 8,
+                "Named draft uses the full grid until a custom step is added");
+        click(378, 302);
+        type(970, 399, "29");
+        click(800, 436);
+        click(685, 403);
+        type(970, 399, "13");
+        click(800, 436);
+        click(482, 302);
+        click(800, 436);
+        const std::vector<SpriteFrame> expected{{0, 29}, {7, 13}, {1, 1}};
+        require(draft.frames == expected && s.revision == revision && s.scene.spriteClips.empty(),
+                "Grid picking, custom order and individual holds stay inside the draft");
+        click(890, 436);
+        require(draft.frames[1].cell == 1 && draft.frames[2].ticks == 13, "Earlier moves the whole frame");
+        click(977, 436);
+        require(draft.frames == expected, "Later restores the selected frame");
+        click(495, 617);
+        require(s.spriteEdit.playing && s.busy() && s.revision == revision,
+                "Live preview leaves the scene alone");
+        click(495, 617);
+        io.AddMousePosEvent(730, 694);
+        frame();
+        require(!s.spriteEdit.playing && !s.busy(), "Stopping the draft restores idle rendering");
+        capture(L"sprites.png");
+        click(1038, 701);
+        require(s.scene.spriteClips.size() == 1 && s.scene.spriteClips.front().frames == expected &&
+                    s.scene.entities.front().spriteClip == 1 && s.history.size() == 2,
+                "Apply creates and binds the clip as one undoable edit");
+        s.undo(false);
+        require(s.scene.spriteClips.empty() && !s.scene.entities.front().spriteClip && s.revision == revision,
+                "Undo restores the full sheet and drops the new clip");
+        s.undo(true);
+        frame();
+        click(1330, 480);
+        require(s.scene.entities.front().size.x == s.scene.entities.front().size.y,
+                "Fit cell uses per-cell aspect without silently resizing on assignment");
+        s.path = utf8(out.wstring());
+        s.save(false);
+        const Scene saved = loadScene(s.path);
+        require(!s.dirty && saved.spriteClips == s.scene.spriteClips &&
+                    saved.entities.front().spriteClip == 1,
+                "Sprite name, holds and attachment survive native save");
+        io.DisplaySize = {904, 572};
+        io.AddMousePosEvent(378, 56);
+        frame();
+        frame();
+        capture(L"sprites-compact.png");
+        s.beginSpriteEdit(s.scene.entities.front(), false);
+        frame();
+        frame();
+        require(s.spriteAtlas.Get() == tex, "Compact draft reuses the same GPU texture");
+        capture(L"sheet-compact.png");
+        click(767, 533);
+        require(!s.spriteEdit.entity && !s.dirty,
+                "Compact footer applies an unchanged draft without an edit");
+        io.DisplaySize = {1422, 853};
+        frame();
+        const auto before = s.revision;
+        auto& obj = s.scene.entities.front();
+        s.beginSpriteEdit(obj, false);
+        for (auto bad : {SpriteFrame{8, 1}, SpriteFrame{-1, 1}, SpriteFrame{0, 0}, SpriteFrame{0, 1000001}}) {
+            s.spriteEdit.clip.frames = {bad};
+            require(!s.applySpriteEdit() && !s.spriteEdit.error.empty() && s.revision == before && !s.dirty,
+                    "Reject invalid holds and out-of-grid cells atomically");
+        }
+        s.spriteEdit.clip = saved.spriteClips.front();
+        s.spriteEdit.clip.name.clear();
+        require(!s.applySpriteEdit() && !s.dirty, "Reject unnamed clips");
+        s.spriteEdit.clip = saved.spriteClips.front();
+        require(s.applySpriteEdit() && !s.dirty && !s.assignSpriteClip(obj, 99),
+                "Unchanged clips and missing bindings preserve the saved revision");
+        s.duplicate();
+        auto& copy = s.scene.entities.back();
+        require(copy.spriteClip == 1 && !s.deleteSpriteClip(copy) && s.scene.spriteClips.size() == 1,
+                "A clip cannot be deleted while another sprite relies on it");
+        require(s.assignSpriteClip(copy, 0) && s.deleteSpriteClip(s.scene.entities.front()) &&
+                    s.scene.spriteClips.empty() && !s.scene.entities.front().spriteClip,
+                "Detaching another sprite permits atomic deletion");
+        s.undo(false);
+        require(s.scene.spriteClips == saved.spriteClips && s.scene.entities.front().spriteClip == 1 &&
+                    !s.scene.entities.back().spriteClip,
+                "Undo restores exactly the affected binding");
+        s.undo(false);
+        s.undo(false);
+        s.select(id);
+        require(!s.dirty && s.jumpSpriteFrame(id, 1) && s.workspace == 2 && s.time == 29. / 100 &&
+                    s.motion.sampleTime == s.time && s.scene.sampleTime == 0,
+                "A frame jump retains a boundary that rounds down in single precision");
+        frame();
+        frame();
+        const auto atBoundary = s.renderer.pixels();
+        capture(L"sprite-sequence.png");
+        s.stillWidth = s.viewWidth;
+        s.stillHeight = s.viewHeight;
+        s.pendingPNG = utf8(still.wstring());
+        frame();
+        require(loadImage(utf8(still.wstring())).rgba == atBoundary,
+                "Clean sprite still uses the chosen frame");
+        s.seek(std::nextafter(29. / 100, 0.));
+        frame();
+        require(s.renderer.pixels() != atBoundary && !s.dirty,
+                "The preceding representable time still shows the previous hold");
+        s.seek(.90);
+        require(s.jumpSpriteFrame(id, 1) && s.time == 115. / 100,
+                "Frame jumps preserve the current repetition in a looped clip");
+        s.seek(128. / 100);
+        frame();
+        click(1334, 603);
+        require(s.time == 129. / 100, "Next wraps into the next repetition at the exact tick");
+        click(1182, 603);
+        require(s.time == 128. / 100, "Previous restores the last frame of the prior repetition");
+        s.switchWorkspace(0);
+        s.scene.entities.front().animation = {-1, -1, 1, false};
+        s.commit();
+        require(s.jumpSpriteFrame(id, 1) && s.time == 71. / 100,
+                "A reversed clip jumps to the exact boundary");
+        s.switchWorkspace(0);
+        s.scene.entities.front().animation.speed = 0;
+        s.commit();
+        require(!s.jumpSpriteFrame(id, 1) && s.workspace == 0 && !s.jumpSpriteFrame(id, 3),
+                "Unreachable frames leave the active workspace unchanged");
+        auto solid = s.scene.entities.front();
+        solid.shape = Shape::Box;
+        solid.flipX = solid.flipY = true;
+        s.add(solid);
+        const auto& added = s.scene.entities.back();
+        require(!added.spriteClip && !added.flipX && !added.flipY, "Shape changes cannot leak sprite state");
+        validateSprites(s.scene);
+        spriteGridChecks(saved, tmp.folder);
+        spriteStorageChecks(saved);
+        s.loaded({}, {});
+        io.DisplaySize = size;
+        fs::remove(still);
+        fs::remove(out);
+        fs::remove(sheet);
+    }
+    void spriteGridChecks(Scene scene, const fs::path& folder) {
+        // The base sheets fit both grids. Only the linked map on the hidden
+        // partner conflicts with the four-column layout.
+        const auto map = folder / L"Map Δ.png";
+        const auto path = utf8(map.wstring());
+        savePNG({10, 8, std::vector<uint8_t>(10 * 8 * 4, 255)}, path);
+        scene.spriteClips = {{1, "Shared", 2, 2, 12}, {9, "Wider grid", 4, 2, 12}};
+        auto partner = scene.entities.front();
+        partner.id = 17;
+        partner.enabled = false;
+        partner.material = 3;
+        scene.entities.push_back(partner);
+        auto& material = scene.materials.emplace_back();
+        material.id = 3;
+        material.name = "Registration";
+        int w, h;
+        for (auto channel : {&SurfaceMaterial::albedo, &SurfaceMaterial::normal, &SurfaceMaterial::orm,
+                             &SurfaceMaterial::emissive}) {
+            material.*channel = path;
+            s.loaded(scene, {});
+            auto& linked = s.scene.entities.back();
+            require(!s.assignSpriteClip(linked, 9) && linked.spriteClip == 1 && !s.dirty &&
+                        s.history.empty() && !s.renderer.spriteView(path, w, h) &&
+                        !s.renderer.spriteView(linked.path, w, h),
+                    "Cold image and material dimensions are checked without uploading textures");
+            s.beginSpriteEdit(s.scene.entities.front(), false);
+            s.spriteEdit.clip.columns = 4;
+            require(!s.applySpriteEdit() && s.spriteEdit.error.find("#17") != std::string::npos &&
+                        s.scene.spriteClips == scene.spriteClips && !s.dirty && s.history.empty() &&
+                        !s.renderer.spriteView(path, w, h),
+                    "A hidden partner's material map vetoes an incompatible shared layout atomically");
+            (material.*channel).clear();
+        }
+        spriteMaterialChecks(scene, path);
+        auto& offline = scene.entities.back();
+        offline.material = 0;
+        offline.path += ".missing";
+        s.loaded(scene, {});
+        s.beginSpriteEdit(s.scene.entities.front(), false);
+        s.spriteEdit.clip.columns = 4;
+        require(!s.applySpriteEdit() && s.spriteEdit.error.find("#17") != std::string::npos && !s.dirty,
+                "An unavailable shared sheet cannot silently approve an unverified grid");
+        s.spriteEdit.clip.columns = 2;
+        s.spriteEdit.clip.name = "Retimed";
+        s.spriteEdit.clip.fps = 25;
+        require(s.applySpriteEdit() && s.scene.spriteClips.front().fps == 25 && s.history.size() == 1,
+                "Existing clip timing and name remain editable with an offline partner");
+        auto& missing = s.scene.entities.back();
+        require(s.assignSpriteClip(missing, 0) && !s.assignSpriteClip(missing, 1) && !missing.spriteClip &&
+                    s.history.size() == 2,
+                "A missing sprite can detach without acquiring another unverified grid");
+        s.beginSpriteEdit(missing, true);
+        s.spriteEdit.clip.columns = 2;
+        require(!s.applySpriteEdit() && !s.spriteEdit.error.empty() && !missing.spriteClip &&
+                    s.scene.spriteClips.size() == 2 && s.history.size() == 2,
+                "A failed new binding leaves both the clip library and history intact");
+        s.loaded({}, {});
+        fs::remove(map);
+    }
+    void spriteMaterialChecks(Scene scene, const std::string& fallback) {
+        scene.entities.resize(1);
+        auto& target = scene.entities.front();
+        auto& surface = scene.materials.front();
+        surface.albedo = target.path; // 256 × 128, four columns by two rows.
+        surface.unlit = true;
+        target.path = fallback; // 10 × 8, only used if the override is removed.
+        target.material = surface.id;
+        target.size = {4, 2, .05f};
+        s.loaded(scene, {});
+        s.select(target.id);
+        require(s.assignSpriteClip(s.scene.entities.front(), 9),
+                "An unused base image's dimensions do not veto a compatible color map");
+        frame();
+        frame();
+        int w, h;
+        auto* colorMap = s.renderer.spriteView(surface.albedo, w, h);
+        require(colorMap && w == 256 && h == 128 && s.renderer.warning().empty(),
+                "The active material color map exposes its resident image without a sprite upload");
+        click(1330, 480);
+        require(s.scene.entities.front().size.x == 2 && s.scene.entities.front().size.y == 2,
+                "Fit cell follows the active color map aspect instead of the original sheet");
+        click(1336, 307);
+        frame();
+        require(s.spriteAtlas.Get() == colorMap && s.spriteEdit.width == 256 && s.spriteEdit.height == 128,
+                "The sheet and thumbnail reuse the displayed material image");
+        s.spriteEdit.clip.columns = 8;
+        click(1038, 701);
+        require(s.scene.spriteClips[1].columns == 8 && !s.spriteEdit.entity && s.renderer.warning().empty(),
+                "A valid edited grid ignores the fallback width after assignment");
+        surface.albedo = fallback;
+        s.loaded(scene, {});
+        require(!s.assignSpriteClip(s.scene.entities.front(), 9) && s.history.empty(),
+                "One path reused for fallback and active color map is validated in the active role");
+        surface.albedo.clear();
+        surface.normal = scene.entities.front().path;
+        s.loaded(scene, {});
+        s.select(target.id);
+        frame();
+        frame();
+        click(1330, 480);
+        require(!s.dirty && s.scene.entities.front().size.x == 4,
+                "Fit cell cannot use an inactive image on a material with no color map");
+        click(1336, 307);
+        frame();
+        require(s.spriteEdit.entity == target.id && !s.spriteAtlas && s.spriteEdit.imageError.empty(),
+                "A material without albedo shows a wire grid without a missing-file error");
+        s.spriteEdit.clip.columns = 4;
+        click(1038, 701);
+        require(!s.spriteEdit.error.empty() && !s.dirty, "The wire fallback still checks every active map");
+        key(ImGuiKey_Escape);
+        surface.normal.clear();
+        surface.albedo = fallback;
+        target.path += ".missing";
+        s.loaded(scene, {});
+        require(s.assignSpriteClip(s.scene.entities.front(), 0), "Detach a broken fallback");
+        require(!s.assignSpriteClip(s.scene.entities.front(), 1) && !s.scene.entities.front().spriteClip,
+                "Material overrides do not hide a missing base file on assignment");
+    }
+    void spriteStorageChecks(Scene scene) {
+        const auto id = scene.entities.front().id;
+        const auto path = scene.entities.front().path;
+        scene.entities.front().position.x = 10000;
+        s.loaded(scene, {});
+        s.select(id);
+        frame();
+        frame();
+        int w, h;
+        require(!s.renderer.spriteView(path, w, h) && s.renderer.stats().visible == 0,
+                "The offscreen sheet starts cold and outside the viewport");
+        const auto pixels = s.renderer.pixels();
+        const auto original = serializeScene(s.scene);
+        s.beginSpriteEdit(s.scene.entities.front(), false);
+        frame();
+        frame();
+        const auto& draft = s.spriteEdit;
+        auto* tex = s.renderer.spriteView(path, w, h);
+        require(tex && w == 256 && h == 128 && draft.texture.Get() == tex && s.spriteAtlas.Get() == tex &&
+                    s.renderer.pixels() == pixels && serializeScene(s.scene) == original && !s.dirty,
+                "Opening an offscreen sheet prepares one GPU view without moving the camera");
+        s.renderer.clearAssets();
+        frame();
+        frame();
+        require(!s.renderer.spriteView(path, w, h) && s.spriteAtlas.Get() == tex,
+                "The draft survives cache eviction without per-frame image reloads");
+        s.import(path);
+        require(!draft.error.empty() && s.scene.entities.size() == 1 && !s.dirty && draft.entity == id,
+                "An external file drop cannot replace the sprite draft");
+        key(ImGuiKey_Escape);
+        scene.entities.front().enabled = false;
+        scene.entities.front().path += ".missing";
+        s.loaded(scene, {});
+        s.select(id);
+        s.beginSpriteEdit(s.scene.entities.front(), false);
+        frame();
+        frame();
+        require(!s.spriteAtlas && !s.spriteEdit.imageError.empty() && !s.dirty &&
+                    s.spriteEdit.clip == scene.spriteClips.front(),
+                "An unavailable hidden image leaves an editable grid and a clear notice");
+        key(ImGuiKey_Escape);
+        scene.entities.front().locked = true;
+        scene.spriteClips.push_back({77, "Unused Δ", 3, 2, 12});
+        s.loaded(scene, {});
+        s.select(id);
+        s.beginSpriteEdit(s.scene.entities.front(), false);
+        require(!s.spriteEdit.entity && !s.deleteSpriteClip(s.scene.entities.front()) &&
+                    !s.deleteUnusedClip(1) && !s.assignSpriteClip(s.scene.entities.front(), 77) && !s.dirty,
+                "A hidden locked sprite retains its clip and cannot be changed");
+        frame();
+        frame();
+        chord(ImGuiKey_P);
+        frame();
+        ImGui::GetIO().AddInputCharactersUTF8("unused sprite");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        frame();
+        require(s.unusedClips.rows == std::vector<size_t>{1} && !s.unusedClips.id,
+                "Cleanup starts without a selection and excludes hidden locked bindings");
+        click(820, 583);
+        require(s.scene.spriteClips.size() == 2 && !s.dirty, "Deletion requires an explicit selection");
+        click(715, 335);
+        require(s.unusedClips.id == 77, "Select the unreferenced clip by row");
+        click(820, 583);
+        require(s.scene.spriteClips.size() == 1 && s.scene.spriteClips[0].id == 1 && s.history.size() == 1,
+                "Remove one unused clip without requiring a compatible sprite or texture");
+        chord(ImGuiKey_Z);
+        require(!s.dirty && serializeScene(s.scene) == serializeScene(scene),
+                "Undo restores the exact unused clip and its original order");
+        s.loaded({}, {});
+        require(!s.deleteUnusedClip(77), "A stale cleanup target cannot delete across documents");
+    }
     void spatialChecks() {
         using namespace DirectX;
         for (Dimension dim : {Dimension::Layered, Dimension::Space}) {
@@ -1316,6 +1703,7 @@ struct StudioChecks {
         environmentChecks();
         modelImportChecks();
         animatedPreviewChecks();
+        spriteChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

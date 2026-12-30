@@ -130,10 +130,47 @@ void compositing(TestContext& t) {
     white.material = 1;
     s.entities = {dark, white};
     auto out = t.render(s);
+    std::cout << "Flat half-white over black, center RGB " << t.value(out, 96, 64) << ' '
+              << t.value(out, 96, 64, 1) << ' ' << t.value(out, 96, 64, 2) << '\n';
     for (int c = 0; c < 3; c++)
         check(std::abs(t.value(out, 96, 64, c) - 188) <= 2,
               "Half coverage must blend linear white and black");
     check(t.r.pick(s, .5f, .5f) == 11, "Transparent foreground not selected");
+    // A translucent layer represents one coverage value even when its
+    // ordered entity is a convex solid with a rear surface. Hidden Z must not
+    // block a later layer. A reversed plane must remain visible from the back.
+    s.entities[0].size = {6, 4, .1f};
+    s.entities[0].position.z = -1.25f;
+    s.entities[1].position.z = 2.25f;
+    for (auto shape : {Shape::Box, Shape::Sphere, Shape::Cylinder, Shape::Plane}) {
+        auto& layer = s.entities[1];
+        layer.shape = shape;
+        layer.rotation = shape == Shape::Plane ? Vec3{0, 180, 0} : Vec3{24, 51, 34};
+        int covered = 0, wrong = 0;
+        const auto image = t.render(s);
+        for (int y = 0; y < 128; ++y)
+            for (int x = 0; x < 192; ++x) {
+                const int code = t.value(image, x, y);
+                if (code < 3)
+                    continue;
+                ++covered;
+                if (std::abs(code - 188) > 2)
+                    ++wrong;
+            }
+        check(covered > 1000 && wrong == 0, "A flat solid blended multiple times at one pixel");
+        check(t.r.pick(s, .5f, .5f) == 11, "Hidden depth blocked the foreground solid");
+        check(t.r.stats().targetBytes == 12ull * 192 * 128,
+              "Flat primitives allocated an unused depth target");
+        auto later = layer;
+        later.id = 12;
+        later.position.z = 4;
+        s.entities.push_back(later);
+        const auto pair = t.render(s);
+        check(std::abs(t.value(pair, 96, 64) - 225) <= 2 && t.r.pick(s, .5f, .5f) == 12,
+              "Adjacent transparent layers must each contribute once");
+        s.entities.pop_back();
+    }
+    s.entities[1] = white;
     s.materials[0].opacity = 0;
     auto clear = t.render(s);
     check(t.value(clear, 96, 64) < 3 && t.r.pick(s, .5f, .5f) == 10, "Invisible overlay changed coverage");

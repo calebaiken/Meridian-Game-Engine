@@ -4,7 +4,7 @@
 
 ## Attach a host
 
-Include [runtime.hpp](../engine/runtime.hpp) and link the `meridian` target. A standalone C++20 host using only the CPU update loop can compile `engine/runtime.cpp`, `engine/scene.cpp`, `engine/physics.cpp`, `engine/fields.cpp` and `engine/dynamics.cpp` with the repository root on the include path.
+Include [runtime.hpp](../engine/runtime.hpp) and link the `meridian` target. A standalone C++20 host using only the CPU update loop can compile `engine/runtime.cpp`, `engine/scene.cpp`, `engine/physics.cpp`, `engine/sprites.cpp`, `engine/fields.cpp` and `engine/dynamics.cpp` with the repository root on the include path.
 
 This host records when a named action fires, when contact pairs first touch and how far simulation has advanced. Replace each log operation with the appropriate application logic.
 

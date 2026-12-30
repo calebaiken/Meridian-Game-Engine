@@ -2,6 +2,7 @@
 #include "engine/scene.hpp"
 #include "engine/renderer.hpp"
 #include "engine/runtime.hpp"
+#include "engine/sprites.hpp"
 #include "engine/media.hpp"
 #include "imgui.h"
 #include <windows.h>
@@ -37,7 +38,7 @@ class Studio {
     bool mayClose();
     bool busy() const {
         return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty() ||
-               shot.pending || lightingShot.pending;
+               shot.pending || lightingShot.pending || spriteEdit.playing;
     }
     void alert(const std::string&);
 
@@ -77,6 +78,28 @@ class Studio {
         std::string error;
         RenderStats stats;
     } shot, lightingShot;
+    struct {
+        SpriteClip clip;
+        uint32_t entity = 0;
+        uint64_t revision = 0;
+        int step = -1, cell = 0, ticks = 1, users = 0;
+        bool create = false, playing = false, reveal = false, confirmDelete = false;
+        double start = 0;
+        std::unique_ptr<SpriteTimeline> timeline;
+        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
+        int width = 0, height = 0;
+        std::string error, imageError;
+    } spriteEdit;
+    struct {
+        std::vector<size_t> rows;
+        uint64_t revision = 0;
+        uint32_t id = 0;
+        bool open = false;
+    } unusedClips;
+    bool showSprite = false;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> spriteAtlas;
+    SpriteLibrary spriteLibrary;
+    uint64_t spriteRevision = 0;
     bool viewMoved = false, wasDirty = false;
     Camera initialView;
     float translationSnap = .25f, angleSnap = 15.f, scaleSnap = .1f;
@@ -106,7 +129,7 @@ class Studio {
     std::string appliedFilter;
     uint64_t filterRevision = 0;
     bool scrollToSelection = false;
-    float time = 0;
+    double time = 0;
     int output = 1, fpsIndex = 0, exportIndex = 0, frameCount = 0;
     double playStart = 0;
     std::unique_ptr<MovieWriter> writer;
@@ -148,7 +171,7 @@ class Studio {
     void focus();
     void simulate();
     void endPlay();
-    void seek(float t);
+    void seek(double t);
     void toggleMovie();
     void exportFrame();
     void exportPNG();
@@ -158,6 +181,22 @@ class Studio {
     void palette();
     void snapOptions();
     void groupInspector();
+    bool reorderLayers(int amount);
+    void layerActions();
+    void spriteControls(Entity&);
+    void spriteTiming(const Entity&, bool sequence);
+    void spriteDialog();
+    void spriteSheetPanel(const Entity&, int width, int height);
+    void spriteOrderPanel();
+    void selectSpriteStep(int index);
+    void beginSpriteEdit(Entity&, bool create);
+    bool applySpriteEdit();
+    bool assignSpriteClip(Entity&, uint32_t id);
+    bool deleteSpriteClip(Entity&);
+    void unusedClipDialog();
+    bool deleteUnusedClip(uint32_t id);
+    const SpriteTimeline* spriteTimeline(uint32_t id);
+    bool jumpSpriteFrame(uint32_t entity, int frame, int cycleDelta = 0);
     void save(bool copy);
     void key(bool cut);
     Media& audio();

@@ -54,6 +54,9 @@ void Studio::alert(const std::string& e) {
     status = "Check the last action";
 }
 bool Studio::mayClose() {
+    if (spriteEdit.entity && MessageBoxW(window, L"Discard the open sprite sheet draft?", L"Meridian",
+                                         MB_YESNO | MB_ICONQUESTION) != IDYES)
+        return false;
     if (writer &&
         MessageBoxW(window, L"Cancel the active render?", L"Meridian", MB_YESNO | MB_ICONQUESTION) != IDYES)
         return false;
@@ -80,6 +83,9 @@ void Studio::pushSnapshot(std::deque<Snapshot>& stack, Scene&& before) {
         before.materials.capacity() * sizeof(SurfaceMaterial) + before.fields.capacity() * sizeof(ForceField);
     for (const auto& m : before.materials)
         bytes += m.name.size() + m.albedo.size() + m.normal.size() + m.orm.size() + m.emissive.size();
+    bytes += before.spriteClips.capacity() * sizeof(SpriteClip);
+    for (const auto& clip : before.spriteClips)
+        bytes += clip.name.size() + clip.frames.capacity() * sizeof(SpriteFrame);
     stack.push_back({std::move(before), revision, bytes});
     historyBytes += bytes;
     constexpr size_t budget = 48ull * 1024 * 1024;
@@ -141,7 +147,7 @@ void Studio::undo(bool redo) {
     dirty = revision != savedRevision;
     lastZoom = -1;
     repaint = true;
-    time = std::min(time, scene.duration);
+    time = std::min(time, double(scene.duration));
     clipIndex = -1;
     if (!chosen.empty()) {
         std::unordered_set<uint32_t> kept;
@@ -173,6 +179,10 @@ void Studio::rememberFile() {
 void Studio::loaded(Scene s, const std::string& name) {
     renderer.clearAssets();
     rigPath.clear();
+    spriteLibrary.clear();
+    spriteEdit = {};
+    showSprite = false;
+    unusedClips = {};
     scene = std::move(s);
     path = name;
     rememberFile();
@@ -389,6 +399,10 @@ void Studio::setVisibility(uint32_t id) {
 void Studio::add(Entity e, bool frameOnAdd) {
     if (scene.entities.size() >= objectLimit)
         return alert(objectLimitMessage);
+    if (e.shape != Shape::Sprite) {
+        e.spriteClip = 0;
+        e.flipX = e.flipY = false;
+    }
     e.id = nextId(scene);
     switchWorkspace(0);
     select(e.id);
@@ -507,6 +521,12 @@ Media& Studio::audio() {
 void Studio::import(const std::string& file) {
     if (file.empty() || simulating || playing || writer)
         return;
+    // A shell drop can arrive outside the ImGui event loop. Keep a pending
+    // sheet draft intact instead of switching scenes or changing its revision.
+    if (spriteEdit.entity) {
+        spriteEdit.error = "Apply or cancel this draft before dropping another file.";
+        return;
+    }
     try {
         auto src = localFile(file);
         auto ext = src.extension().wstring();
@@ -519,10 +539,10 @@ void Studio::import(const std::string& file) {
             auto length = audio().duration(file);
             if (length <= 0 || length > 86400)
                 throw std::runtime_error("Unsupported audio duration");
-            scene.audio.push_back({file, time, 0, length, 1});
+            scene.audio.push_back({file, float(time), 0, length, 1});
             clipIndex = int(scene.audio.size()) - 1;
             fieldSelection = 0;
-            scene.duration = std::min(3600.f, std::max(scene.duration, time + length));
+            scene.duration = std::min(3600.f, std::max(scene.duration, float(time) + length));
             workspace = 2;
             commit("Sound added at playhead");
             return;
@@ -677,11 +697,11 @@ void Studio::endPlay() {
     repaint = true;
     status = "Editing";
 }
-void Studio::seek(float t) {
-    time = std::clamp(t, 0.f, scene.duration);
+void Studio::seek(double t) {
+    time = std::clamp(t, 0., double(scene.duration));
     if (!playing)
         motion = scene;
-    motion.camera = sampleCamera(scene, time);
+    motion.camera = sampleCamera(scene, float(time));
     sampleTransforms(motion, time);
     repaint = true;
 }
@@ -692,11 +712,11 @@ void Studio::key(bool cut) {
         auto* pose = find(motion, selection);
         if (!pose)
             return;
-        setTransformKey(*pose, time, cut);
+        setTransformKey(*pose, float(time), cut);
         e->keys = pose->keys;
         commit(cut ? "Object cut stored" : "Object key stored");
     } else {
-        setKey(scene, time, motion.camera, cut);
+        setKey(scene, float(time), motion.camera, cut);
         commit(cut ? "Camera cut stored" : "Camera key stored");
     }
 }
@@ -724,7 +744,7 @@ void Studio::toggleMovie() {
     try {
         seek(time >= scene.duration - .0001f ? 0 : time);
         if (!scene.audio.empty())
-            audio().play(scene.audio, time);
+            audio().play(scene.audio, float(time));
         playStart = I::GetTime() - time;
         playing = true;
         status = "Playing sequence";
@@ -736,8 +756,8 @@ void Studio::exportFrame() {
     try {
         const int h = heights[output], w = (h * 16 / 9) & ~1, fps = frameRates[fpsIndex];
         if (exportIndex < frameCount) {
-            float t = float(exportIndex) / fps;
-            preview.camera = sampleCamera(scene, t);
+            const double t = double(exportIndex) / fps;
+            preview.camera = sampleCamera(scene, float(t));
             sampleTransforms(preview, t);
             renderer.draw(preview, w, h, false, 0);
             if (!renderer.warning().empty())

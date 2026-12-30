@@ -7,13 +7,19 @@
 namespace meridian::d3d {
 using ImageView = ComPtr<ID3D11ShaderResourceView>;
 using UploadPool = std::map<std::pair<const Image*, bool>, ImageView>;
+struct MapSize {
+    uint32_t width = 0, height = 0;
+};
 struct GpuMaterial {
     ComPtr<ID3D11Buffer> constants;
     std::array<ImageView, MapCount> image;
+    std::array<MapSize, MapCount> sizes{};
     unsigned wrap[MapCount]{};
     bool blend = false;
 };
 
+ID3D11ShaderResourceView* displayColor(const DeviceContext&, const ImageView& source, ImageView& preview,
+                                       MapSize, int& width, int& height);
 GpuMaterial uploadMaterial(const DeviceContext&, const Material&, UploadPool&, uint64_t& bytes);
 
 // Scene materials override geometry without cloning vertex, index or pose buffers.
@@ -27,7 +33,8 @@ class MaterialLibrary {
         bool used = false;
     };
     struct Map {
-        ImageView resource;
+        ImageView resource, preview;
+        MapSize size;
         uint64_t bytes = 0;
         bool used = false;
     };
@@ -40,6 +47,7 @@ class MaterialLibrary {
     void begin(const std::vector<SurfaceMaterial>&);
     const GpuMaterial* resolve(const DeviceContext&, uint32_t, RenderStats&, std::string& warning);
     void finish(RenderStats&);
+    ID3D11ShaderResourceView* colorPreview(const DeviceContext&, const std::string&, int& width, int& height);
     void reload(const std::string& path);
     void clear();
 };

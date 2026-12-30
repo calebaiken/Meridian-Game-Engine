@@ -114,6 +114,11 @@ void Studio::header(float w) {
             showStill = true;
         if (I::MenuItem("Export movie…"))
             showExport = true;
+        if (workspace == 0 && !scene.spriteClips.empty()) {
+            I::Separator();
+            if (I::MenuItem("Unused sprite clips…"))
+                unusedClips.open = true;
+        }
         I::EndPopup();
     }
     I::SameLine();
@@ -432,7 +437,7 @@ void Studio::settings() {
             if (!e.keys.empty())
                 minimum = std::max(minimum, e.keys.back().time);
         if (number("Length (s)", scene.duration, .05f, minimum, 3600)) {
-            time = std::min(scene.duration, time);
+            time = std::min(double(scene.duration), time);
             dirty = liveEdit = true;
         }
         changed(false);
@@ -447,6 +452,8 @@ void Studio::settings() {
             note(pose->locked ? "This track is locked. Unlock the object in the hierarchy."
                               : "Press K to store this pose before scrubbing. Select Scene camera to edit "
                                 "the camera track.");
+            if (pose->shape == Shape::Sprite && pose->spriteClip)
+                spriteTiming(*pose, true);
         }
         auto& a = scene.audio;
         if (!a.empty()) {
@@ -600,9 +607,9 @@ void Studio::inspector() {
     txt(cream, workspace == 1 ? "Physics" : workspace == 2 ? "Cinematic" : "Inspector");
     I::PopFont();
     auto* e = find(scene, selection);
-    // A long mesh inspector and a light share the same scrolling window.
-    // Return to the emitter controls once, then respect scrolling on this light.
-    const auto source = workspace == 0 && chosen.size() == 1 && e && lightOnly(*e) ? e->id : 0;
+    // Bring specialized controls into view once on selection.
+    const auto source =
+        workspace == 0 && chosen.size() == 1 && e && (lightOnly(*e) || e->shape == Shape::Sprite) ? e->id : 0;
     if (source && source != inspectedLight)
         I::SetScrollY(0);
     inspectedLight = source;
@@ -636,6 +643,7 @@ void Studio::inspector() {
         return;
     if (chosen.size() > 1) {
         groupInspector();
+        layerActions();
         return;
     }
     if (e->locked) {
@@ -658,6 +666,8 @@ void Studio::inspector() {
         changed(live);
         if (!emitter) {
             I::TextDisabled("%s   /   ID %u", objectKind(*e), e->id);
+            if (e->shape == Shape::Sprite)
+                spriteControls(*e);
             section("Transform");
             changed(vec("Position   (m)", e->position));
             changed(vec("Rotation   (°)", e->rotation, .35f));
@@ -706,5 +716,6 @@ void Studio::inspector() {
     if (button("Delete", w, 1))
         remove();
     I::EndDisabled();
+    layerActions();
 }
 } // namespace meridian
