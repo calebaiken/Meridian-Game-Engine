@@ -16,6 +16,8 @@ set(editor_sources editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor
   editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
   editor/project.cpp editor/actions.cpp editor/input.cpp editor/camera.cpp editor/taper.cpp)
 set(player_notices vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt)
+install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)
+install(FILES vendor/ProggyClean-LICENSE.txt DESTINATION licenses)
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   include(cmake/linux.cmake)
@@ -125,5 +127,4 @@ if(BUILD_TESTING)
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)
-install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)
 install(FILES ${player_notices} DESTINATION licenses)

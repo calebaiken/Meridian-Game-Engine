@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Exercise a trusted installed Linux archive from a clean, unrelated cwd.
 
-Ubuntu 24.04: python3-pil, xvfb, xauth, xdotool, imagemagick, mesa-vulkan-drivers,
+Ubuntu 24.04: python3-pil, xvfb, xauth, xdotool, x11-apps, x11-utils, mesa-vulkan-drivers,
 libvulkan1, libsdl2-2.0-0, fonts-liberation2, fonts-dejavu-core and release runtime libraries.
 Starts a dedicated Xvfb. Only set MERIDIAN_PRIVATE_DISPLAY=1 inside a private xvfb-run.
     /usr/bin/python3 tests/linux-acceptance.py Meridian-X-linux-x86_64.tar.gz --output captures
@@ -10,7 +10,6 @@ Starts a dedicated Xvfb. Only set MERIDIAN_PRIVATE_DISPLAY=1 inside a private xv
 import argparse
 from contextlib import contextmanager
 import hashlib
-from io import BytesIO
 import json
 import os
 from pathlib import Path
@@ -115,6 +114,8 @@ def relocate(archive, scratch):
             "The archive must contain one matching release directory")
     install = top.rename(scratch / "Studio Δ")
     stage.rmdir()
+    for notice in ('imgui.txt', 'ProggyClean-LICENSE.txt'):
+        independent_file(install / 'licenses' / notice)
     for name in PROGRAMS:
         exe = install / name
         require(exe.is_file() and not exe.is_symlink() and os.access(exe, os.X_OK),
@@ -219,6 +220,20 @@ def editor_ready(image, evidence=None):
     return image.width >= 904 and image.height >= 572 and min(bright) > 90 and contrast > 3
 
 
+def scene_visible(image, evidence):
+    # Inspect the scene viewport independently of text/icons in the side panels.
+    ready = editor_ready(image, evidence)
+    if image.width < 904 or image.height < 572:
+        return False
+    rgb = image.crop((220, 100, image.width - 312, image.height - 83)).split()
+    primaries = []
+    for n in range(3):
+        other = ImageChops.lighter(rgb[(n + 1) % 3], rgb[(n + 2) % 3])
+        primaries.append(sum(ImageChops.subtract(rgb[n], other).histogram()[150:]))
+    evidence["primary_pixels_rgb"] = primaries
+    return ready and min(primaries) > 500
+
+
 def editor_snapshot(path, evidence=None):
     with path.open("rb") as file:
         header = file.read(54)
@@ -227,22 +242,49 @@ def editor_snapshot(path, evidence=None):
             and path.stat().st_size == 54 + 1422 * 853 * 4, "Unexpected native BMP layout")
     with Image.open(path) as bitmap:
         image = bitmap.convert("RGB")
-    require(editor_ready(image, evidence), f"Snapshot missing editor chrome or viewport: {evidence}")
-    # Pure red, green and blue interiors must be present in the scene viewport,
-    # independent of the ambient colors of the editor itself.
-    rgb = image.crop((220, 100, 1110, 770)).split()
-    primaries = []
-    for n in range(3):
-        other = ImageChops.lighter(rgb[(n + 1) % 3], rgb[(n + 2) % 3])
-        primaries.append(sum(ImageChops.subtract(rgb[n], other).histogram()[150:]))
-    if evidence is not None:
-        evidence["primary_pixels_rgb"] = primaries
-    require(min(primaries) > 500, f"Missing calibration primary in editor snapshot: {primaries}")
+    if evidence is None:
+        evidence = {}
+    require(scene_visible(image, evidence), f"Snapshot missing editor chrome or scene: {evidence}")
     return image
 
 
+class BudgetExpired(TimeoutError):
+    pass
+
+
 def deadline(*_):
-    raise TimeoutError("Linux acceptance exceeded its 100 s total budget")
+    raise BudgetExpired("Linux acceptance exceeded its 100 s total budget")
+
+
+def decode_xwd(data):
+    """XWD version 7 uses big-endian header fields and the server's image byte order."""
+    require(len(data) >= 100, "Incomplete XWD header")
+    fields = struct.unpack_from(">25I", data)
+    header, version, layout, depth, width, height, offset, order = fields[:8]
+    bits, stride, visual, red, green, blue, _, _, colors = fields[11:20]
+    require(version == 7 and layout == 2 and depth == 24 and bits == 32 and offset == 0
+            and visual == 4 and (red, green, blue) == (0xff0000, 0xff00, 0xff) and order in (0, 1),
+            f"Expected 24-bit TrueColor Xvfb root, got XWD header {fields}")
+    start = header + 12 * colors
+    require(header >= 100 and width > 0 and height > 0 and stride >= 4 * width
+            and len(data) == start + stride * height, "Incomplete or malformed XWD pixels")
+    raw = "BGRX" if order == 0 else "XRGB"
+    return Image.frombytes("RGB", (width, height), data[start:], "raw", raw, stride, 1)
+
+
+class ClientChanged(Exception):
+    """The X server has not yet presented a stable, viewable client."""
+
+
+def client_bounds(info):
+    fields = dict(re.findall(r"^\s*([^:\n]+?):\s*([^\n]+)", info, re.MULTILINE))
+    if fields.get("Map State", "").strip() != "IsViewable":
+        raise ClientChanged("Client not viewable")
+    x, y, width, height = (int(fields[name]) for name in
+                           ("Absolute upper-left X", "Absolute upper-left Y", "Width", "Height"))
+    if width < 1 or height < 1:
+        raise ClientChanged(f"Client has invalid dimensions {width}x{height}")
+    return x, y, x + width, y + height
 
 
 def private_display():
@@ -331,18 +373,40 @@ class Acceptance:
         self.report[mode].update(independent_runtime_files=len(runtime), asset_sha256=assets)
         return exe
 
-    def window_id(self, proc):
-        # Only send keyboard events to an SDL window owned by this child PID.
+    def x11(self, *args):
+        result = subprocess.run(args, cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
+                                capture_output=True, timeout=2)
+        if result.returncode:
+            detail = result.stderr.decode("utf-8", "replace").strip()[-180:]
+            raise ClientChanged(f"{args[0]} returned {result.returncode}: {detail}")
+        return result.stdout
+
+    def client(self):
+        # Query only visible windows owned by this process, including after SDL remaps one.
+        require(self.proc.poll() is None, f"Window exited with status {self.proc.returncode}")
+        matches = self.x11("xdotool", "search", "--onlyvisible", "--all", "--pid",
+                           str(self.proc.pid), "--name", "Meridian|Simulation|Sequence").splitlines()
+        if not matches:
+            raise ClientChanged("No visible Meridian window")
+        wid = matches[-1].decode("ascii")
+        info = self.x11("xwininfo", "-id", hex(int(wid))).decode("utf-8", "replace")
+        return wid, client_bounds(info)
+
+    def focus(self, wid):
+        self.x11("xdotool", "windowfocus", wid, "mousemove", "--window", wid, "10", "10")
+        self.window_handle = wid
+
+    def wait_for_window(self):
         end = time.monotonic() + 20
+        reason = "not visible"
         while time.monotonic() < end:
-            require(proc.poll() is None, f"Window closed during startup, exit {proc.returncode}")
-            found = subprocess.run(["xdotool", "search", "--onlyvisible", "--all", "--pid",
-                                    str(proc.pid), "--name", "Meridian|Simulation|Sequence"],
-                                   env=self.env, capture_output=True, timeout=2)
-            if found.returncode == 0 and found.stdout.strip():
-                return found.stdout.splitlines()[-1].decode("ascii")
-            time.sleep(0.15)
-        raise TimeoutError(f"No visible Meridian window for PID {proc.pid}")
+            try:
+                self.focus(self.client()[0])
+                return
+            except (ClientChanged, subprocess.TimeoutExpired) as error:
+                reason = str(error)
+                time.sleep(0.15)
+        raise TimeoutError(f"No usable Meridian window: {reason}")
 
     @contextmanager
     def window(self, label, *args):
@@ -350,11 +414,24 @@ class Acceptance:
             proc = subprocess.Popen(args, cwd=self.cwd, env=self.env, stdin=subprocess.DEVNULL,
                                     stdout=log, stderr=subprocess.STDOUT)
             try:
-                self.window_handle = self.window_id(proc)
-                self.run("xdotool", "windowfocus", self.window_handle, "mousemove",
-                         "--window", self.window_handle, "10", "10", timeout=3)
+                self.proc = proc
+                self.wait_for_window()
                 yield proc.pid
                 require(proc.wait(timeout=6) == 0, f"{label}: window did not exit cleanly")
+            except BudgetExpired:
+                raise
+            except Exception:
+                self.report.setdefault("child_state", {})[label] = (
+                    "alive" if proc.poll() is None else f"exit {proc.returncode}")
+                # Retain a direct desktop witness even for errors before the first client crop.
+                try:
+                    root = decode_xwd(self.x11("xwd", "-root", "-silent"))
+                    root.save(self.out / (label + "-desktop-failure.png"))
+                except (ClientChanged, subprocess.TimeoutExpired, RuntimeError, OSError) as error:
+                    if isinstance(error, BudgetExpired):
+                        raise
+                    self.report.setdefault("desktop_capture_error", {})[label] = str(error)
+                raise
             finally:
                 if proc.poll() is None:
                     proc.kill()
@@ -384,22 +461,50 @@ class Acceptance:
         raise TimeoutError(f"Expected {phrase!r}, last player title was {title!r}")
 
     def capture(self, label, predicate):
-        # Poll presented pixels rather than treating a mapped SDL surface as a rendered frame.
+        # Read the visible Xvfb root without selecting or locking the Vulkan swapchain window.
         end = time.monotonic() + 9
-        previous = None
+        previous = last = previous_client = None
         stats = self.report.setdefault("frames", {}).setdefault(label, {})
-        while time.monotonic() < end:
-            data = self.run("import", "-silent", "-window", self.window_handle, "PNG24:-", timeout=5)
-            image = Image.open(BytesIO(data)).convert("RGB")
-            delta = changed(image, previous) if previous is not None and previous.size == image.size else None
-            stats.update(size=image.size, successive_pixel_changes=delta)
-            if predicate(image, stats) and delta is not None and delta < image.width * image.height * 0.002:
-                (self.out / (label + ".png")).write_bytes(data)
-                return image
-            previous = image
-            time.sleep(0.12)
-        previous.save(self.out / (label + "-failure.png"))
-        raise TimeoutError(f"{label}: no stable frame meeting image criteria: {stats}")
+        stats.update(attempts=0, client_retries=0, rejected_frames=0)
+        try:
+            while time.monotonic() < end:
+                stats["attempts"] += 1
+                try:
+                    wid, bounds = self.client()
+                    if wid != self.window_handle:
+                        self.focus(wid)
+                    root = decode_xwd(self.x11("xwd", "-root", "-silent"))
+                    if self.client() != (wid, bounds):
+                        raise ClientChanged("Client moved or changed while capturing")
+                    x, y, right, bottom = bounds
+                    if x < 0 or y < 0 or right > root.width or bottom > root.height:
+                        raise ClientChanged(f"Client {bounds} outside desktop {root.size}")
+                    last = root.crop(bounds)
+                    del root
+                except (ClientChanged, subprocess.TimeoutExpired) as error:
+                    stats["client_retries"] += 1
+                    stats["last_retry"] = str(error)
+                    previous = None
+                    time.sleep(0.12)
+                    continue
+                delta = (changed(last, previous) if previous is not None and
+                         previous_client == (wid, bounds) else None)
+                stats.update(bounds=bounds, size=last.size, successive_pixel_changes=delta)
+                if predicate(last, stats):
+                    if delta is not None and delta < last.width * last.height * 0.002:
+                        last.save(self.out / (label + ".png"))
+                        return last
+                    previous = last
+                    previous_client = wid, bounds
+                else:
+                    stats["rejected_frames"] += 1
+                    previous = None
+                time.sleep(0.12)
+            raise TimeoutError(f"{label}: no stable frame meeting image criteria: {stats}")
+        except Exception:
+            if last is not None:
+                last.save(self.out / (label + "-failure.png"))
+            raise
 
     def editor(self, scene):
         path = self.scratch / "Scene Δ.bmp"
@@ -411,8 +516,8 @@ class Acceptance:
             if path.is_file():
                 shutil.copyfile(path, self.out / "editor-scene-failure.bmp")
             raise
-        with self.window("editor", self.install / "Meridian") as pid:
-            start = self.capture("editor", editor_ready)
+        with self.window("editor", self.install / "Meridian", scene) as pid:
+            start = self.capture("editor", scene_visible)
             self.check_mappings("editor", pid, self.install)
             center = panel(start)
 
@@ -426,7 +531,7 @@ class Acceptance:
             def restored(image, observation):
                 residual = changed(center, panel(image))
                 observation.update(residual_pixels=residual, allowed_below=opened * 0.12)
-                return editor_ready(image, observation) and residual < opened * 0.12
+                return scene_visible(image, observation) and residual < opened * 0.12
 
             self.key("ctrl+p")
             dialog = self.capture("editor-commands", command_visible)
@@ -502,7 +607,14 @@ class Acceptance:
         }), encoding="utf-8")
         check_volume(self.render(volume, "cli-sphere"))
         print("Checking editor window, Commands and Escape", flush=True)
-        self.editor(scene)
+        # Still exercise portable playback after an editor failure. Either failure blocks release.
+        try:
+            self.editor(scene)
+        except BudgetExpired:
+            raise
+        except Exception as error:
+            self.report["editor_error"] = str(error)
+            traceback.print_exc()
         print("Packaging both modes and removing access to original paths", flush=True)
         simulation = self.package(scene, "simulation")
         sequence = self.package(scene, "sequence")
@@ -511,6 +623,8 @@ class Acceptance:
                     for key, value in self.report["programs"].items()), "Installed executable changed")
         self.install.rename(self.scratch / "Former install")
         self.playback(simulation, sequence, baseline, keyed)
+        if "editor_error" in self.report:
+            raise RuntimeError("Editor acceptance failed: " + self.report["editor_error"])
 
 
 def main():
@@ -521,7 +635,7 @@ def main():
     require(sys.platform == "linux" and sys.version_info >= (3, 12), "Use Ubuntu 24.04 Python 3.12+")
     archive = args.archive.resolve(strict=True)
     require(archive.name.endswith(".tar.gz"), "Supply the original installed .tar.gz")
-    for command in ("xdotool", "import"):
+    for command in ("xdotool", "xwininfo", "xwd"):
         require(shutil.which(command), f"Missing {command}")
     private_display()
     start = time.monotonic()
@@ -530,7 +644,7 @@ def main():
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=True)
     require(not any(out.iterdir()), "Use a fresh or empty evidence directory")
-    report = {"archive": archive.name, "ok": False}
+    report = {"archive": archive.name, "ok": False, "capture": "Xvfb root via xwd, visible client crop"}
     try:
         report["sha256"] = digest(archive)
         with tempfile.TemporaryDirectory(prefix="meridian-linux-") as temp:

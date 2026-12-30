@@ -74,7 +74,6 @@ add_dependencies(meridian-cli MeridianStudio)
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)
 install(FILES ${graphics_libs} DESTINATION lib)
 install(FILES ${player_notices} DESTINATION licenses)
-install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)
 
 include(CTest)
 if(BUILD_TESTING)

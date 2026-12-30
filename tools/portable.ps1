@@ -22,6 +22,7 @@ $originals = [ordered]@{
     'meridian-cli.exe' = 'build/out/Release/meridian-cli.exe'
     'licenses/cgltf-LICENSE.txt' = 'vendor/cgltf-LICENSE.txt'
     'licenses/imgui.txt' = 'vendor/imgui/LICENSE.txt'
+    'licenses/ProggyClean-LICENSE.txt' = 'vendor/ProggyClean-LICENSE.txt'
     'licenses/json-LICENSE.txt' = 'vendor/json-LICENSE.txt'
 }
 foreach ($component in 'Meridian.exe','MeridianPlayer.exe') {

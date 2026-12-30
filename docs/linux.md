@@ -62,7 +62,7 @@ Commit the updated `engine/shaders/portable.dxbc` with its inputs. The runtime d
 Use a fresh build configured with `BUILD_TESTING=ON` and the desktop dependencies above. The acceptance harness operates on an extracted archive in a temporary directory. It drives only a private Xvfb display.
 
 ```sh
-sudo apt install ffmpeg mesa-vulkan-drivers xvfb xauth xdotool imagemagick python3-pil
+sudo apt install ffmpeg binutils mesa-vulkan-drivers xvfb xauth xdotool x11-apps x11-utils python3-pil
 bash tools/test-linux.sh build-linux
 ```
 

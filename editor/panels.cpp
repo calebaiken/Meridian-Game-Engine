@@ -178,9 +178,17 @@ void Studio::header(float w) {
     I::PopFont();
     hint("Redo  •  Ctrl + Y");
     I::EndDisabled();
-    if (!compact) {
-        I::SameLine(0, 14);
-        if (button("Commands    Ctrl P", 150, 3, 32))
+    // System fonts vary in width. Leave the simulation controls centered and
+    // use the compact search button when the full shortcut would crowd them.
+    constexpr auto commands = "Commands    Ctrl P";
+    constexpr float commandGap = 14;
+    const float simulationX = w / 2 - 90;
+    const auto& style = I::GetStyle();
+    const float commandWidth = std::max(150.f, I::CalcTextSize(commands).x + 2 * style.FramePadding.x);
+    const float commandX = I::GetItemRectMax().x - I::GetWindowPos().x + commandGap;
+    if (!compact && commandX + commandWidth + style.ItemSpacing.x <= simulationX) {
+        I::SameLine(0, commandGap);
+        if (button(commands, commandWidth, 3, 32))
             showCommands = true;
         hint("Find a command  •  Ctrl + P");
     } else if (w >= 890) {
@@ -195,7 +203,7 @@ void Studio::header(float w) {
         hint("Find a command  •  Ctrl + P");
     }
     I::EndDisabled();
-    I::SetCursorPos({w / 2 - 90, 13});
+    I::SetCursorPos({simulationX, 13});
     I::BeginDisabled(playing || writer != nullptr);
     if (button(simulating ? "Stop" : "Simulate", 88, 2, 32))
         simulate();

@@ -15,7 +15,14 @@ archive="$stage/$name.tar.gz"
 cmake --install "$build" --strip --prefix "$package"
 find "$package" -type f -printf '%s %P\n' | sort -k2 | tee "$results/files.txt"
 
+failed=0
 for program in Meridian MeridianPlayer meridian-cli; do
+    if [[ "$program" != meridian-cli ]]; then
+        # Direct and indirect DXVK dependencies must resolve beside the GUI executable.
+        LC_ALL=C readelf -dW "$package/$program" > "$results/$program.dynamic"
+        paths=$(awk '/\((RUNPATH|RPATH)\)/ {print $2, $NF}' "$results/$program.dynamic")
+        [[ "$paths" == '(RPATH) [$ORIGIN/lib]' ]] || { echo "Unexpected $program library search path: $paths" >&2; failed=1; }
+    fi
     ldd "$package/$program" | tee "$results/$program.ldd"
     if grep -q 'not found' "$results/$program.ldd"; then exit 1; fi
 done
@@ -28,7 +35,6 @@ driver=$(find /usr/share/vulkan/icd.d -maxdepth 1 -name 'lvp_icd*.json' -print -
 [[ -n "$driver" ]] || { echo 'Mesa Lavapipe ICD required for validation' >&2; exit 1; }
 export VK_DRIVER_FILES="$driver" VK_ICD_FILENAMES="$driver"
 display=(xvfb-run -a -s '-screen 0 1600x1000x24 -nolisten tcp')
-failed=0
 ctest --test-dir "$build" -C Release --no-tests=error --output-on-failure -V \
     --output-junit "$results/ctest.xml" 2>&1 | tee "$results/ctest.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tests/linux-acceptance.py "$archive" \
