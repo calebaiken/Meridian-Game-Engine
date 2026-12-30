@@ -18,6 +18,8 @@ Read `schema.views` for the exact [camera view](cameras.md) names. `free` works 
 
 Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
 
+For [motion blur](shutter.md), read `schema.shutter`. Both export commands accept an integer `--samples` from 1 to 32 and a finite `--shutter` from 0 to 360 degrees. The defaults are 1 and 180°. A still accepts `--fps` only with at least one of these options. Choose the same rate and shutter for a PNG and its movie, using frame index divided by fps for the still time. An angle of zero or one sample produces a single sharp image. Changing projection or inserting a camera or enabled object cut limits the entire exposure to the current shot.
+
 Scene files omit properties of entities, force fields and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
 
 For [action replay](input-trace.md), read the `input` object in `schema`. Use `inspect` to choose an existing name under `scene.actions`. For an action named `Slide right`, this trace holds it for ticks 0 through 11 and releases it at tick 12.
@@ -81,7 +83,7 @@ New relative asset references resolve from the input scene's directory. Inspecti
 
 ## Rendering reports and simulation limits
 
-The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, frame count, output dimensions and byte count. The `lastFrame` object describes the last submitted scene. It does not average frame duration. A software device can be forced with `--warp`. The [rendering reference](lighting.md) defines the memory, geometry, shadow and lighting counters.
+The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, frame count, output dimensions and byte count. The `samples` and `shutter` fields report the requested settings. `frames` counts output images. `sampleFrames` counts actual scene evaluations across all output images. A zero-width interval at a cut can reduce that count. `lastFrame.exposureSamples` covers the final image. Its geometry and visibility counters describe the final time sample. See the [rendering reference](lighting.md) for memory and lighting counters.
 
 When `step` writes a file, the report separates counts of affected ticks under `limits` from the final solver state under `lastTick`. Check `angularSweepTicks`, `sweepTicks`, `spinTicks` and `substepTicks` before assuming a complete sweep. The final contact list identifies non-impulsive `sensor` events. The [CLI evidence](evidence/cli.txt) includes both successful and intentionally invalid commands.
 
@@ -97,4 +99,4 @@ A saved scene contains authored fields, positions and velocities. Each new invoc
 
 `schema` reports `spriteClipDefaults`, `spriteFrameDefaults` and `spriteLimits`. `inspect` includes the scene's `spriteClips` list, each sprite's `spriteClip`, `flipX` and `flipY`, and the count `spriteClipCount`. See [sprite sheets](sprites.md) for the frame order, timing and validation limits. Assign a positive clip ID to a sprite. Use zero to detach the clip. References on hidden sprites still count. Keep `animation.clip` at -1 for sprites.
 
-Use `render --time` to sample the same double-precision clock as movie export. The tick beginning at 0.29 seconds on a 100 Hz clip includes 0.29 and excludes 0.289999999. A `movie` frame at index `i` is sampled at `i / fps`. Per-sprite offsets and rates affect the selected cell independently of the object's transform. Missing media and image dimensions that do not fit the sheet grid can pass structural validation. A visible, loaded asset is required for a render to test those dimensions.
+Use `render --time` to sample the same double-precision clock as movie export. The tick beginning at 0.29 seconds on a 100 Hz clip includes 0.29 and excludes 0.289999999. A `movie` frame at index `i` has nominal time `i / fps`. Motion blur can combine different cells within that frame. Per-sprite offsets and rates affect the selected cell independently of the object's transform. Missing media and image dimensions that do not fit the sheet grid can pass structural validation. A visible, loaded asset is required for a render to test those dimensions.

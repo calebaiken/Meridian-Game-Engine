@@ -1,9 +1,104 @@
 #include "editor/controls.hpp"
 #include "engine/camera.hpp"
+#include "engine/files.hpp"
 #include <cctype>
+#include <cmath>
+#include <cstdio>
 #include <numeric>
 namespace meridian {
 using namespace controls;
+namespace {
+constexpr const char* movieRates[] = {"24 fps", "30 fps", "60 fps"};
+constexpr const char* movieSizes[] = {"852 × 480", "1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"};
+
+void exposureCost(int draws, float angle, int fps, bool movie) {
+    if (draws == 1)
+        txt(gold, movie ? "Sharp frames    /    1 render per frame" : "Sharp frame    /    1 render");
+    else
+        I::TextColored(color(gold), "%d renders%s    /    up to %.2f ms exposure", draws,
+                       movie ? " per frame" : "", 1000. * angle / (360. * fps));
+}
+} // namespace
+
+bool Studio::protectedOutput(const std::string& file) const {
+    if (referencesAsset(scene, file))
+        return true;
+    if (path.empty())
+        return false;
+    const auto source = localFile(path), target = localFile(file);
+    if (!_wcsicmp(source.c_str(), target.c_str()))
+        return true;
+    // A fresh output has no file identity. Access errors must still stop the write.
+    if (!fs::exists(target) || !fs::exists(source))
+        return false;
+    std::error_code ec;
+    const bool alias = fs::equivalent(target, source, ec);
+    if (ec)
+        throw std::runtime_error(
+            "Cannot check whether the destination is the open scene. Choose another file.");
+    return alias;
+}
+
+bool Studio::startMovie(const std::string& file) {
+    if (file.empty() || writer || playing || simulating || !pendingPNG.empty() || project.active ||
+        actionEdit.active || spriteEdit.entity)
+        return false;
+    try {
+        if (_wcsicmp(localFile(file).extension().c_str(), L".mp4"))
+            throw std::runtime_error("Please use .mp4 for movies.");
+        validate(scene);
+        if (protectedOutput(file))
+            throw std::runtime_error("Choose a new filename. This file belongs to the scene.");
+        if (output < 0 || output >= int(std::size(movieHeights)) || fpsIndex < 0 ||
+            fpsIndex >= int(std::size(movieHz)))
+            throw std::runtime_error("Choose a supported resolution and frame rate.");
+        const int h = movieHeights[output], fps = movieHz[fpsIndex];
+        moviePlan = ShutterPlan(scene, fps, movieShutter.settings());
+        audio();
+        preview = scene;
+        writer = std::make_unique<MovieWriter>(file, h * 16 / 9 & ~1, h, fps, scene.audio);
+        exportIndex = 0;
+        savingMovie = false;
+        frameCount = int(std::ceil(scene.duration * fps));
+        moviePath = file;
+        status = "Exporting";
+        return true;
+    } catch (const std::exception& e) {
+        writer.reset();
+        moviePlan = {};
+        preview = {};
+        moviePath.clear();
+        exportIndex = frameCount = 0;
+        alert(e.what());
+        return false;
+    }
+}
+
+bool Studio::shutterControls(ShutterControls& shutter, bool available) {
+    bool on = available && shutter.enabled;
+    I::BeginDisabled(!available);
+    {
+        FieldBorder border;
+        if (I::Checkbox("Motion blur", &on))
+            shutter.enabled = on;
+    }
+    I::EndDisabled();
+    hint(available ? "Combine timed samples of the recorded sequence. Exposure stops at cuts."
+                   : "Choose Recorded sequence to enable motion blur.");
+    I::BeginDisabled(!on);
+    integer("Samples", shutter.samples, 1, 32);
+    const bool editingSamples = I::IsItemActive();
+    hint("More samples smooth moving edges and take more work. One sample gives a sharp frame.");
+    const auto previous = shutter.angle;
+    number("Shutter angle", shutter.angle, 1, 0, 360, "%.1f°");
+    const bool editingAngle = I::IsItemActive();
+    if (!std::isfinite(shutter.angle))
+        shutter.angle = previous;
+    hint("180° exposes half a frame interval. 360° uses the full interval. 0° gives a sharp frame.");
+    I::EndDisabled();
+    return editingSamples || editingAngle;
+}
+
 void Studio::palette() {
     enum class Op {
         New,
@@ -348,6 +443,8 @@ void Studio::renderShotPreview(bool lighting) {
             auto layered = scene;
             layered.dimension = Dimension::Layered;
             renderer.draw(layered, tile.width, tile.height, false);
+        } else if (tile.sampling.recorded && workspace == 2 && recordedFrame) {
+            drawRecordedFrame(tile.width, tile.height);
         } else
             renderer.draw(workspace == 2 ? motion : scene, tile.width, tile.height, false);
         if (renderer.warning().empty()) {
@@ -375,15 +472,28 @@ void Studio::showShotPreview(ShotPreview& tile, int targetWidth, int targetHeigh
     const int pixelsY = multiples ? y * multiples : std::min(maxH, maxW * y / x);
     const int pixelsX = (pixelsY * x + y - 1) / y;
     const bool narrow = pixelsX < 2 || pixelsY < 2;
+    ShotSampling sampling;
+    if (&tile == &shot && workspace == 2) {
+        sampling.time = time;
+        sampling.recorded = recordedFrame;
+        // Disabled blur, one sample and a zero angle all render the playhead once.
+        if (recordedFrame && frameShutter.draws() > 1) {
+            sampling.samples = frameShutter.draws();
+            sampling.angle = frameShutter.angle;
+            sampling.fps = movieHz[fpsIndex];
+        }
+    }
     if (narrow)
         tile = {};
-    const bool same = tile.width == pixelsX && tile.height == pixelsY && tile.revision == revision;
+    const bool same = tile.width == pixelsX && tile.height == pixelsY && tile.revision == revision &&
+                      tile.sampling == sampling;
     if (!changing && !same && !narrow) {
         tile = {};
         tile.width = pixelsX;
         tile.height = pixelsY;
         tile.pending = true;
         tile.revision = revision;
+        tile.sampling = sampling;
     }
     const auto p = I::GetCursorScreenPos();
     auto* dl = I::GetWindowDrawList();
@@ -414,13 +524,16 @@ void Studio::modals() {
             request = false;
         }
     };
-    auto modal = [&](const char* title, float preferredWidth = 440.f) {
+    auto modal = [&](const char* title, float preferredWidth = 440.f, float preferredHeight = 0.f) {
         auto d = I::GetIO().DisplaySize;
-        I::SetNextWindowPos({d.x * .5f, d.y * .5f}, ImGuiCond_Appearing, {.5f, .5f});
-        I::SetNextWindowSize({std::min(preferredWidth, d.x - 24), 0});
+        const bool fixed = preferredHeight > 0;
+        I::SetNextWindowPos({d.x * .5f, d.y * .5f}, fixed ? ImGuiCond_Always : ImGuiCond_Appearing,
+                            {.5f, .5f});
+        I::SetNextWindowSize({std::min(preferredWidth, d.x - 24), preferredHeight});
         I::SetNextWindowSizeConstraints({0, 0}, {d.x - 24, d.y - 24});
         return I::BeginPopupModal(title, nullptr,
-                                  ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoResize);
+                                  ImGuiWindowFlags_NoResize |
+                                      (fixed ? ImGuiWindowFlags_NoMove : ImGuiWindowFlags_AlwaysAutoResize));
     };
     auto close = []() { I::CloseCurrentPopup(); };
     bool esc = I::IsKeyPressed(ImGuiKey_Escape, false);
@@ -464,12 +577,34 @@ void Studio::modals() {
         I::EndPopup();
     } else if (lightingShot.width)
         lightingShot = {};
-    if (modal("Export frame")) {
+    const bool cinematic = workspace == 2;
+    if (modal("Export frame", cinematic ? 688.f : 440.f, cinematic ? 432.f : 0.f)) {
         static const char* presets[] = {"640 × 360",   "1280 × 720",  "1920 × 1080",
                                         "2560 × 1440", "3840 × 2160", "1080 × 1920",
                                         "1080 × 1080", "Viewport",    "Custom"};
         constexpr int widths[] = {640, 1280, 1920, 2560, 3840, 1080, 1080};
         constexpr int heights[] = {360, 720, 1080, 1440, 2160, 1920, 1080};
+        // Sampling the recorded timeline must be an explicit choice on each export.
+        if (I::IsWindowAppearing() || !cinematic)
+            recordedFrame = false;
+        if (cinematic) {
+            I::SetCursorPos({14, 42});
+            {
+                FieldBorder border;
+                if (I::RadioButton("Current pose", !recordedFrame))
+                    recordedFrame = false;
+                I::SameLine(180);
+                if (I::RadioButton("Recorded sequence", recordedFrame))
+                    recordedFrame = true;
+            }
+            I::SameLine(497);
+            I::Text("Playhead    %.3f s", time);
+            note(recordedFrame
+                     ? "Uses timeline keys. Unkeyed changes stay in the editor."
+                     : "Includes changes you have not keyed. Choose Recorded sequence for motion blur.");
+            I::SetCursorPos({14, 110});
+            I::BeginChild("Frame settings", {282, 270});
+        }
         label("Resolution");
         if (choice("##preset", stillPreset, presets)) {
             if (stillPreset < 7) {
@@ -486,29 +621,69 @@ void Studio::modals() {
         const bool editingWidth = I::IsItemActive();
         if (integer("Height", stillHeight, 1, 8192))
             stillPreset = 8;
-        const bool changing = editingWidth || I::IsItemActive();
-        if (workspace == 2)
-            I::Text("Sequence    /    %.3f s", time);
-        else
+        bool changing = editingWidth || I::IsItemActive();
+        if (cinematic) {
+            I::Separator();
+            I::SetCursorPosY(117);
+            changing |= shutterControls(frameShutter, recordedFrame);
+            I::BeginDisabled(!recordedFrame || !frameShutter.enabled);
+            label("Movie rate");
+            choice("##frameRate", fpsIndex, movieRates);
+            I::EndDisabled();
+            hint("Shared with Export movie. The frame rate sets the exposure interval.");
+            I::EndChild();
+            I::SameLine(0, 14);
+            I::BeginChild("Frame preview", {0, 270});
+        } else
             I::TextUnformatted("Scene camera");
         const bool allowed = stillWidth > 0 && stillHeight > 0 && stillWidth <= 8192 && stillHeight <= 8192 &&
                              uint64_t(stillWidth) * stillHeight <= 16777216;
         if (allowed) {
             showShotPreview(shot, stillWidth, stillHeight, 180, changing);
-            note("Framing preview. The full-size PNG omits grids and editor overlays.");
+            if (cinematic) {
+                const int requested = recordedFrame ? frameShutter.draws() : 1;
+                const int draws =
+                    !changing && shot.texture && !shot.pending ? int(shot.stats.exposureSamples) : requested;
+                exposureCost(draws, frameShutter.angle, movieHz[fpsIndex], false);
+                if (!shot.error.empty()) {
+                    txt(rose, "Preview unavailable. Hover for details.");
+                    hint(shot.error.c_str());
+                } else if (draws > 1) {
+                    note("The preview uses the same exposure as the PNG. Cuts and sequence ends limit "
+                         "exposure.");
+                } else if (requested > 1) {
+                    note("No exposure interval remains at this time. The PNG uses the exact recorded pose.");
+                } else if (recordedFrame && frameShutter.enabled) {
+                    note("Motion blur needs at least two samples and a shutter angle above 0°.");
+                } else
+                    note("The full-size PNG omits grids and editor overlays.");
+            } else
+                note("Framing preview. The full-size PNG omits grids and editor overlays.");
         } else {
             shot = {};
             I::Dummy({width(), 180});
             txt(rose, "Choose up to 8,192 pixels per side and 16 MP total.");
         }
-        if (button("Cancel", 96, 3) || esc)
+        if (cinematic) {
+            I::EndChild();
+            I::SetCursorPos({14, 390});
+            I::AlignTextToFramePadding();
+            I::TextColored(color(muted), "PNG    /    %d × %d", stillWidth, stillHeight);
+            I::SameLine(366);
+        }
+        const bool cancel = button("Cancel", 96, 3) || (esc && !changing && !I::GetIO().WantTextInput);
+        if (cancel) {
+            recordedFrame = false;
+            shot.pending = false;
             close();
+        }
         I::SameLine();
         I::BeginDisabled(!allowed);
-        if (button("Choose destination…", -1, 2)) {
+        if (button("Choose destination…", -1, 2) && !cancel) {
             auto file = choose(true, L"PNG image\0*.png\0\0", L"png");
             if (!file.empty()) {
                 pendingPNG = file;
+                shot.pending = false;
                 close();
             }
         }
@@ -583,43 +758,51 @@ void Studio::modals() {
             close();
         I::EndPopup();
     }
-    if (modal("Export movie")) {
-        static const char* sizes[] = {"852 x 480", "1280 x 720", "1920 x 1080", "2560 x 1440", "3840 x 2160"};
-        static const char* rates[] = {"24 fps", "30 fps", "60 fps"};
-        constexpr int hz[] = {24, 30, 60}, h[] = {480, 720, 1080, 1440, 2160};
+    if (modal("Export movie", 484, 456)) {
+        I::SetCursorPos({14, 42});
         label("Resolution");
-        choice("##resolution", output, sizes);
+        choice("##resolution", output, movieSizes);
         label("Frame rate");
-        choice("##fps", fpsIndex, rates);
-        I::Text("Duration  %.2f s    /    %zu camera keys    /    %zu clips", scene.duration,
-                scene.keys.size(), scene.audio.size());
-        note("H.264 MP4 with AAC for imported audio. Camera and object tracks use the sequence timeline. "
-             "Physics "
-             "simulation and editor overlays are excluded. Encoder availability depends on the device.");
-        if (button("Cancel", 96, 3) || esc)
+        choice("##fps", fpsIndex, movieRates);
+        const int fps = movieHz[fpsIndex];
+        const int frames = int(std::ceil(scene.duration * fps));
+        char summary[160];
+        std::snprintf(summary, sizeof(summary),
+                      "%.2f s   /   %d frames   /   %zu camera key%s   /   %zu audio clip%s", scene.duration,
+                      frames, scene.keys.size(), scene.keys.size() == 1 ? "" : "s", scene.audio.size(),
+                      scene.audio.size() == 1 ? "" : "s");
+        if (I::CalcTextSize(summary).x <= width())
+            I::TextUnformatted(summary);
+        else {
+            I::Text("%.2f s   /   %d frames   /   Camera %zu   /   Audio %zu", scene.duration, frames,
+                    scene.keys.size(), scene.audio.size());
+            hint(summary);
+        }
+        note("Uses the recorded sequence. Unkeyed changes stay in the editor.");
+        I::SetCursorPosY(165);
+        const bool changing = shutterControls(movieShutter, true);
+        const int draws = movieShutter.draws();
+        exposureCost(draws, movieShutter.angle, fps, true);
+        if (draws > 1)
+            I::Text("Up to %d renders. Exposure stops at cuts.", frames * draws);
+        else if (movieShutter.enabled)
+            note("Motion blur needs at least two samples and an angle above 0°.");
+        else
+            note("Motion blur combines multiple renders of each frame.");
+        I::SetCursorPosY(335);
+        I::Separator();
+        note("H.264 MP4 with AAC for imported audio. Excludes physics and editor overlays. "
+             "Encoder availability depends on the device.");
+        I::SetCursorPosY(414);
+        const bool cancel = button("Cancel", 96, 3) || (esc && !changing && !I::GetIO().WantTextInput);
+        if (cancel)
             close();
         I::SameLine();
-        if (button("Choose destination...", -1, 2)) {
+        if (button("Choose destination…", -1, 2) && !cancel) {
             auto file = choose(true, movieFilter, L"mp4");
             if (!file.empty()) {
                 close();
-                try {
-                    if (_wcsicmp(fs::path(wide(file)).extension().c_str(), L".mp4") != 0)
-                        throw std::runtime_error("Please use .mp4 for movies.");
-                    validate(scene);
-                    if (referencesAsset(scene, file))
-                        throw std::runtime_error("Choose a new filename. This one is linked to the scene.");
-                    audio();
-                    preview = scene;
-                    writer = std::make_unique<MovieWriter>(file, h[output] * 16 / 9 & ~1, h[output],
-                                                           hz[fpsIndex], scene.audio);
-                    exportIndex = 0;
-                    frameCount = int(std::ceil(scene.duration * hz[fpsIndex]));
-                    moviePath = file;
-                    status = "Exporting";
-                } catch (const std::exception& e) {
-                    alert(e.what());
-                }
+                startMovie(file);
             }
         }
         I::EndPopup();
@@ -631,9 +814,13 @@ void Studio::modals() {
             close();
         else {
             I::ProgressBar(float(exportIndex) / frameCount, {-1, 12}, "");
-            I::Text("Frame %d of %d", exportIndex, frameCount);
-            if (button("Cancel render", -1, 1) || esc) {
+            I::Text("%d of %d frames complete", exportIndex, frameCount);
+            exposureCost(movieShutter.draws(), movieShutter.angle, movieHz[fpsIndex], true);
+            if (savingMovie)
+                note("Saving movie…");
+            else if (button("Cancel render", -1, 1) || esc) {
                 writer.reset();
+                moviePlan = {};
                 repaint = true;
                 preview = {};
                 status = "Export canceled";
@@ -646,7 +833,7 @@ void Studio::modals() {
         I::OpenPopup("Meridian notice");
     if (modal("Meridian notice")) {
         note(error.c_str());
-        if (button("Close", -1, 1) || esc) {
+        if (button("Close", -1, 1) || (esc && !I::IsWindowAppearing())) {
             error.clear();
             close();
         }

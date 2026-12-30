@@ -2,6 +2,7 @@
 #include "engine/camera.hpp"
 #include "engine/fields.hpp"
 #include "engine/renderer.hpp"
+#include "engine/shutter.hpp"
 #include "engine/assets.hpp"
 #include "engine/media.hpp"
 #include "engine/installation.hpp"
@@ -33,9 +34,10 @@ json usage() {
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
             "meridian-cli render scene-file [--view free|isometric|topDown] "
-            "[--width W --height H --time seconds --warp] --out new.png",
+            "[--width W --height H --time seconds --warp] [--samples N --shutter degrees --fps rate] --out "
+            "new.png",
             "meridian-cli movie scene-file [--view free|isometric|topDown] "
-            "[--width W --height H --fps rate --warp] --out new.mp4"};
+            "[--width W --height H --fps rate --warp] [--samples N --shutter degrees] --out new.mp4"};
 }
 
 json schema() {
@@ -80,6 +82,16 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"shutter",
+         {{"minSamples", 1},
+          {"maxSamples", 32},
+          {"defaultSamples", Shutter{}.samples},
+          {"minDegrees", 0},
+          {"maxDegrees", 360},
+          {"defaultDegrees", Shutter{}.degrees},
+          {"minFps", 1},
+          {"maxFps", 240},
+          {"defaultFps", 24}}},
         {"input",
          {{"bindings", bindings},
           {"responses", {"accelerate", "onPress", "onRelease"}},
@@ -210,8 +222,8 @@ json exportImage(const std::vector<string>& args) {
     if (args.size() < 4 || args[1].empty() || args[1].starts_with("--"))
         throw std::runtime_error("An input scene and a new --out file are required");
     auto s = loadScene(args[1]);
-    std::optional<int> width, height, rate;
-    std::optional<double> timestamp;
+    std::optional<int> width, height, rate, samples;
+    std::optional<double> timestamp, degrees;
     std::optional<CameraView> view;
     bool warp = false;
     string output;
@@ -228,8 +240,12 @@ json exportImage(const std::vector<string>& args) {
             width = number(value, 1, 8192);
         else if (option == "--height" && !height)
             height = number(value, 1, 8192);
-        else if (movie && option == "--fps" && !rate)
+        else if (option == "--fps" && !rate)
             rate = number(value, 1, 240);
+        else if (option == "--samples" && !samples)
+            samples = number(value, 1, 32);
+        else if (option == "--shutter" && !degrees)
+            degrees = number(value, 0., 360.);
         else if (!movie && option == "--time" && !timestamp) {
             const double time = number(value, 0.0, 3600.0);
             if (float(time) > s.duration)
@@ -244,11 +260,15 @@ json exportImage(const std::vector<string>& args) {
     }
     if (output.empty())
         throw std::runtime_error("An input scene and a new --out file are required");
+    if (!movie && rate && !samples && !degrees)
+        throw std::runtime_error("For a still, use --fps with --samples or --shutter");
     // Override every camera key before sampling. Preserve the original
     // projection changes as cuts, including those between movie frames.
     if (view)
         overrideView(s, *view);
     const int w = width.value_or(1280), h = height.value_or(720), fps = rate.value_or(24);
+    const Shutter shutter{samples.value_or(Shutter{}.samples), degrees.value_or(Shutter{}.degrees)};
+    const ShutterPlan plan(s, fps, shutter);
     double time = timestamp.value_or(0.);
     if (w * h > 16777216)
         throw std::runtime_error("Export exceeds 16 megapixels");
@@ -267,14 +287,15 @@ json exportImage(const std::vector<string>& args) {
         media = std::make_unique<Media>();
         writer = std::make_unique<MovieWriter>(output, w, h, fps, s.audio);
     }
+    uint64_t sampleFrames = 0;
     for (int i = 0; i < frames; ++i) {
         if (movie)
             time = double(i) / fps;
-        s.camera = sampleCamera(s, time);
-        sampleTransforms(s, time);
-        r.draw(s, w, h, false);
+        const auto exposure = plan.at(time);
+        r.drawExposure(s, w, h, exposure);
         if (!r.warning().empty())
             throw std::runtime_error(r.warning());
+        sampleFrames += exposure.count;
         if (movie)
             writer->add(r.pixels());
         else
@@ -290,14 +311,19 @@ json exportImage(const std::vector<string>& args) {
     result["width"] = w;
     result["height"] = h;
     result["frames"] = frames;
+    result["samples"] = shutter.samples;
+    result["shutter"] = shutter.degrees;
+    result["sampleFrames"] = sampleFrames;
     result["elapsedSeconds"] = elapsed;
     result["adapter"] = gpu.adapter;
     result["software"] = gpu.software;
-    if (movie)
+    if (movie || samples || degrees)
         result["fps"] = fps;
-    else
+    if (!movie)
         result["time"] = time;
     result["lastFrame"] = {{"draws", stats.draws},
+                           {"exposureSamples", stats.exposureSamples},
+                           {"accumulationBytes", stats.accumulationBytes},
                            {"shadowDraws", stats.shadowDraws},
                            {"triangles", stats.triangles},
                            {"visible", stats.visible},

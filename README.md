@@ -29,7 +29,7 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-[Version 0.6.0](docs/release-0.6.0.md) adds [fixed camera views](docs/cameras.md) in the editor, player, still renders and movies. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
+[Version 0.7.0](docs/release-0.7.0.md) adds [motion blur](docs/shutter.md) for recorded stills and movies. All [camera views introduced in 0.6](docs/release-0.6.0.md) work in the editor, player and export tools. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
 
 | Dimension | Camera | Physics |
 | --- | --- | --- |
@@ -59,6 +59,8 @@ The pixel names describe art presets. Source art still determines the silhouette
 Open **Cinematic**. Choose **Scene camera** in the hierarchy for framing, or select an object and edit the transform fields. Scrub to a time and press **K** to store a pose. Set another time and pose, then press K again. **Shift + K** stores an incoming cut. The selected track appears as diamonds above the audio lane. A pose preview lasts until you scrub or change selection. Store the key first. Scrubbing does not overwrite the base transform.
 
 Use **Audio** to add a local WAV, MP3, FLAC or M4A export at the playhead. WAV is preferable for precise timing. For voice work, export an audio file from ElevenLabs or Audacity first. The editor reads audio files, not Audacity project databases. Clips can overlap. Select a clip to set start, trim, duration and linear gain. **Space** previews. **Export movie** renders the authored tracks at fixed timestamps to H.264 MP4 with AAC if audio is present. Output options run from 480p through 2160p at 24, 30 or 60 fps, subject to the installed encoder. Export excludes the editor grid, selection and transient physics simulation. There is no direct voice service connection.
+
+For motion blur, select **Export > Movie (MP4)** or choose **Recorded sequence** in the PNG export dialog. Enable **Motion blur**. Start at 8 samples and 180° for a 1/48 s exposure at 24 fps. Check a still before rendering a long sequence. Shorten the angle if fast highlights leave distinct streaks. Increase the sample count for smoother motion at greater render cost. [Exposure sampling](docs/exposure.md) shares the 96 MiB internal render budget with color, depth and IDs, which can reduce internal resolution. The default export remains sharp. Choose **Current pose** to include unkeyed edits in a still.
 
 ## C++ and agent workflows
 

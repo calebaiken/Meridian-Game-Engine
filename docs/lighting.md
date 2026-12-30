@@ -30,7 +30,8 @@ Color, depth and object ID share a 96 MiB working budget. The flat 2D pass paint
 | `shadowFaces`, `shadowFaceDraws`, `unshadowedByBudget` | Assigned local faces, submissions to those faces, and skipped requests |
 | `lightGridBytes`, `shadowAtlasBytes` | Logical local tile and depth-map storage |
 | `bloomPasses`, `bloomBytes` | Effect passes and retained level payload |
-| `targetBytes` | Color, ID, depth, final output, both shadow maps and bloom combined. Atlas and bloom are already included |
+| `exposureSamples`, `accumulationBytes` | Scene samples in this exposure and the single RGBA32F surface used to [average them](exposure.md). A sharp image uses zero accumulation bytes |
+| `targetBytes` | Color, ID, depth, final output, both shadow maps, bloom and exposure accumulation combined. Avoid adding the individual counters again |
 | `uploadBytes`, `animatedBytes`, `posesEvaluated` | Instance stream bytes, animated vertex uploads and pose sampling calls |
 | `assetBytes`, `rigBytes`, `skyBytes` | Tracked asset payload and specific rig and environment counters. These can overlap |
 | `assetLoads`, `mapLoads`, `skyLoads`, `materialUpdates` | Resource work in this frame, useful for checking repeated draws and invalidations |

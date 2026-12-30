@@ -20,8 +20,6 @@ constexpr wchar_t inputs[] =
     L"Models, sprites and audio\0*.glb;*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac;*.m4a\0\0";
 constexpr wchar_t sounds[] = L"Audio files\0*.wav;*.mp3;*.flac;*.m4a\0\0";
 constexpr wchar_t movies[] = L"MPEG-4 movie\0*.mp4\0\0";
-constexpr int frameRates[] = {24, 30, 60};
-constexpr int heights[] = {480, 720, 1080, 1440, 2160};
 constexpr size_t objectLimit = 100000;
 constexpr const char* objectLimitMessage = "Scene limit reached (100,000 objects).";
 constexpr const char* lightLimit = "This edit would enable more than 128 lights. Hide another light first.";
@@ -798,12 +796,10 @@ void Studio::toggleMovie() {
 }
 void Studio::exportFrame() {
     try {
-        const int h = heights[output], w = (h * 16 / 9) & ~1, fps = frameRates[fpsIndex];
+        const int h = movieHeights[output], w = (h * 16 / 9) & ~1, fps = movieHz[fpsIndex];
         if (exportIndex < frameCount) {
             const double t = double(exportIndex) / fps;
-            preview.camera = sampleCamera(scene, t);
-            sampleTransforms(preview, t);
-            renderer.draw(preview, w, h, false, 0);
+            renderer.drawExposure(preview, w, h, moviePlan.at(t));
             if (!renderer.warning().empty())
                 throw std::runtime_error(renderer.warning());
             writer->add(renderer.pixels());
@@ -812,20 +808,30 @@ void Studio::exportFrame() {
         }
         writer->finish();
         writer.reset();
+        moviePlan = {};
         preview = {};
         status = "Movie exported";
         repaint = true;
     } catch (const std::exception& e) {
         writer.reset();
+        moviePlan = {};
         preview = {};
         repaint = true;
         alert(e.what());
     }
 }
+void Studio::drawRecordedFrame(int width, int height) {
+    const ShutterPlan plan(scene, movieHz[fpsIndex], frameShutter.settings());
+    // The recorded pose is independent of unkeyed changes to the current shot.
+    // Sampling may modify its scratch copy, including on a failed render.
+    auto scratch = scene;
+    renderer.drawExposure(scratch, width, height, plan.at(time));
+}
 void Studio::exportPNG() {
     auto dest = std::exchange(pendingPNG, {});
     if (dest.empty())
         return;
+    const bool recorded = std::exchange(recordedFrame, false) && workspace == 2;
     repaint = true;
     try {
         const auto target = localFile(dest);
@@ -834,12 +840,14 @@ void Studio::exportPNG() {
         if (stillWidth < 1 || stillHeight < 1 || stillWidth > 8192 || stillHeight > 8192 ||
             uint64_t(stillWidth) * stillHeight > 16777216)
             throw std::runtime_error("Choose a size up to 8,192 pixels per side and 16 megapixels in total.");
-        if ((!path.empty() && !_wcsicmp(localFile(path).c_str(), target.c_str())) ||
-            referencesAsset(scene, dest))
+        if (protectedOutput(dest))
             throw std::runtime_error("Choose a new filename. This file belongs to the scene.");
-        const auto& source = workspace == 2 ? motion : scene;
+        const auto& source = workspace == 2 && !recorded ? motion : scene;
         validate(source);
-        renderer.draw(source, stillWidth, stillHeight, false, 0);
+        if (recorded)
+            drawRecordedFrame(stillWidth, stillHeight);
+        else
+            renderer.draw(source, stillWidth, stillHeight, false, 0);
         if (!renderer.warning().empty())
             throw std::runtime_error(renderer.warning());
         savePNG({stillWidth, stillHeight, renderer.pixels()}, dest, true);

@@ -5,6 +5,7 @@
 #include "engine/d3d11/lights.hpp"
 #include "engine/d3d11/sky.hpp"
 #include "engine/rig.hpp"
+#include "engine/shutter.hpp"
 #include "engine/sprites.hpp"
 #include "meridian/shaders.hpp"
 #include <d3d11.h>
@@ -144,6 +145,12 @@ bool intersects(FXMMATRIX localToClip, float depthTolerance = .00001f) {
 using AssetKey = std::tuple<Shape, int, std::string>;
 constexpr DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT depthFormat = DXGI_FORMAT_R32_TYPELESS;
+constexpr DXGI_FORMAT accumulationFormat = DXGI_FORMAT_R32G32B32A32_FLOAT;
+constexpr int accumulationStride = 16;
+void checkViewport(int width, int height) {
+    if (width < 1 || height < 1 || width > 16384 || height > 16384)
+        throw std::runtime_error("Viewport width and height must each be 1 to 16,384 pixels.");
+}
 } // namespace
 
 struct Renderer::State : d3d::DeviceContext {
@@ -152,7 +159,7 @@ struct Renderer::State : d3d::DeviceContext {
     d3d::Sky sky;
     d3d::LightGrid lights;
     ComPtr<ID3D11VertexShader> meshVS, shadowVS, fullscreenVS;
-    ComPtr<ID3D11PixelShader> surfacePS, shadowPS, backdropPS, finishPS;
+    ComPtr<ID3D11PixelShader> surfacePS, shadowPS, backdropPS, finishPS, accumulatePS;
     ComPtr<ID3D11PixelShader> bloomExtractPS, bloomReducePS, bloomExpandPS;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> frameBuffer, instanceBuffer;
@@ -160,11 +167,11 @@ struct Renderer::State : d3d::DeviceContext {
     ComPtr<ID3D11SamplerState> compare, screen;
     ComPtr<ID3D11SamplerState> samplers[2][9];
     uint64_t frameIndex = 0;
-    bool retroPass = false;
+    bool retroPass = false, ready = false;
     ComPtr<ID3D11RasterizerState> doubleSided, frontOnly, shadowRaster;
     ComPtr<ID3D11DepthStencilState> depthTest;
-    ComPtr<ID3D11BlendState> blend;
-    Target color, ids, depth, shadow, localShadow, output;
+    ComPtr<ID3D11BlendState> blend, additive;
+    Target color, ids, depth, shadow, localShadow, output, accumulation;
     static constexpr unsigned maxBloomLevels = 6;
     Target bloom[maxBloomLevels];
     ComPtr<ID3D11Texture2D> idRead, colorRead;
@@ -822,7 +829,7 @@ struct Renderer::State : d3d::DeviceContext {
         dc->PSSetShader(shader, nullptr, 0);
         dc->Draw(3, 0);
     }
-    void drawBloom(float amount) {
+    void drawBloom(float amount, const Target& sourceColor) {
         unsigned levels = 0;
         if (amount > 0) {
             // Create optional programs lazily. No compilation or disk access on this path.
@@ -843,12 +850,12 @@ struct Renderer::State : d3d::DeviceContext {
                 fullscreen(shader);
                 ++stats.bloomPasses;
             };
-            const Target* source = &color;
+            const Target* source = &sourceColor;
             do {
                 auto& dest = bloom[levels++];
                 resize(dest, (source->width + 1) / 2, (source->height + 1) / 2, DXGI_FORMAT_R11G11B10_FLOAT);
                 stats.bloomBytes += uint64_t(dest.width) * dest.height * 4;
-                pass(dest, *source, source == &color ? bloomExtractPS.Get() : bloomReducePS.Get());
+                pass(dest, *source, source == &sourceColor ? bloomExtractPS.Get() : bloomReducePS.Get());
                 source = &dest;
             } while (levels < maxBloomLevels && (source->width > 1 || source->height > 1));
             dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
@@ -930,14 +937,40 @@ struct Renderer::State : d3d::DeviceContext {
         frame.flags |= 16u;
         upload(frameBuffer.Get(), frame);
     }
-    void draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
-              const std::unordered_set<uint32_t>* group) {
-        if (width < 1 || height < 1 || width > 16384 || height > 16384)
-            throw std::runtime_error("Viewport width and height must each be 1 to 16,384 pixels.");
+    void ensureAccumulator() {
+        if (!additive) {
+            UINT support = 0;
+            constexpr UINT required = D3D11_FORMAT_SUPPORT_TEXTURE2D | D3D11_FORMAT_SUPPORT_RENDER_TARGET |
+                                      D3D11_FORMAT_SUPPORT_BLENDABLE | D3D11_FORMAT_SUPPORT_SHADER_LOAD |
+                                      D3D11_FORMAT_SUPPORT_SHADER_SAMPLE;
+            if (FAILED(device->CheckFormatSupport(accumulationFormat, &support)) ||
+                (support & required) != required)
+                throw std::runtime_error("Shutter accumulation requires blendable RGBA32F targets. "
+                                         "Use one sample or a different graphics adapter.");
+            D3D11_BLEND_DESC desc{};
+            auto& rt = desc.RenderTarget[0];
+            rt.BlendEnable = TRUE;
+            rt.SrcBlend = rt.DestBlend = D3D11_BLEND_ONE;
+            rt.BlendOp = rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            rt.SrcBlendAlpha = D3D11_BLEND_ONE;
+            rt.DestBlendAlpha = D3D11_BLEND_ZERO;
+            rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+            check(device->CreateBlendState(&desc, &additive), "shutter blending");
+        }
+        if (!accumulatePS)
+            check(device->CreatePixelShader(shaders::accumulatePS, sizeof(shaders::accumulatePS), nullptr,
+                                            &accumulatePS),
+                  "shutter shader");
+    }
+    void unbindTargets() {
+        ID3D11ShaderResourceView* empty[16]{};
+        dc->OMSetRenderTargets(0, nullptr, nullptr);
+        dc->PSSetShaderResources(0, UINT(std::size(empty)), empty);
+    }
+    uint64_t prepareTargets(const Scene& scene, int width, int height, bool multiple) {
+        ready = false;
         const bool retro = scene.style <= Style::Pixel32;
         const bool cinema = scene.style == Style::Cinematic;
-        const bool wantShadows =
-            scene.environment.shadows && scene.dimension != Dimension::Flat && !scene.entities.empty();
         // Equal RGB precision keeps neutral colors on the same palette step.
         // Flat cards and built-in solids do not need a depth texture.
         const auto sceneFormat = retro ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R11G11B10_FLOAT;
@@ -948,7 +981,18 @@ struct Renderer::State : d3d::DeviceContext {
                        (e.light.kind == LightKind::Off || !e.light.hideMesh);
             });
         const int bytesPerPixel = (retro ? 8 : 4) + 4 + (needsDepth ? 4 : 0);
-        const int maxPixels = (96 * 1024 * 1024) / bytesPerPixel;
+        constexpr int budget = 96 * 1024 * 1024;
+        int maxPixels = budget / bytesPerPixel;
+        if (multiple) {
+            ensureAccumulator();
+            // Resolve supersampling before accumulation, but never upsample
+            // a small internal target just to average it. For internal and
+            // output areas P and Q, bound base*P + 16*min(P,Q) by the budget.
+            const auto reserve = int64_t(width) * height * accumulationStride;
+            maxPixels = std::max(budget / (bytesPerPixel + accumulationStride),
+                                 int((budget - reserve) / bytesPerPixel));
+        } else if (accumulation.texture)
+            accumulation = {};
         float scale = std::clamp(scene.renderScale, .25f, 2.f) * (cinema ? 1.5f : 1.f);
         if (retro)
             scale *= std::min(1.f, (scene.style == Style::Pixel16 ? 180.f : 360.f) / height);
@@ -974,8 +1018,23 @@ struct Renderer::State : d3d::DeviceContext {
             depth = {};
         else
             resize(depth, w, h, depthFormat);
+        if (multiple) {
+            resize(accumulation, std::min(width, w), std::min(height, h), accumulationFormat);
+            constexpr float zero[4]{};
+            dc->ClearRenderTargetView(accumulation.rtv.Get(), zero);
+        }
+        retroPass = retro;
+        return uint64_t(width) * height * 4 + uint64_t(w) * h * bytesPerPixel;
+    }
+    Frame drawSample(const Scene& scene, bool grid, uint32_t selected,
+                     const std::unordered_set<uint32_t>* group, bool exporting, float weight) {
+        const bool flat = scene.dimension == Dimension::Flat;
+        const bool wantShadows = scene.environment.shadows && !flat && !scene.entities.empty();
         Frame frame = constants(scene, grid, selected, wantShadows);
+        frame.post.z = weight;
         prepare(scene, frame, group);
+        if (exporting && !warning.empty())
+            return frame;
         const bool shadows = stats.shadowDraws != 0;
         if (shadows) {
             const int n = sunMapSize(scene.style);
@@ -988,7 +1047,6 @@ struct Renderer::State : d3d::DeviceContext {
         upload(frameBuffer.Get(), frame);
         dc->VSSetConstantBuffers(0, 1, frameBuffer.GetAddressOf());
         dc->PSSetConstantBuffers(0, 1, frameBuffer.GetAddressOf());
-        retroPass = retro;
         ID3D11SamplerState* filtering[] = {compare.Get(), screen.Get()};
         dc->PSSetSamplers(1, 2, filtering);
         dc->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -1025,19 +1083,86 @@ struct Renderer::State : d3d::DeviceContext {
         dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
         drawMeshes(false, 0, flat ? targets : nullptr);
         dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-        drawBloom(frame.post.x);
-        stats.targetBytes = uint64_t(width) * height * 4 + uint64_t(w) * h * bytesPerPixel +
-                            uint64_t(shadow.width) * shadow.height * 4 + stats.shadowAtlasBytes +
-                            stats.bloomBytes;
+        return frame;
+    }
+    void accumulate() {
+        viewport(accumulation);
+        dc->OMSetRenderTargets(1, accumulation.rtv.GetAddressOf(), nullptr);
+        ID3D11ShaderResourceView* inputs[] = {color.srv.Get(), ids.srv.Get(), depth.srv.Get()};
+        dc->PSSetShaderResources(2, 3, inputs);
+        dc->OMSetBlendState(additive.Get(), nullptr, 0xffffffff);
+        fullscreen(accumulatePS.Get());
+        dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        unbindTargets();
+    }
+    void finish(const Frame& frame, const Target& source, uint64_t baseBytes) {
+        drawBloom(frame.post.x, source);
+        stats.targetBytes = baseBytes + stats.accumulationBytes + uint64_t(shadow.width) * shadow.height * 4 +
+                            stats.shadowAtlasBytes + stats.bloomBytes;
         viewport(output);
         dc->OMSetRenderTargets(1, output.rtv.GetAddressOf(), nullptr);
         if (frame.post.x > 0)
             dc->PSSetShaderResources(15, 1, bloom[0].srv.GetAddressOf());
-        ID3D11ShaderResourceView* inputs[] = {color.srv.Get(), ids.srv.Get(), depth.srv.Get()};
+        ID3D11ShaderResourceView* inputs[] = {source.srv.Get(), ids.srv.Get(), depth.srv.Get()};
         dc->PSSetShaderResources(2, 3, inputs);
         fullscreen(finishPS.Get());
-        dc->OMSetRenderTargets(0, nullptr, nullptr);
-        dc->PSSetShaderResources(0, UINT(std::size(empty)), empty);
+        unbindTargets();
+        ready = true;
+    }
+    void draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
+              const std::unordered_set<uint32_t>* group) {
+        checkViewport(width, height);
+        const auto bytes = prepareTargets(scene, width, height, false);
+        const auto frame = drawSample(scene, grid, selected, group, false, 0);
+        finish(frame, color, bytes);
+    }
+    void abandonExposure() {
+        unbindTargets();
+        dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
+        accumulation = {};
+        ready = false;
+        stats = {};
+        stats.exposureSamples = 0;
+    }
+    void expose(Scene& scene, int width, int height, const Exposure& exposure) {
+        checkViewport(width, height);
+        if (exposure.count < 1 || exposure.count > int(exposure.times.size()))
+            throw std::runtime_error("Shutter sample count must be between 1 and 32.");
+        for (int i = 0; i < exposure.count; ++i) {
+            const auto t = exposure.times[i];
+            if (!(std::isfinite(t) && t >= 0 && t <= scene.duration))
+                throw std::runtime_error("Shutter sample time must be inside the sequence.");
+        }
+        const bool multiple = exposure.count > 1;
+        const float weight = multiple ? 1.f / exposure.count : 0.f;
+        try {
+            const auto bytes = prepareTargets(scene, width, height, multiple);
+            Frame frame{};
+            for (int i = 0; i < exposure.count; ++i) {
+                const auto t = exposure.times[i];
+                scene.camera = sampleCamera(scene, t);
+                sampleTransforms(scene, t);
+                frame = drawSample(scene, false, 0, nullptr, true, weight);
+                if (!warning.empty()) {
+                    abandonExposure();
+                    return;
+                }
+                if (multiple)
+                    accumulate();
+            }
+            if (multiple) {
+                stats.exposureSamples = uint32_t(exposure.count);
+                stats.accumulationBytes =
+                    uint64_t(accumulation.width) * accumulation.height * accumulationStride;
+                frame.resolution.x = float(accumulation.width);
+                frame.resolution.y = float(accumulation.height);
+                upload(frameBuffer.Get(), frame);
+            }
+            finish(frame, multiple ? accumulation : color, bytes);
+        } catch (...) {
+            abandonExposure();
+            throw;
+        }
     }
 };
 
@@ -1082,8 +1207,13 @@ void Renderer::draw(const Scene& scene, int width, int height, bool grid, uint32
         throw std::runtime_error("Renderer::init must be called before drawing");
     state->draw(scene, width, height, grid, selected, group);
 }
+void Renderer::drawExposure(Scene& scratch, int width, int height, const Exposure& exposure) {
+    if (!state)
+        throw std::runtime_error("Renderer::init must be called before drawing");
+    state->expose(scratch, width, height, exposure);
+}
 ID3D11ShaderResourceView* Renderer::view() const {
-    return state ? state->output.srv.Get() : nullptr;
+    return state && state->ready ? state->output.srv.Get() : nullptr;
 }
 void Renderer::prepareSprite(const std::string& path) {
     if (!state || path.empty())
@@ -1117,7 +1247,7 @@ RenderStats Renderer::stats() const {
     return state ? state->stats : RenderStats{};
 }
 uint32_t Renderer::pick(const Scene& scene, float nx, float ny) const {
-    if (!view() || !(nx >= 0 && nx < 1 && ny >= 0 && ny < 1))
+    if (!view() || state->stats.exposureSamples != 1 || !(nx >= 0 && nx < 1 && ny >= 0 && ny < 1))
         return 0;
     auto& r = *state;
     UINT x = UINT(nx * r.ids.width), y = UINT(ny * r.ids.height);

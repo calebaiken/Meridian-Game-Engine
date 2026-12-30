@@ -1,0 +1,22 @@
+Meridian 0.7.0 | Windows x64 Release | 2026-12-30 04:43 UTC
+Extracted ZIP in a Unicode folder, tests/cli.ps1
+
+SHA256 launcher and editor 5E93544E628F3BDB6DAF3E37884082810C9CF7695A28D7CC2B4BB96AE1B440C5 4D105BCA46DF42D396D7DCC65229B907ABD68E0C9AD4540D5EB01784A8EFF504
+Checked bridge, schema and default scene
+Checked Unicode paths, nonoverwrite and large redirected JSON
+Checked omitted fields, guarded patch, relative asset rebasing
+Checked errors, guarded edits and invalid tick counts
+Checked fixed ticks and a transient motion limit
+Checked field count boundary, strict input and atomic rejection
+Checked planar force laws, sensor eligibility and category masks
+Checked delayed field, smooth rise, feather and clock reset
+Checked late aggregate field limit survives a clean final tick
+Checked impact limits count affected ticks
+Checked support reaction with and without a distant rotated collider
+Checked sprite defaults, guarded edits and sheet path round-trip
+Checked invalid sprite references and frame data leave no output
+Checked WARP frame pixels and PNG nonoverwrite
+Checked WARP sprite tick boundaries, mirrored cells and loop
+Checked WARP movie, PCM fixture and MP4 sample tables
+Checked missing asset mid-export leaves no files
+383 checks across 73 process invocations

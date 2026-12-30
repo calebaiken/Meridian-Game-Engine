@@ -18,13 +18,17 @@ Call `CoInitializeEx` before constructing `meridian::Media` and destroy all movi
 - When clips exist, the movie includes stereo AAC-LC at 48 kHz and 160 kb/s. An empty clip list produces a video-only MP4.
 - Frame `n` starts at `floor(n × 10,000,000 / fps)` in 100 ns ticks. The corresponding audio block starts at `floor(n × 48,000 / fps)`. Computing both boundaries from the frame index prevents cumulative drift for rates such as 29 fps. AAC block padding can extend the audio tail by part of a codec frame.
 
+[Motion blur](shutter.md) changes the number and timing of scene evaluations inside a video frame. The renderer submits one finished image to the writer, so the audio mixer still advances once per video frame. In the editor, the final image remains cancellable while the progress dialog offers **Cancel render**. The editor drains pending cancel input, displays **Saving movie…** and finalizes the file. Abandoning a render leaves an existing destination intact.
+
 The implementation uses the Windows SDK [AAC encoder](https://learn.microsoft.com/en-us/windows/win32/medfound/aac-encoder), [H.264 encoder](https://learn.microsoft.com/en-us/windows/win32/medfound/h-264-video-encoder), and [Media Foundation sink writer](https://learn.microsoft.com/en-us/windows/win32/medfound/tutorial--using-the-sink-writer-to-encode-video). No codec binaries ship with the engine. An installation missing Media Foundation or the encoders will report an error.
 
 ## Reproducing the checks
 
 Build the CMake target `test-media` and run `ctest -R "^media$" --output-on-failure` in the build directory. The test generates a four-second mono 24 kHz WAV with two isolated pulses. It checks Unicode paths, malformed input rejection, preservation of completed output during an abandoned export, video format and timestamps for all 29 frames, stereo AAC decode, silence, trim and overlapping gain. This test does not need speakers or an external media tool.
 
-Run the test executable with `--keep` to retain its fixtures in a new subdirectory of the current directory. Optional `--preview` queues and stops a muted clip through waveOut. An optional filename argument accepts a four-second MP3 conversion of the test WAV to exercise MP3 import and re-export. For independent inspection, the following commands use FFmpeg installed separately. Run them inside a retained fixture directory.
+For independent decoding on Windows, run `python tools/check-exposure.py bin/meridian-cli.exe` with FFmpeg and FFprobe on PATH. This optional check generates two 2 ms pulses, offsets and trims the clip, and renders one second at 29 fps with one, three and eight samples. It compares packet clocks and every decoded audio byte, checks pulse placement in both channels and measures the width and position of a moving marker in the decoded H.264 images. All fixtures live in a private temporary directory. Python and FFmpeg are development tools and are absent from the portable package.
+
+Run the native media test executable with `--keep` to retain its fixtures in a new subdirectory of the current directory. Optional `--preview` queues and stops a muted clip through waveOut. An optional filename argument accepts a four-second MP3 conversion of the test WAV to exercise MP3 import and re-export. For independent inspection, the following commands use FFmpeg installed separately. Run them inside a retained fixture directory.
 
 ```powershell
 ffmpeg -n -i 'impulse-λ.wav' -ar 44100 -c:a libmp3lame -b:a 128k impulse.mp3

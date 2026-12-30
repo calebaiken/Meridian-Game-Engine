@@ -3,6 +3,7 @@
 #include "engine/renderer.hpp"
 #include "engine/runtime.hpp"
 #include "engine/button_devices.hpp"
+#include "engine/shutter.hpp"
 #include "engine/sprites.hpp"
 #include "engine/media.hpp"
 #include "engine/package.hpp"
@@ -91,10 +92,27 @@ class Studio {
     } project;
     int commandIndex = 0, stillPreset = 2, stillWidth = 1920, stillHeight = 1080;
     std::string query, pendingPNG;
+    struct ShutterControls {
+        bool enabled = false;
+        int samples = 8;
+        float angle = 180;
+        Shutter settings() const noexcept { return {enabled ? samples : 1, angle}; }
+        int draws() const noexcept { return enabled && angle > 0 ? samples : 1; }
+    } movieShutter, frameShutter;
+    ShutterPlan moviePlan;
+    bool recordedFrame = false;
+    struct ShotSampling {
+        double time = 0;
+        int samples = 1, fps = 0;
+        float angle = 0;
+        bool recorded = false;
+        bool operator==(const ShotSampling&) const = default;
+    };
     struct ShotPreview {
         Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
         int width = 0, height = 0;
         uint64_t revision = 0;
+        ShotSampling sampling;
         bool pending = false;
         std::string error;
         RenderStats stats;
@@ -151,7 +169,10 @@ class Studio {
     uint64_t filterRevision = 0;
     bool scrollToSelection = false;
     double time = 0;
+    inline static constexpr int movieHz[] = {24, 30, 60};
+    inline static constexpr int movieHeights[] = {480, 720, 1080, 1440, 2160};
     int output = 1, fpsIndex = 0, exportIndex = 0, frameCount = 0;
+    bool savingMovie = false;
     double playStart = 0;
     std::unique_ptr<MovieWriter> writer;
     std::string moviePath;
@@ -198,8 +219,12 @@ class Studio {
     void endPlay();
     void seek(double t);
     void toggleMovie();
+    bool protectedOutput(const std::string& file) const;
+    bool startMovie(const std::string& file);
     void exportFrame();
     void exportPNG();
+    void drawRecordedFrame(int width, int height);
+    bool shutterControls(ShutterControls&, bool available);
     void beginActionEdit(uint32_t id = 0);
     bool applyActionEdit();
     void actionDialog();

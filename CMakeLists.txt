@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.6.0 LANGUAGES CXX)
+project(Meridian VERSION 0.7.0 LANGUAGES CXX)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "Meridian currently requires the Windows SDK and MSVC.")
 endif()
@@ -19,7 +19,7 @@ add_library(meridian STATIC engine/scene.cpp engine/runtime.cpp engine/physics.c
   engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
   engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
   engine/playback.cpp engine/package.cpp engine/input_map.cpp engine/button_devices.cpp
-  engine/responses.cpp engine/input_trace.cpp engine/camera.cpp)
+  engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp)
 include(cmake/shaders.cmake)
 target_include_directories(meridian PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(meridian PUBLIC d3d11 dxgi ole32 windowscodecs PRIVATE xinput9_1_0)
@@ -54,7 +54,8 @@ if(BUILD_TESTING)
                prefilter qa-prefilter qa-rotation qa-sky qa-lights qa-bloom shading qa-shading
                playback qa-playback package qa-package qa-transport
                input-map qa-input-map qa-button-devices responses qa-responses input-trace qa-input-trace
-               camera qa-camera camera-render qa-camera-render qa-camera-editor)
+               camera qa-camera camera-render qa-camera-render qa-camera-editor
+               shutter qa-shutter exposure qa-exposure qa-shutter-editor)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -71,6 +72,9 @@ if(BUILD_TESTING)
   add_test(NAME camera-cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/camera.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(camera-cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
+  add_test(NAME shutter-cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutter.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
+  set_tests_properties(shutter-cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
   add_executable(test-qa-player-window tests/qa-player-window.cpp player/window.cpp)
   target_link_libraries(test-qa-player-window PRIVATE meridian shell32)
   add_test(NAME qa-player-window COMMAND test-qa-player-window)
@@ -82,8 +86,11 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-workbench PRIVATE editor_core)
   target_link_libraries(test-qa-camera-editor PRIVATE editor_core)
   add_dependencies(test-qa-camera-editor MeridianPlayer)
+  target_link_libraries(test-qa-shutter-editor PRIVATE editor_core mfplat mfreadwrite mfuuid)
+  add_dependencies(test-qa-shutter-editor MeridianPlayer)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor
+    PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)
 install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)

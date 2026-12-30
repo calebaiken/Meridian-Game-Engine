@@ -1,5 +1,6 @@
 #include "editor/controls.hpp"
 #include "engine/camera.hpp"
+#include "imgui_internal.h"
 #include <DirectXMath.h>
 #include <numbers>
 namespace meridian {
@@ -8,6 +9,25 @@ using namespace DirectX;
 namespace {
 constexpr float rad = std::numbers::pi_v<float> / 180;
 constexpr int moveField = 5;
+bool movieInputPending() {
+    constexpr ImGuiKey keys[] = {ImGuiKey_Escape, ImGuiKey_Enter, ImGuiKey_KeypadEnter, ImGuiKey_Space,
+                                 ImGuiKey_GamepadFaceDown};
+    if (I::IsAnyItemActive() || I::IsMouseDown(0) || I::IsMouseReleased(0))
+        return true;
+    for (auto key : keys)
+        if (I::IsKeyPressed(key, false))
+            return true;
+    // ImGui can defer a press behind an earlier wheel or button event. Its
+    // public IO contains only this frame's inputs. Never wait on pointer motion.
+    for (const auto& event : I::GetCurrentContext()->InputEventsQueue) {
+        if (event.Type == ImGuiInputEventType_MouseButton && event.MouseButton.Button == 0)
+            return true;
+        if (event.Type == ImGuiInputEventType_Key && event.Key.Down &&
+            std::find(std::begin(keys), std::end(keys), event.Key.Key) != std::end(keys))
+            return true;
+    }
+    return false;
+}
 XMVECTOR as(Vec3 p) {
     return XMVectorSet(p.x, p.y, p.z, 0);
 }
@@ -1132,8 +1152,14 @@ void Studio::frame(double dt) {
         if (time >= scene.duration)
             endPlay();
     }
-    if (writer)
-        exportFrame();
+    if (writer) {
+        // Process input queued during the last draw before replacing the destination.
+        // A Cancel press and its release can arrive on different ImGui frames.
+        if (exportIndex < frameCount || savingMovie)
+            exportFrame();
+        else if (!movieInputPending())
+            savingMovie = true;
+    }
     auto size = I::GetIO().DisplaySize;
     float w = size.x, h = size.y;
     if (w < 2 || h < 2)

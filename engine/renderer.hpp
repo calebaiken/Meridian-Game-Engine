@@ -9,6 +9,7 @@ struct ID3D11ShaderResourceView;
 
 namespace meridian {
 struct Model;
+struct Exposure;
 
 // Visibility counts enabled entities intersecting the camera frustum. Draws
 // and triangles count geometry submissions before rasterization, excluding
@@ -31,6 +32,10 @@ struct RenderStats {
     uint32_t bloomPasses = 0;
     uint32_t posesEvaluated = 0;
     uint64_t animatedBytes = 0, rigBytes = 0;
+    // Geometry counters describe the last tap. The accumulation surface
+    // contributes to targetBytes once, regardless of the number of taps.
+    uint32_t exposureSamples = 1;
+    uint64_t accumulationBytes = 0;
 };
 
 // Owns the off-screen viewport. Call all methods on the immediate context's
@@ -50,6 +55,10 @@ class Renderer {
     void primeModel(const std::string& path, const Model& decoded);
     void draw(const Scene&, int width, int height, bool grid, uint32_t selected = 0,
               const std::unordered_set<uint32_t>* group = nullptr);
+    // Export from an already validated scratch scene. Each tap updates its
+    // camera, transforms and clock in place. The first warning stops export
+    // and invalidates the unfinished image. Multi-tap images have no pick ID.
+    void drawExposure(Scene& scratch, int width, int height, const Exposure&);
     ID3D11ShaderResourceView* view() const;
     // Explicitly load a sheet outside the viewport, reusing a resident asset.
     // Throws on failure. Leaves the latest draw and its statistics untouched.

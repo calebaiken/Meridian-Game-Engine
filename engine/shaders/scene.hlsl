@@ -5,7 +5,7 @@ cbuffer Frame : register(b0) {
     float4 resolution; // source XY, destination ZW
     float4 projection; // _11, _22, _33, _43
     float4 sunlight, fog;
-    float4 post; // bloom intensity, scene threshold, reserved, reserved
+    float4 post; // bloom intensity, scene threshold, multi-tap shutter weight, reserved
     float4 cameraAxis; // world forward, w=1 for fixed orthographic 3D and 2.5D
     uint dimension, style, selected, flags;
 };
@@ -353,6 +353,36 @@ float occlusion(int2 p) {
 }
 
 #include "bloom.hlsli"
+float3 filteredColor(float2 uv) {
+    float3 color;
+    if(resolution.y>resolution.w*1.12) {
+        // Four bilinear samples integrate the supersampled image.
+        float2 off=.26/resolution.zw;
+        color=.25*(sceneColor.SampleLevel(screenSampler,uv+off,0).rgb+
+                   sceneColor.SampleLevel(screenSampler,uv-off,0).rgb+
+                   sceneColor.SampleLevel(screenSampler,uv+float2(off.x,-off.y),0).rgb+
+                   sceneColor.SampleLevel(screenSampler,uv+float2(-off.x,off.y),0).rgb);
+    } else color=sceneColor.SampleLevel(screenSampler,uv,0).rgb;
+    return color;
+}
+uint4 neighbors(int2 p) {
+    int d=max(1,(int)round(1.48*resolution.y/resolution.w));
+    return uint4(objectAt(p+int2(d,0)),objectAt(p-int2(d,0)),
+                 objectAt(p+int2(0,d)),objectAt(p-int2(0,d)));
+}
+static const float3 inkColor=float3(.086,.055,.115);
+// Depth and silhouettes belong to this instant. Blending those buffers
+// or applying the final tap's contours would leave stationary ghosts.
+float4 accumulatePS(Fullscreen input):SV_Target {
+    int2 p=clampPixel(int2(input.uv*resolution.xy));
+    float3 c=style<=Pixel32 ? colorAt(p) : filteredColor(input.uv);
+    if(dimension!=Flat && style==Cinematic && objectAt(p)) c*=occlusion(p);
+    if(style==Cartoon) {
+        uint id=objectAt(p);
+        if(id && any(neighbors(p)!=id)) c=displayLinearToScene(fromDisplay(inkColor));
+    }
+    return float4(c,1)*post.z;
+}
 float4 finishPS(Fullscreen input):SV_Target {
     int2 p=clampPixel(int2(input.uv*resolution.xy));
     uint id=objectAt(p);
@@ -365,28 +395,19 @@ float4 finishPS(Fullscreen input):SV_Target {
         float3 index=round(tonemap(colorAt(p))*steps);
         c=round(index*255.0/steps)/255.0;
     } else {
-        if(resolution.y>resolution.w*1.12) {
-            // Four bilinear samples integrate the supersampled image.
-            float2 off=.26/resolution.zw;
-            c=.25*(sceneColor.SampleLevel(screenSampler,input.uv+off,0).rgb+
-                   sceneColor.SampleLevel(screenSampler,input.uv-off,0).rgb+
-                   sceneColor.SampleLevel(screenSampler,input.uv+float2(off.x,-off.y),0).rgb+
-                   sceneColor.SampleLevel(screenSampler,input.uv+float2(-off.x,off.y),0).rgb);
-        } else c=sceneColor.SampleLevel(screenSampler,input.uv,0).rgb;
-        if(id && dimension!=Flat && style==Cinematic) c*=occlusion(p);
+        c=filteredColor(input.uv);
+        if(id && dimension!=Flat && style==Cinematic && post.z==0) c*=occlusion(p);
         [branch] if(post.x>0) c+=post.x*bloomColor.SampleLevel(screenSampler,input.uv,0);
         c=tonemap(c);
     }
-    if(selected || style==Cartoon) {
-        int d=max(1,(int)round(1.48*resolution.y/resolution.w));
-        uint a=objectAt(p+int2(d,0)),b=objectAt(p-int2(d,0));
-        uint e=objectAt(p+int2(0,d)),f=objectAt(p-int2(0,d));
-        if(id!=a || id!=b || id!=e || id!=f) {
-            if(selected && (id==selected||a==selected||b==selected||e==selected||f==selected))
+    if(selected || (style==Cartoon && post.z==0)) {
+        uint4 adjacent=neighbors(p);
+        if(any(adjacent!=id)) {
+            if(selected && (id==selected||any(adjacent==selected)))
                 c=float3(1,.77,.36);
-            else if((flags&4u) && ((id|a|b|e|f)&0x80000000u))
+            else if((flags&4u) && ((id|adjacent.x|adjacent.y|adjacent.z|adjacent.w)&0x80000000u))
                 c=float3(.99,.76,.83);
-            else if(style==Cartoon && id) c=float3(.086,.055,.115);
+            else if(style==Cartoon && id) c=inkColor;
         }
     }
     return float4(c,1);

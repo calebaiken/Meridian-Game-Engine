@@ -181,9 +181,29 @@ Choose **Export > Frame (PNG)** or press **Ctrl + E**. Use a preset, the viewpor
 
 The preview shows the framing for the selected aspect ratio. Drag a dimension and release to refresh it. The camera retains its vertical field of view, so a portrait image shows less of the scene at the sides. The preview uses a small render and can differ from the final image in fine detail. Extremely narrow sizes can still export when the preview has fewer than two pixels along one axis.
 
-The PNG uses the scene camera or the current working cinematic pose with no editor overlays. The editor redraws its working viewport immediately after the export.
+In Scene and Physics the PNG uses the scene camera. In Cinematic, choose a frame source.
 
-In Cinematic, **K** records the edited pose and **Shift + K** stores an incoming cut. Press Delete to remove the single nearest key within 25 milliseconds of the playhead. Use the audio controls to select and edit clips. **Export > Movie (MP4)** writes the sequence with its recorded keys and audio mix.
+| Source | What the PNG contains |
+| --- | --- |
+| **Current pose** | Exactly one pose at the playhead, including edits you have not keyed. Every new frame export starts here. |
+| **Recorded sequence** | The camera and object tracks at the playhead, including keys added since the last scene save. Motion blur is available. Unkeyed edits stay in the editor. |
+
+Both paths omit editor overlays. The editor restores the working viewport after export. **K** records the edited pose and **Shift + K** stores an incoming cut. Press Delete to remove the single nearest key within 25 milliseconds of the playhead. Use the audio controls to select and edit clips.
+
+**Export > Movie (MP4)** uses the recorded sequence with its audio mix. Store any pending pose with **K** first. Choose a resolution and a rate of 24, 30 or 60 fps. The progress count advances once per completed video frame. While **Cancel render** is visible, click it or press Escape to discard the temporary movie and keep any earlier file. Once **Saving movie…** appears, wait for publication to finish. H.264 and AAC encoder support depends on Windows and the device.
+
+### Motion blur
+
+Motion blur starts off. Movies and recorded PNGs have separate switches, sample counts and shutter angles. **Movie rate** in the PNG dialog and **Frame rate** in the movie dialog share one setting. Changing the rate for a still also changes the next movie's frame rate. These export preferences do not modify scene data.
+
+1. Turn on **Motion blur** to start with eight samples and a 180° shutter.
+2. Set **Samples** between 1 and 32. More samples smooth moving edges by rendering the scene at more instants. One sample gives a sharp frame.
+3. Set **Shutter angle** between 0° and 360°. A full circle uses one frame interval. Half a circle uses half the interval, up to 20.83 ms at 24 fps or 8.33 ms at 60 fps. Zero degrees gives a sharp frame regardless of the sample count.
+4. For a still, release the numeric control to refresh the thumbnail. It uses the same temporal settings as the final PNG at a smaller resolution. Select **Choose destination…** to save.
+
+The milliseconds describe the exposure in the scene. Render time depends on resolution, effects, sample count and hardware. The dialog reports the rendering work per frame and, for a blurred movie, the maximum for the whole sequence. Eight samples over 240 frames can require 1,920 renders.
+
+The exposure is centered on the requested time. The start and end of the sequence, camera cuts, camera view changes and enabled object cuts shorten the interval so consecutive shots stay separate. A frame exactly on a cut belongs to the incoming shot. If a cut falls at the end of the sequence, a PNG at that exact time uses a single sharp sample. See [exposure timing](shutter.md) for the sampling rules.
 
 ## Portable projects
 
@@ -250,6 +270,7 @@ Review the PNGs at their saved sizes. Use the [independent editor suite](qa-work
 | Animation | In `sequence.png`, the timeline shows the final pose of a generated two-joint clip. The editor test compares every pixel of a PNG at the playhead with the clean viewport, then checks endpoint rewind, the playback clock and return to the rest pose. |
 | Sprite animation | Check the selected cell and frame order in `sprites.png`, then inspect the 904 × 572 controls in `sprites-compact.png` and `sheet-compact.png`. In `sprite-sequence.png`, frame 2 starts at 0.290 s. The test compares a clean PNG with the playhead and checks that the preceding representable instant still shows frame 1. |
 | Recovery and export | In `recovery.png`, verify that the message and Retry fit without covering the hierarchy. Compare `export.png` and `export-portrait.png` for the same shot at different aspects. A saved PNG should match the working pose without overlays. |
+| Shutter | Compare `shutter-pose.png` with `shutter-frame.png`. The unkeyed marker is on the right. The recorded marker crosses the center. Check the exposure and source labels, then cancel from the footer at 150% density. In `shutter-movie.png`, check 24 fps, eight renders per frame and the 125% footer. |
 | Portable projects | Check `project.png` and `project-compact.png` for folder controls and player modes at full and compact sizes. In `project-error.png`, a collision should leave the draft editable. In `project-created.png`, check the destination and a report of one asset for two references. In `project-moved.png`, the missing-folder error must clear the total size and footer. Verify native Browse, cancellation, clipboard and Open folder separately on Windows. |
 | Model import | The editor test removes its temporary GLB before first draw, then checks the rendered mesh, cached clip names and any unexpected asset loads. It covers rejected and successful replacements and one-step undo and redo. |
 | Display density | Compare all three DPI frames. The field border must remain visible, names must end at complete glyphs and the selected surface must stay in the same logical position. |

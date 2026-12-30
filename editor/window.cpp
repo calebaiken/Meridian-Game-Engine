@@ -346,7 +346,11 @@ int run(HINSTANCE module, int show) {
             const auto now = clock::now();
             const double dt = std::chrono::duration<double>(now - last).count();
             last = now;
+            const bool wasBusy = studio.busy();
             studio.frame(dt);
+            // Closing a modal can leave its last draw commands in this frame.
+            if (wasBusy && !studio.busy())
+                settle = std::max(settle, 3);
             ImGui::Render();
             const float clear[] = {.07f, .065f, .08f, 1};
             display.ctx->OMSetRenderTargets(1, display.target.GetAddressOf(), nullptr);

@@ -1652,6 +1652,175 @@ struct StudioChecks {
         io.ConfigFlags = flags;
     }
 
+    void shutterChecks() {
+        rigchecks::Temp tmp;
+        auto& io = ImGui::GetIO();
+        const auto flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        const auto sceneFile = tmp.folder / L"Shutter study.meridian";
+        Scene source;
+        source.name = "Shutter study";
+        source.duration = 1;
+        source.dimension = Dimension::Flat;
+        source.style = Style::Clean;
+        source.camera = defaultCamera(source.dimension);
+        source.camera.span = 7;
+        auto& bar = source.entities.emplace_back();
+        bar.id = 1;
+        bar.name = "Timing marker";
+        bar.size = {1.5f, 2.75f, .1f};
+        bar.color = {.87f, .36f, .49f};
+        bar.keys = {{.44f, {-5, 0, 0}, {}, bar.size}, {.56f, {5, 0, 0}, {}, bar.size}};
+        saveScene(source, utf8(sceneFile.wstring()));
+        s.loaded(source, utf8(sceneFile.wstring()));
+        s.switchWorkspace(2);
+        s.seek(.5);
+        s.motion.entities.front().position.x = 3;
+        const auto draft = serializeScene(s.motion);
+        const auto revision = s.revision;
+        s.stillPreset = 0;
+        s.stillWidth = 640;
+        s.stillHeight = 360;
+        s.fpsIndex = 0;
+        require(!s.frameShutter.enabled && !s.movieShutter.enabled && s.movieShutter.samples == 8 &&
+                    s.movieShutter.angle == 180 && !s.recordedFrame,
+                "Motion blur is opt-in for both stills and movies");
+        auto settle = [&] {
+            io.AddMousePosEvent(90, 340);
+            frame();
+            frame();
+            frame();
+        };
+        auto popup = [] {
+            return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        };
+        settle();
+        chord(ImGuiKey_E);
+        settle();
+        require(popup() && !s.recordedFrame && !s.shot.sampling.recorded && s.shot.sampling.time == .5 &&
+                    s.shot.texture && s.shot.width == 320 && s.shot.height == 180,
+                "Cinematic export shows the current unkeyed pose first");
+        capture(L"shutter-pose.png");
+        auto poseTexture = s.shot.texture;
+        click(396, 452);
+        require(!s.frameShutter.enabled && s.shot.texture.Get() == poseTexture.Get(),
+                "A draft pose cannot silently switch to time sampling");
+        click(562, 267);
+        settle();
+        require(s.recordedFrame && s.shot.sampling.recorded && s.shot.sampling.samples == 1 &&
+                    s.shot.texture && s.shot.texture.Get() != poseTexture.Get(),
+                "The recorded sequence replaces the thumbnail without changing the draft");
+        const auto sharp = s.shot.texture;
+        click(396, 452);
+        settle();
+        require(s.frameShutter.enabled && !s.movieShutter.enabled && s.shot.sampling.samples == 8 &&
+                    s.shot.sampling.angle == 180 && s.shot.sampling.fps == 24 && s.shot.texture &&
+                    s.shot.texture.Get() != sharp.Get() && s.shot.error.empty(),
+                "Enabling temporal samples updates only the recorded frame");
+        const auto blurred = s.shot.texture;
+        settle();
+        require(s.shot.texture.Get() == blurred.Get() && !s.shot.pending,
+                "An idle shutter preview retains its GPU texture");
+        s.fpsIndex = 2;
+        settle();
+        require(s.shot.sampling.fps == 60 && s.shot.texture && s.shot.texture.Get() != blurred.Get(),
+                "Changing movie rate updates a timed thumbnail");
+        s.frameShutter.angle = 0;
+        settle();
+        const auto single = s.shot.texture;
+        require(single && s.shot.sampling.samples == 1 && s.frameShutter.draws() == 1 &&
+                    ShutterPlan(source, 60, s.frameShutter.settings()).at(.5).count == 1,
+                "Zero degrees requests exactly one render");
+        s.frameShutter.samples = 1;
+        s.frameShutter.angle = 360;
+        s.fpsIndex = 0;
+        settle();
+        require(s.shot.texture.Get() == single.Get() && s.shot.sampling.samples == 1,
+                "An equivalent single-sample exposure reuses the sharp thumbnail");
+        s.frameShutter = {true, 8, 180};
+        io.DisplaySize = {1356, 858};
+        const auto dense = DisplayScale::fit(144, 1356, 858);
+        dense.apply(io);
+        settle();
+        require(io.DisplaySize.x == 904 && io.DisplaySize.y == 572 && s.shot.texture && s.shot.height > 180 &&
+                    s.shot.sampling.samples == 8 && !s.shot.pending,
+                "The compact 150 percent shutter preview follows the physical framebuffer");
+        capture(L"shutter-frame.png");
+        auto cancel = dense.logical({762, 712});
+        click(cancel.x, cancel.y);
+        require(!popup() && !s.recordedFrame && !s.shot.texture && s.pendingPNG.empty(),
+                "The compact still footer cancels without leaving a recorded-frame request");
+        const auto beforePNG = s.renderer.pixels();
+        auto image = [&](const wchar_t* name, bool recorded, bool blur) {
+            const auto file = utf8((tmp.folder / name).wstring());
+            s.frameShutter.enabled = blur;
+            s.recordedFrame = recorded;
+            s.pendingPNG = file;
+            frame();
+            require(!s.recordedFrame && s.pendingPNG.empty() && s.renderer.pixels() == beforePNG,
+                    "Export consumes its source choice and restores the editor viewport");
+            return loadImage(file).rgba;
+        };
+        const auto current = image(L"pose.png", false, true);
+        const auto recorded = image(L"recorded.png", true, false);
+        const auto timed = image(L"sampled.png", true, true);
+        require(current != recorded && timed != recorded && timed != current,
+                "Draft, recorded playhead and timed shutter PNGs contain distinct pixels");
+        s.frameShutter.angle = 0;
+        require(image(L"zero.png", true, true) == recorded, "Zero degrees matches the sharp recorded PNG");
+        s.frameShutter.angle = 180;
+        chord(ImGuiKey_E);
+        settle();
+        require(!s.recordedFrame && !s.shot.sampling.recorded && s.shot.sampling.samples == 1,
+                "Reopening still export always starts with the current pose");
+        key(ImGuiKey_Escape);
+        require(!popup() && !s.recordedFrame, "Escape dismisses still export");
+
+        io.DisplaySize = {1130, 715};
+        const auto scaled = DisplayScale::fit(120, 1130, 715);
+        scaled.apply(io);
+        s.showExport = true;
+        settle();
+        require(popup() && !s.movieShutter.enabled, "Movie blur has an independent default");
+        auto toggle = scaled.logical({299, 298});
+        click(toggle.x, toggle.y);
+        settle();
+        require(s.movieShutter.enabled && s.movieShutter.draws() == 8 && s.fpsIndex == 0,
+                "The movie shutter checkbox works at 125 percent");
+        capture(L"shutter-movie.png");
+        cancel = scaled.logical({338, 609});
+        click(cancel.x, cancel.y);
+        require(!popup() && !s.writer, "The compact movie footer cancels without creating a writer");
+        const auto pngLink = tmp.folder / L"source.png", movieLink = tmp.folder / L"source.mp4";
+        fs::create_hard_link(sceneFile, pngLink);
+        fs::create_hard_link(sceneFile, movieLink);
+        const auto original = readBytes(s.path, maxSceneBytes);
+        s.pendingPNG = utf8(pngLink.wstring());
+        s.exportPNG();
+        require(!s.error.empty() && fs::equivalent(pngLink, sceneFile),
+                "A still cannot replace a scene alias");
+        s.error.clear();
+        require(!s.startMovie(utf8(movieLink.wstring())) && !s.error.empty() && !s.writer &&
+                    fs::equivalent(movieLink, sceneFile) && readBytes(s.path, maxSceneBytes) == original,
+                "A movie cannot replace a scene alias");
+        s.error.clear();
+        s.movieShutter.samples = 33;
+        auto invalid = utf8((tmp.folder / L"invalid.mp4").wstring());
+        require(!s.startMovie(invalid) && !s.error.empty() && !s.writer && s.preview.entities.empty() &&
+                    !fs::exists(localFile(invalid)) && s.moviePlan.at(0).count == 1,
+                "A rejected movie plan leaves no output or movie scratch scene");
+        s.error.clear();
+        require(!s.dirty && s.time == .5 && s.history.empty() && s.revision == revision &&
+                    serializeScene(s.motion) == draft && serializeScene(s.scene) == serializeScene(source),
+                "Shutter controls and exports preserve the source, playhead, draft and undo state");
+        io.DisplaySize = {1422, 853};
+        DisplayScale{}.apply(io);
+        io.ConfigFlags = flags;
+        s.frameShutter = {};
+        s.movieShutter = {};
+        s.loaded({}, {});
+    }
+
     void inputChecks() {
         auto& io = ImGui::GetIO();
         const auto flags = io.ConfigFlags;
@@ -2338,6 +2507,7 @@ struct StudioChecks {
         projectChecks();
         inputChecks();
         cameraChecks();
+        shutterChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";
