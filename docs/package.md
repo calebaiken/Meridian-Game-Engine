@@ -69,6 +69,8 @@ The package is assembled in a fresh sibling directory. Its temporary name fits t
 
 The final rename never requests overwrite. The packager checks its recorded entries and refuses unexpected children before publication. On failure it attempts to remove only entries it created, using their Windows identities. File length and last-write time must also match. An edited, newly added or locked file can leave a staging directory for inspection. A forced process exit can do the same. The checks are intended to avoid accidental data loss. They cannot prevent an outside process from racing the final rename or restoring a file's exact metadata.
 
+When Windows denies access or reports a sharing or lock violation during the rename, Meridian first confirms that the destination is still absent. It can then retry after delays of 10, 20, 40, 80 and 160 milliseconds, checking the staged directory and files again before each attempt. The first successful rename publishes immediately. A lasting lock, changed staging contents or a competing publisher stops the export.
+
 An asset failure reports the owner, original path and reason. Verify that every dependency is available locally, that the selected model clips still exist and that active sheet layouts match. The destination volume needs enough available space for one copy of the project.
 
 ## Reproduction

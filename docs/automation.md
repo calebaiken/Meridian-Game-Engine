@@ -17,6 +17,8 @@
 
 Use [`inspect-model`](rigging.md#inspect-a-glb-before-linking-it) directly on a local GLB before linking it. A successful import may use fallbacks. Read `unsupportedExtensions`, `unlistedExtensions` and `skippedChannels`, then check each clip’s `channels` and `skippedChannels`. Required features that cannot be loaded fail the command. The zero-based clip must exist. Time defaults to zero and accepts 0 through 86,400 seconds with a clip. Sampling holds at the last key. The file remains unchanged.
 
+Use [`schema.boxTaper`](modeling.md#scene-data-and-automation) to list the six local faces and scale limits. The optional entity property `taper` defaults to `{"face":"positiveY","scale":1}`. A nondefault taper is valid only on a box. The mesh and the physics collider are independent. `inspect` puts the expanded scene under `scene`. A successful `patch` without `--out` prints the new scene directly.
+
 Read `schema.views` for the exact [camera view](cameras.md) names. `free` works in every dimension, `isometric` works in 2.5D and 3D, and `topDown` works in 3D. Omit the option to use the authored shot. Export overrides apply to the entire track in memory and preserve the timing of cuts. For a permanent change, patch `/camera/view` and any relevant `/keys/N/camera/view` properties, validate and save a new scene.
 
 Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.

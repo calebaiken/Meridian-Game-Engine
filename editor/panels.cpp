@@ -678,6 +678,7 @@ void Studio::inspector() {
             changed(vec("Position   (m)", e->position));
             changed(vec("Rotation   (°)", e->rotation, .35f));
             changed(vec("Size   (m)", e->size, .01f, .001f, 100000));
+            taperControls(*e);
             section("Surface");
             if (e->shape == Shape::Cylinder || e->shape == Shape::Sphere)
                 changed(integer("Segments", e->segments, 6, 128));

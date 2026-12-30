@@ -111,6 +111,8 @@ void Studio::pushSnapshot(std::deque<Snapshot>& stack, Scene&& before) {
     }
 }
 void Studio::commit(const char* label) {
+    if (taperEdit.entity)
+        previewTaper(); // A visibility, lock or selection change can invalidate its owner.
     lastZoom = -1;
     for (auto& s : future)
         historyBytes -= s.bytes;
@@ -151,6 +153,7 @@ void Studio::undo(bool redo) {
     auto& dst = redo ? history : future;
     if (src.empty())
         return;
+    cancelTaper();
     auto next = std::move(src.back());
     historyBytes -= next.bytes;
     src.pop_back();
@@ -193,6 +196,7 @@ void Studio::rememberFile() {
     sourceRecorded = !ec;
 }
 void Studio::loaded(Scene s, const std::string& name) {
+    cancelTaper();
     renderer.clearAssets();
     rigPath.clear();
     spriteLibrary.clear();
@@ -292,6 +296,7 @@ void Studio::changeDimension(Dimension d) {
 void Studio::switchWorkspace(int next) {
     if (workspace == next)
         return;
+    cancelTaper();
     if (liveEdit)
         commit();
     workspace = next;
@@ -304,6 +309,8 @@ void Studio::switchWorkspace(int next) {
         motion = {};
 }
 void Studio::select(uint32_t id, bool toggle) {
+    if (toggle || id != taperEdit.entity)
+        cancelTaper();
     fieldSelection = 0;
     if (!toggle || workspace == 2 || !id)
         chosen.clear();
@@ -377,6 +384,7 @@ void Studio::selectAll() {
     if (workspace == 2)
         return;
     refreshFilter();
+    cancelTaper();
     fieldSelection = 0;
     chosen.clear();
     chosen.reserve(matches.size());
@@ -724,6 +732,7 @@ void Studio::simulate() {
         endPlay();
         return;
     }
+    cancelTaper();
     if (workspace == 2) {
         workspace = 0;
         motion = {};
@@ -880,6 +889,16 @@ void Studio::actions() {
         return;
     }
     if (pressed(ImGuiKey_Escape)) {
+        if (taperEdit.entity) {
+            if (taperEdit.picking) {
+                taperEdit.picking = false;
+                taperEdit.hover.reset();
+            } else {
+                cancelTaper();
+                status = "Face edit canceled";
+            }
+            return;
+        }
         if (playing || simulating)
             endPlay();
         else if (wideView)

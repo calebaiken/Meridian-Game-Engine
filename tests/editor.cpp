@@ -375,6 +375,143 @@ struct StudioChecks {
         s.setIndividualOrigins(false);
         io.ConfigFlags = flags;
     }
+    void taperChecks() {
+        auto& io = ImGui::GetIO();
+        const auto flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        Scene source;
+        source.name = "Face alignment";
+        source.style = Style::Realistic;
+        source.camera.view = CameraView::Isometric;
+        source.camera.target = {0, 1.25f, 0};
+        source.camera.span = 6.5f;
+        auto& box = source.entities.emplace_back();
+        box.id = 9;
+        box.name = "Calibration box";
+        box.position = source.camera.target;
+        box.size = {3, 2.5f, 2.75f};
+        box.color = {.85f, .36f, .44f};
+        box.body = Body::Static;
+        s.loaded(source, {});
+        s.select(box.id);
+        frame();
+        frame();
+        const auto initial = serializeScene(source);
+        const auto full = s.renderer.pixels();
+        const auto revision = s.revision;
+        click(1250, 456);
+        require(s.taperEdit.entity == box.id && s.taperEdit.draft == BoxTaper{},
+                "Face taper opens below Size on the positive local Y face");
+        if (!captures.empty()) {
+            io.AddMousePosEvent(464, 232);
+            frame();
+            capture(L"taper-default.png");
+        }
+        click(1240, 493);
+        key(ImGuiKey_DownArrow);
+        key(ImGuiKey_Enter);
+        frame();
+        require(s.taperEdit.draft.face == BoxFace::NegativeZ && s.renderer.pixels() == full,
+                "Changing the face at full size preserves the box image");
+        auto scale = [&](const char* text) {
+            modifier(ImGuiMod_Ctrl, true);
+            click(1280, 530);
+            modifier(ImGuiMod_Ctrl, false);
+            io.AddInputCharactersUTF8(text);
+            frame();
+            key(ImGuiKey_Enter);
+            frame();
+        };
+        scale("1");
+        require(s.taperEdit.draft.scale == minimumBoxScale, "Face scale clamps at five percent");
+        scale("140");
+        require(s.taperEdit.draft.scale == 1, "Face scale stops at the original size");
+        click(1170, 567);
+        require(s.taperEdit.draft == BoxTaper{} && s.history.empty(), "Reset clears only the draft");
+        scale("50");
+        const BoxTaper half{BoxFace::PositiveY, .5f};
+        auto tapered = s.renderer.pixels();
+        require(s.taperEdit.draft == half && full != tapered && serializeScene(s.scene) == initial &&
+                    !s.dirty && !s.liveEdit && s.revision == revision,
+                "The viewport previews the new geometry without mutating the scene");
+        click(1350, 493);
+        io.AddMousePosEvent(682, 350);
+        frame();
+        frame();
+        require(s.taperEdit.picking && s.taperEdit.hover == BoxFace::PositiveY &&
+                    s.renderer.pixels() == tapered,
+                "The visible shrunken face has a hover guide outside the scene render");
+        capture(L"taper.png");
+        key(ImGuiKey_Escape);
+        require(!s.taperEdit.picking && s.taperEdit.draft == half && s.selection == box.id,
+                "Escape stops picking without canceling the face draft");
+
+        rigchecks::Temp tmp;
+        const auto file = utf8((tmp.folder / L"authored.png").wstring());
+        s.stillWidth = 192;
+        s.stillHeight = 144;
+        s.pendingPNG = file;
+        frame();
+        require(s.taperEdit.draft == half && s.renderer.pixels() == tapered,
+                "A still export returns to the uncommitted preview");
+        s.renderer.draw(source, 192, 144, false);
+        const auto exported = loadImage(file);
+        fs::remove(tmp.folder / L"authored.png");
+        require(exported.rgba == s.renderer.pixels(), "PNG export uses the authored box without the draft");
+        s.stillWidth = 1920;
+        s.stillHeight = 1080;
+        s.repaint = true;
+        frame();
+        click(1350, 567);
+        require(!s.taperEdit.entity && s.scene.entities[0].taper == half && s.history.size() == 1 &&
+                    s.dirty && s.renderer.pixels() == tapered && s.scene.entities[0].size == box.size &&
+                    s.scene.entities[0].collider == box.collider && s.scene.entities[0].body == box.body,
+                "Apply matches the preview in one edit with size and collider unchanged");
+        const auto applied = serializeScene(s.scene);
+        chord(ImGuiKey_Z);
+        require(!s.dirty && s.renderer.pixels() == full && serializeScene(s.scene) == initial,
+                "Undo restores the original primitive and selection");
+        chord(ImGuiKey_Y);
+        require(s.renderer.pixels() == tapered && serializeScene(s.scene) == applied,
+                "Redo restores the authored face and its appearance");
+        palette("face taper");
+        require(s.taperEdit.entity == box.id && s.taperEdit.original == half,
+                "The palette opens the existing face setting");
+        click(1170, 567);
+        require(s.renderer.pixels() == full && s.scene.entities[0].taper == half,
+                "Reset previews the complete box before Apply");
+        click(1260, 567);
+        require(!s.taperEdit.entity && s.renderer.pixels() == tapered && s.history.size() == 1 &&
+                    serializeScene(s.scene) == applied,
+                "Cancel restores an authored taper without adding an edit");
+        require(s.beginTaper(), "A tapered box can be edited again");
+        s.taperEdit.draft = {BoxFace::NegativeX, 1};
+        require(s.applyTaper() && s.scene.entities[0].taper == BoxTaper{BoxFace::NegativeX, 1} &&
+                    s.history.size() == 2,
+                "An explicit face choice is retained at full scale");
+        s.undo(false);
+        io.DisplaySize = {904, 572};
+        io.DisplayFramebufferScale = {1.5f, 1.5f};
+        io.AddMousePosEvent(150, 370);
+        frame();
+        frame();
+        palette("face taper");
+        s.taperEdit.draft.scale = .65f;
+        s.repaint = true;
+        io.AddMousePosEvent(150, 370);
+        frame();
+        frame();
+        require(s.taperEdit.entity == box.id && s.viewWidth == 683 && s.viewHeight == 657,
+                "Compact picking and preview use the native 150 percent render target");
+        capture(L"taper-compact.png");
+        key(ImGuiKey_Escape);
+        require(!s.taperEdit.entity && s.selection == box.id && serializeScene(s.scene) == applied &&
+                    s.future.size() == 1,
+                "Escape closes the face preview while preserving selection and redo");
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        io.ConfigFlags = flags;
+    }
     void navigationChecks() {
         Scene scene;
         scene.dimension = Dimension::Flat;
@@ -2608,6 +2745,7 @@ struct StudioChecks {
         fs::remove(p);
         selectionChecks();
         pivotChecks();
+        taperChecks();
         navigationChecks();
         viewportRecoveryChecks();
         controlChecks();

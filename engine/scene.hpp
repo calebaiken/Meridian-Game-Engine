@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/actions.hpp"
+#include "engine/box_types.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -101,6 +102,7 @@ struct Entity {
     uint32_t spriteClip = 0;
     bool flipX = false, flipY = false;
     std::vector<Response> responses;
+    BoxTaper taper; // Local visual geometry. Primitive colliders keep the object's full size.
 };
 enum class CameraView { Free, Isometric, TopDown };
 struct Camera {

@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/scene.hpp"
+#include "engine/box_types.hpp"
 #include "engine/renderer.hpp"
 #include "engine/runtime.hpp"
 #include "engine/button_devices.hpp"
@@ -12,6 +13,7 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <wrl/client.h>
+#include <array>
 #include <deque>
 #include <memory>
 #include <unordered_set>
@@ -80,6 +82,14 @@ class Studio {
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
     bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
     bool showActions = false, showProject = false;
+    struct TaperDraft {
+        uint32_t entity = 0;
+        size_t index = 0;
+        BoxTaper original, draft;
+        bool picking = false, reveal = false;
+        std::optional<BoxFace> hover;
+        ImVec2 pixel{-1, -1};
+    } taperEdit;
     ActionDraft actionEdit;
     ResponsePanel responsePanel;
     struct ProjectDialog {
@@ -242,6 +252,14 @@ class Studio {
     void snapOptions();
     void setIndividualOrigins(bool enabled);
     void groupInspector();
+    Entity* taperBox();
+    bool beginTaper();
+    bool applyTaper();
+    void cancelTaper();
+    void taperControls(Entity&);
+    const BoxTaper* previewTaper();
+    std::optional<BoxFace> taperHit(float u, float v);
+    std::optional<std::array<Vec3, 4>> taperPointer(float u, float v, bool hover);
     bool reorderLayers(int amount);
     void layerActions();
     void spriteControls(Entity&);

@@ -4,6 +4,7 @@
 #include "engine/files.hpp"
 #include "engine/playback.hpp"
 #include "imgui_impl_dx11.h"
+#include "imgui_internal.h"
 #include <algorithm>
 #include <array>
 #include <chrono>
@@ -599,8 +600,28 @@ struct StudioChecks {
         frame();
         frame();
         const auto before = serializeScene(app.scene);
-        click(1190, 682); // Material library
-        click(1190, 818); // Name of the assigned shared material
+        // Probe near the usual rows, then alternate above and below them. The
+        // inspector can gain sections. Only click the intended ImGui control.
+        const auto* inspector = ImGui::FindWindowByName("Properties");
+        if (!inspector)
+            throw std::runtime_error("The material inspector is absent");
+        auto clickRow = [&](const char* id, ImGuiID scope, float fraction) {
+            const auto target = ImHashStr(id, 0, scope);
+            const auto bounds = inspector->InnerRect;
+            const int x = int(bounds.GetCenter().x);
+            const int start = int(bounds.Min.y + fraction * bounds.GetHeight());
+            for (int i = 0; i < 25; ++i) {
+                const int y = start + (i % 2 ? -13 : 13) * ((i + 1) / 2);
+                mouse(x, y);
+                if (ImGui::GetCurrentContext()->HoveredId == target) {
+                    click(x, y);
+                    return;
+                }
+            }
+            throw std::runtime_error(std::string("Cannot locate material control ") + id);
+        };
+        clickRow("Material library", inspector->ID, .65f);
+        clickRow("##materialName", ImHashStr("library", 0, inspector->ID), .79f);
         control(ImGuiKey_A);
         key(ImGuiKey_Backspace);
         expect(app.scene.materials.at(0).name.empty() && app.liveEdit,

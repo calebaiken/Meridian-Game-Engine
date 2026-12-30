@@ -53,6 +53,8 @@ Select several objects and choose **Pivot** in the group inspector, or press **C
 
 The choice lasts for this editor session. Translation, snapping and alignment work the same in either mode. An axis scale changes the corresponding local size without introducing shear. In 2D, uniform scaling preserves thickness. Press **Esc** to cancel a drag or **Ctrl + Z** to undo a completed drag. The group inspector also lets you edit the center, align members or assign a color. A duplicate offsets its recorded position keys along with its base transform.
 
+For a single unlocked 3D box, open [**Face taper**](modeling.md) below **Size**. Choose a local face or pick it directly from the viewport. Apply a 5–100% scale to that face while keeping the opposite face and the object transform fixed. Save and export use the committed shape. Primitive physics colliders keep their original dimensions.
+
 The inspector labels X, Y and Z beside each value. Drag the number to adjust it, hover for more digits or Ctrl + click to type. Narrow fields shorten long numbers for display without changing the stored coordinate.
 
 Middle-drag to pan. Right-drag orbits in Perspective and pans in 2D or a fixed view. The wheel zooms toward the cursor on the target plane. Consecutive wheel input within 350 milliseconds shares one undo step. **G** toggles the grid. The four corners button or **F11** toggles the enlarged viewport.

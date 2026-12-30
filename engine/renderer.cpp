@@ -1,5 +1,6 @@
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
+#include "engine/box.hpp"
 #include "engine/camera.hpp"
 #include "engine/d3d11/materials.hpp"
 #include "engine/d3d11/lights.hpp"
@@ -142,7 +143,13 @@ bool intersects(FXMMATRIX localToClip, float depthTolerance = .00001f) {
     return keep(p.r[3] + p.r[0]) && keep(p.r[3] - p.r[0]) && keep(p.r[3] + p.r[1]) && keep(p.r[3] - p.r[1]) &&
            keep(p.r[2], depthTolerance) && keep(p.r[3] - p.r[2], depthTolerance);
 }
-using AssetKey = std::tuple<Shape, int, std::string>;
+struct AssetKey {
+    Shape shape;
+    int detail;
+    std::string path;
+    BoxTaper taper{};
+    auto operator<=>(const AssetKey&) const = default;
+};
 constexpr DXGI_FORMAT colorFormat = DXGI_FORMAT_R8G8B8A8_UNORM;
 constexpr DXGI_FORMAT depthFormat = DXGI_FORMAT_R32_TYPELESS;
 constexpr DXGI_FORMAT accumulationFormat = DXGI_FORMAT_R32G32B32A32_FLOAT;
@@ -377,11 +384,20 @@ struct Renderer::State : d3d::DeviceContext {
         created.lastDraw = frameIndex;
         return created;
     }
-    Asset& geometry(const Entity& e) {
+    Asset& geometry(const Entity& e, const BoxTaper* preview = nullptr) {
         bool curved = e.shape == Shape::Sphere || e.shape == Shape::Cylinder;
         bool file = e.shape == Shape::Model || e.shape == Shape::Sprite;
         int detail = curved ? std::clamp(e.segments, 6, 128) : 0;
         AssetKey key{e.shape, detail, file ? e.path : ""};
+        if (e.shape == Shape::Box) {
+            const auto taper = preview ? *preview : e.taper;
+            // NaNs must never enter a sorted cache. All full-size faces reuse
+            // the original box, even when the artist has chosen a different face.
+            if (!validBoxTaper(taper))
+                throw std::invalid_argument("Invalid box taper");
+            if (taper.scale < 1)
+                key.taper = taper;
+        }
         auto it = assets.find(key);
         if (it == assets.end()) {
             Asset created;
@@ -392,6 +408,8 @@ struct Renderer::State : d3d::DeviceContext {
                     created = uploadModel(loadModel(e.path));
                 } else if (e.shape == Shape::Sprite) {
                     created = uploadSprite(e.path);
+                } else if (key.taper.scale < 1) {
+                    created.parts.push_back(uploadMesh(taperedBox(key.taper), uploaded, created.bytes));
                 } else {
                     created.parts.push_back(uploadMesh(primitive(e.shape, detail), uploaded, created.bytes));
                 }
@@ -510,7 +528,8 @@ struct Renderer::State : d3d::DeviceContext {
             output[surfaces[item.surface].cursor++] = packets[item.packet].data;
         dc->Unmap(instanceBuffer.Get(), 0);
     }
-    void prepare(const Scene& scene, Frame& frame, const std::unordered_set<uint32_t>* group) {
+    void prepare(const Scene& scene, Frame& frame, const std::unordered_set<uint32_t>* group,
+                 const BoxTaper* selectedTaper) {
         packets.clear();
         groupIds.clear();
         const uint32_t primary = frame.selected;
@@ -630,7 +649,8 @@ struct Renderer::State : d3d::DeviceContext {
             // leave its bind bounds, so cull it after evaluation and before upload.
             if (!visible && !caster && !faces)
                 continue;
-            auto& asset = source ? *source : geometry(e);
+            auto& asset =
+                source ? *source : geometry(e, primary && e.id == primary ? selectedTaper : nullptr);
             if (pose)
                 updatePose(asset, *pose, e.animation, scene.sampleTime, fresh);
             if (warning.empty())
@@ -1027,12 +1047,13 @@ struct Renderer::State : d3d::DeviceContext {
         return uint64_t(width) * height * 4 + uint64_t(w) * h * bytesPerPixel;
     }
     Frame drawSample(const Scene& scene, bool grid, uint32_t selected,
-                     const std::unordered_set<uint32_t>* group, bool exporting, float weight) {
+                     const std::unordered_set<uint32_t>* group, bool exporting, float weight,
+                     const BoxTaper* selectedTaper = nullptr) {
         const bool flat = scene.dimension == Dimension::Flat;
         const bool wantShadows = scene.environment.shadows && !flat && !scene.entities.empty();
         Frame frame = constants(scene, grid, selected, wantShadows);
         frame.post.z = weight;
-        prepare(scene, frame, group);
+        prepare(scene, frame, group, selectedTaper);
         if (exporting && !warning.empty())
             return frame;
         const bool shadows = stats.shadowDraws != 0;
@@ -1110,10 +1131,10 @@ struct Renderer::State : d3d::DeviceContext {
         ready = true;
     }
     void draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
-              const std::unordered_set<uint32_t>* group) {
+              const std::unordered_set<uint32_t>* group, const BoxTaper* selectedTaper) {
         checkViewport(width, height);
         const auto bytes = prepareTargets(scene, width, height, false);
-        const auto frame = drawSample(scene, grid, selected, group, false, 0);
+        const auto frame = drawSample(scene, grid, selected, group, false, 0, selectedTaper);
         finish(frame, color, bytes);
     }
     void abandonExposure() {
@@ -1189,7 +1210,7 @@ void Renderer::clearAssets() {
 void Renderer::reloadAsset(const std::string& path) {
     if (!state || path.empty())
         return;
-    std::erase_if(state->assets, [&](const auto& entry) { return std::get<2>(entry.first) == path; });
+    std::erase_if(state->assets, [&](const auto& entry) { return entry.first.path == path; });
     state->library.reload(path);
     state->sky.reload(path);
 }
@@ -1202,10 +1223,10 @@ void Renderer::primeModel(const std::string& path, const Model& decoded) {
     state->assets.insert_or_assign(AssetKey{Shape::Model, 0, path}, std::move(ready));
 }
 void Renderer::draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
-                    const std::unordered_set<uint32_t>* group) {
+                    const std::unordered_set<uint32_t>* group, const BoxTaper* selectedTaper) {
     if (!state)
         throw std::runtime_error("Renderer::init must be called before drawing");
-    state->draw(scene, width, height, grid, selected, group);
+    state->draw(scene, width, height, grid, selected, group, selectedTaper);
 }
 void Renderer::drawExposure(Scene& scratch, int width, int height, const Exposure& exposure) {
     if (!state)

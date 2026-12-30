@@ -130,6 +130,7 @@ void Studio::palette() {
         Scale,
         PivotCenter,
         PivotIndividual,
+        Taper,
         Focus,
         Perspective,
         Isometric,
@@ -196,6 +197,7 @@ void Studio::palette() {
         {"Scale tool", "R", Op::Scale},
         {"Pivot  /  Selection center", individualOrigins ? "" : "Active", Op::PivotCenter, pivot},
         {"Pivot  /  Individual origins", individualOrigins ? "Active" : "", Op::PivotIndividual, pivot},
+        {"Edit box face taper", "", Op::Taper, taperBox() != nullptr},
         {"Frame selection", "F", Op::Focus},
         {"Perspective camera", "", Op::Perspective, camera && scene.dimension != Dimension::Flat},
         {"Isometric camera", "", Op::Isometric,
@@ -380,6 +382,9 @@ void Studio::palette() {
     case Op::PivotCenter:
     case Op::PivotIndividual:
         setIndividualOrigins(op == Op::PivotIndividual);
+        break;
+    case Op::Taper:
+        beginTaper();
         break;
     case Op::Focus:
         focus();

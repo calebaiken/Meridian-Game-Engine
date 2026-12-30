@@ -1,4 +1,5 @@
 #include "engine/package.hpp"
+#include "engine/package_publish.hpp"
 #include "engine/dependencies.hpp"
 #include "engine/files.hpp"
 #include "engine/media.hpp"
@@ -175,7 +176,20 @@ class Stage {
         if (inspect(h.get(), current) && current == expected)
             discard(h.get());
     }
-    void verify() const {
+    Stamp pin(size_t i) {
+        pins_[i] = openFile(dirs_[i], FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
+                            FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, entryFlags);
+        Stamp stamp;
+        if (!inspect(pins_[i].get(), stamp) || !stamp.directory)
+            throw runtime_error("Cannot safely track staging directory [" + text(dirs_[i]) + "]");
+        return stamp;
+    }
+    void verify() {
+        // Renaming requires releasing our directory pins. On a retry, pin
+        // the same parents again before examining or enumerating any child.
+        for (size_t i = 0; i < dirs_.size(); ++i)
+            if (!pins_[i] && pin(i) != owned_.at(dirs_[i]))
+                throw runtime_error("Staging directory changed [" + text(dirs_[i]) + "]");
         for (auto& [path, original] : owned_) {
             auto h = openFile(path, GENERIC_READ, FILE_SHARE_READ, OPEN_EXISTING, entryFlags);
             Stamp current;
@@ -248,12 +262,7 @@ class Stage {
             const auto& path = dirs_[i];
             if (i && !CreateDirectoryW(path.c_str(), nullptr))
                 failed("Cannot create staging directory", path);
-            pins_[i] = openFile(path, FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES,
-                                FILE_SHARE_READ | FILE_SHARE_WRITE, OPEN_EXISTING, entryFlags);
-            Stamp stamp;
-            if (!inspect(pins_[i].get(), stamp) || !stamp.directory)
-                throw runtime_error("Cannot safely track staging directory [" + text(path) + "]");
-            owned_.emplace(path, stamp);
+            owned_.emplace(path, pin(i));
         }
     }
     ~Stage() {
@@ -289,10 +298,10 @@ class Stage {
         writeText(root() / L"playback.txt", mode);
     }
     uint64_t finish(const fs::path& destination) {
-        verify();
-        pins_ = {};
-        if (!MoveFileExW(root().c_str(), destination.c_str(), MOVEFILE_WRITE_THROUGH))
-            failed("Cannot publish package without replacing an existing destination", destination);
+        detail::publishPackage(root(), destination, [&] {
+            verify();
+            pins_ = {};
+        });
         owned_.clear();
         return bytes_;
     }

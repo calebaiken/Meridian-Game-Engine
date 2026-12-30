@@ -250,6 +250,8 @@ void Studio::snapOptions() {
     I::EndPopup();
 }
 void Studio::viewportFailed(const char* reason) {
+    taperEdit.picking = false;
+    taperEdit.hover.reset();
     if (playing || simulating)
         endPlay();
     // A gesture loses its viewport on failure. Finish once so Undo remains available.
@@ -267,11 +269,13 @@ void Studio::drawViewport(int w, int h) {
     const bool film = workspace == 2;
     const bool editing = !playing && !simulating && !film;
     try {
+        taperEdit.pixel = {-1, -1};
+        taperEdit.hover.reset();
         renderer.draw(simulating ? preview
                       : film     ? motion
                                  : scene,
                       w, h, grid && !film && !simulating, editing ? selection : 0,
-                      editing && chosen.size() > 1 ? &chosen : nullptr);
+                      editing && chosen.size() > 1 ? &chosen : nullptr, editing ? previewTaper() : nullptr);
         viewportError.clear();
         repaint = false;
     } catch (const std::exception& e) {
@@ -481,6 +485,28 @@ void Studio::screen() {
         Vec3 pivot{};
         size_t editable = 0;
         dl->PushClipRect({origin.x, origin.y + shelf}, end, true);
+        // Consume the entire press, including the frame that accepts a face. Camera navigation
+        // remains available, but this click must never also start a transform or change selection.
+        const bool facePicking = taperEdit.picking;
+        if (facePicking) {
+            try {
+                if (auto corners = taperPointer(u, v, hover)) {
+                    ImVec2 outline[4]{};
+                    bool visible = true;
+                    for (int i = 0; i < 4; ++i)
+                        visible &= project((*corners)[i], outline[i]) && std::abs(outline[i].x) < 1e6f &&
+                                   std::abs(outline[i].y) < 1e6f;
+                    if (visible) {
+                        dl->AddPolyline(outline, 4, ink(bg, .85f), ImDrawFlags_Closed, 4);
+                        dl->AddPolyline(outline, 4, ink(gold), ImDrawFlags_Closed, 1.7f);
+                    }
+                }
+            } catch (const std::exception& e) {
+                dl->PopClipRect();
+                viewportFailed(e.what());
+                return;
+            }
+        }
         // Field guides live entirely in the editor. Their IDs never enter the
         // entity picking buffer and may numerically coincide with an object.
         uint32_t fieldHit = 0;
@@ -565,7 +591,7 @@ void Studio::screen() {
         // Light-only entities have no ID-buffer geometry. Draw editor-only
         // pick targets, with a projected cone for the selected spot axis.
         uint32_t lightHit = 0;
-        if (!film) {
+        if (!film && !facePicking) {
             float best = 12;
             for (const auto& e : scene.entities) {
                 if (!e.enabled || !lightOnly(e))
@@ -620,7 +646,7 @@ void Studio::screen() {
                     dl->AddCircle(p, 12, outline, 24, 1.3f);
             }
         }
-        if (!film && selection && (tool || chosen.size() > 1)) {
+        if (!film && !facePicking && selection && (tool || chosen.size() > 1)) {
             const bool inPlace = (tool == 2 || tool == 3) &&
                                  (drag.mode ? drag.individualOrigins : individualOrigins);
             double sum[3]{};
@@ -744,7 +770,7 @@ void Studio::screen() {
             beginTransform(moveField, -1, mouse);
             if (scene.dimension == Dimension::Space)
                 drag.units = span / rh * (ortho ? 1 : dot(as(drag.pivot) - eye, forward) / distance);
-        } else if (hover && I::IsMouseClicked(0) && !film && !drag.mode) {
+        } else if (hover && I::IsMouseClicked(0) && !film && !drag.mode && !facePicking) {
             uint32_t picked = hit < 0 ? lightHit : selection;
             if (hit < 0 && !lightHit) {
                 try {
@@ -955,6 +981,8 @@ void Studio::screen() {
         if (!film && rh > 160) {
             auto text = ortho ? "Right drag to pan    /    Wheel to zoom"
                               : "Right drag to orbit    /    Middle drag to pan    /    Wheel to zoom";
+            if (taperEdit.picking)
+                text = "Pick a visible face    /    Esc to stop";
             I::PushFont(ui, 17);
             if (I::CalcTextSize(text).x < rw - 36)
                 overlay({origin.x + 15, end.y - 28}, cream, text);
@@ -1148,11 +1176,17 @@ void Studio::frame(double dt) {
         firstPick = {};
     if (io.AppFocusLost && (drag.mode || viewMoved))
         cancelGesture();
+    if (io.AppFocusLost) {
+        taperEdit.picking = false;
+        taperEdit.hover.reset();
+    }
     if (!pendingPNG.empty())
         exportPNG();
     if (simulating)
         sampleDevices();
     actions();
+    if (taperEdit.entity)
+        previewTaper();
     if (simulating && !paused) {
         int ticks = runtime.advance(preview, dt);
         repaint |= ticks > 0;

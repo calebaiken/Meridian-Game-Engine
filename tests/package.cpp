@@ -1,4 +1,5 @@
 #include "engine/package.hpp"
+#include "engine/package_publish.hpp"
 #include "engine/dependencies.hpp"
 #include "engine/media.hpp"
 #include "engine/radiance.hpp"
@@ -12,6 +13,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <thread>
+#include <utility>
 
 namespace {
 using namespace meridian;
@@ -414,6 +416,111 @@ void contestedDestination(Fixture& f) {
            "Publication race left staging debris or an incomplete package");
 }
 
+void publicationLocks(Fixture& f) {
+    struct Lock {
+        HANDLE folder;
+        explicit Lock(const fs::path& path)
+            : folder(CreateFileW(path.c_str(), FILE_LIST_DIRECTORY, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                                 nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr)) {
+            expect(folder != INVALID_HANDLE_VALUE, "Cannot hold the publication fixture open");
+        }
+        void release() {
+            if (folder != INVALID_HANDLE_VALUE)
+                CloseHandle(std::exchange(folder, INVALID_HANDLE_VALUE));
+        }
+        ~Lock() { release(); }
+    };
+    const auto source = f.folder(f.root / L"Publish test Ω");
+    const auto destination = f.track(f.root / L"Ready Ω");
+    const auto asset = f.track(source / L"test.txt");
+    write(asset, "Unchanged");
+    f.track(destination / L"test.txt");
+    {
+        // Hold a real Windows directory handle without delete sharing. Close
+        // it only at the next verification so the first move must fail.
+        Lock handle(source);
+        int inspections = 0;
+        detail::publishPackage(source, destination, [&] {
+            if (++inspections == 2)
+                handle.release();
+            expect(contents(asset) == "Unchanged", "Wrong asset during publication");
+        });
+        expect(inspections >= 2 && !fs::exists(source) && contents(destination / L"test.txt") == "Unchanged",
+               "The temporary directory lock lost the complete project");
+        std::cout << "A directory lock released on verification " << inspections << " published intact\n";
+    }
+    const auto next = f.folder(f.root / L"Retry stage");
+    const auto target = f.track(f.root / L"Retry destination");
+    {
+        // A handle on a child produces ACCESS_DENIED on NTFS even though
+        // the directory itself is not open. Some volumes allow the move.
+        const auto parent = f.folder(f.root / L"Watched");
+        const auto child = f.track(parent / L"player.txt");
+        const auto published = f.track(f.root / L"Watched ready");
+        f.track(published / child.filename());
+        write(child, "Read only");
+        Lock handle(child);
+        int inspections = 0;
+        detail::publishPackage(parent, published, [&] {
+            if (++inspections == 2)
+                handle.release();
+            expect(contents(child) == "Read only", "A watched file changed during publication");
+        });
+        handle.release();
+        expect(!fs::exists(parent) && contents(published / child.filename()) == "Read only",
+               "A temporarily open child prevented publication");
+        std::cout << "Package with an open child published on verification " << inspections << '\n';
+    }
+    {
+        Lock handle(next);
+        int inspections = 0;
+        bool refused = false;
+        try {
+            detail::publishPackage(next, target, [&] { ++inspections; });
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        expect(refused && inspections > 1 && inspections <= 7 && fs::exists(next) && !fs::exists(target),
+               "A persistent directory lock must fail after bounded retries");
+    }
+    {
+        Lock handle(next);
+        int inspections = 0;
+        bool refused = false;
+        try {
+            detail::publishPackage(next, target, [&] {
+                if (++inspections > 1) {
+                    handle.release();
+                    throw std::runtime_error("Staged content changed");
+                }
+            });
+        } catch (const std::runtime_error& error) {
+            refused = std::string_view(error.what()) == "Staged content changed";
+        }
+        expect(refused && inspections == 2 && fs::exists(next) && !fs::exists(target),
+               "A failed second verification must prevent publication");
+    }
+    {
+        Lock handle(next);
+        int inspections = 0;
+        bool refused = false;
+        try {
+            detail::publishPackage(next, target, [&] {
+                if (++inspections == 2) {
+                    handle.release();
+                    expect(fs::create_directory(target), "Cannot create racing destination");
+                    write(f.track(target / L"keep.txt"), "Owner");
+                }
+            });
+        } catch (const std::runtime_error&) {
+            refused = true;
+        }
+        expect(refused && inspections == 2 && fs::exists(next) && contents(target / L"keep.txt") == "Owner",
+               "Publication replaced or retried an existing owner folder");
+        std::cout << "Persistent lock, changed stage and racing destination refused\n";
+    }
+}
+
 // Optional stress run. Only touch the staging folder in an exclusive fixture
 // parent. Missing the timing window is reported explicitly, never as a pass.
 void interference(Fixture& f, bool edit) {
@@ -479,6 +586,7 @@ int main(int argc, char** argv) {
         pathLimits(f);
         failures(f);
         contestedDestination(f);
+        publicationLocks(f);
         if (argc == 2 && std::string_view(argv[1]) == "--interference") {
             interference(f, false);
             interference(f, true);

@@ -29,7 +29,9 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-[Version 0.8.0](docs/release-0.8.0.md) adds [individual pivots](docs/workbench.md), [GLB inspection](docs/rigging.md#inspect-a-glb-before-linking-it) and shared keyframe searches. [Version 0.7.0](docs/release-0.7.0.md) added [motion blur](docs/shutter.md) for recorded stills and movies. All [camera views introduced in 0.6](docs/release-0.6.0.md) work in the editor, player and export tools. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
+[Version 0.9.0](docs/release-0.9.0.md) adds [box face editing](docs/modeling.md). Choose a local face in the inspector or pick one in the 3D viewport, preview the shape and apply it as a single undoable edit. Primitive physics colliders keep their original dimensions.
+
+[Version 0.8.0](docs/release-0.8.0.md) added [individual pivots](docs/workbench.md), [GLB inspection](docs/rigging.md#inspect-a-glb-before-linking-it) and shared keyframe searches. [Version 0.7.0](docs/release-0.7.0.md) added [motion blur](docs/shutter.md) for recorded stills and movies. All [camera views introduced in 0.6](docs/release-0.6.0.md) work in the editor, player and export tools. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
 
 | Dimension | Camera | Physics |
 | --- | --- | --- |

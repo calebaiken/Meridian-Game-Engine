@@ -53,8 +53,10 @@ class Renderer {
     // Seed the same path cache used by draw from a validated import. No file
     // I/O, no retained copy of the decoded bind mesh, and no change on failure.
     void primeModel(const std::string& path, const Model& decoded);
+    // A preview affects only the selected box in this draw. It never modifies
+    // the scene or carries over to exports and later draws.
     void draw(const Scene&, int width, int height, bool grid, uint32_t selected = 0,
-              const std::unordered_set<uint32_t>* group = nullptr);
+              const std::unordered_set<uint32_t>* group = nullptr, const BoxTaper* selectedTaper = nullptr);
     // Export from an already validated scratch scene. Each tap updates its
     // camera, transforms and clock in place. The first warning stops export
     // and invalidates the unfinished image. Multi-tap images have no pick ID.

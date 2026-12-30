@@ -1,0 +1,8 @@
+Meridian 0.9.0 | Windows x64 Release | 2026-12-30 05:47 UTC
+Extracted ZIP in a Unicode folder, tests/actions.ps1
+
+SHA256 player 38E86E65F111C78088B0126789B3793E97480356F36DE0ED2106E9F60B12BFCF
+SHA256 editor 3A7BFFF4121D353DFE9C2BBE2B3B468A6CD98F77FD60ECF2BD38230DF90104DC
+tap within 1e-6 m of (0.5,1.75), velocity (6,2) exact, frame matched CLI
+hold within 1e-6 m of (1,2), velocity (8,3) exact, frame matched CLI
+260 replay checks passed across 50 launches
