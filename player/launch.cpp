@@ -34,14 +34,14 @@ fs::path requireMember(const fs::path& parent, const fs::path& name, bool folder
     const auto path = fs::canonical(parent / name, ec);
     if (ec || path.parent_path() != parent || path.filename() != name ||
         !(folder ? fs::is_directory(path, ec) : fs::is_regular_file(path, ec)))
-        throw runtime_error("Missing or redirected project file: " + utf8(name.wstring()));
+        throw runtime_error("Missing or redirected project file: " + utf8(name.native()));
     return path;
 }
 Project packaged(const fs::path& directory) {
     const auto home = fs::canonical(directory);
-    const auto manifest = requireMember(home, L"main.meridian");
-    const auto config = requireMember(home, L"playback.txt");
-    const auto bytes = readBytes(utf8(config.wstring()), 32);
+    const auto manifest = requireMember(home, "main.meridian");
+    const auto config = requireMember(home, "playback.txt");
+    const auto bytes = readBytes(utf8(config.native()), 32);
     std::string value(bytes.begin(), bytes.end());
     if (value.ends_with('\n'))
         value.pop_back();
@@ -51,7 +51,7 @@ Project packaged(const fs::path& directory) {
     if (value != "simulation" && value != "sequence")
         throw runtime_error("Invalid setting in playback.txt. Export a fresh project folder.");
     result.mode = mode(value);
-    const auto path = utf8(manifest.wstring());
+    const auto path = utf8(manifest.native());
     {
         const auto file = readBytes(path, maxSceneBytes);
         result.scene = parseScene(std::string(file.begin(), file.end()));
@@ -61,12 +61,12 @@ Project packaged(const fs::path& directory) {
     visitAssetPaths(result.scene, [&](const std::string& relative) {
         if (!checked.emplace(relative).second)
             return;
-        const fs::path p(wide(relative));
-        if (p.has_root_path() || p.parent_path() != L"assets" || p.filename().empty() ||
+        const auto p = nativePath(relative);
+        if (p.has_root_path() || p.parent_path() != "assets" || p.filename().empty() ||
             relative.find(':') != std::string::npos || relative.find('\0') != std::string::npos)
             throw runtime_error("A packaged reference must be a file inside assets.");
         if (assets.empty())
-            assets = requireMember(home, L"assets", true);
+            assets = requireMember(home, "assets", true);
         requireMember(assets, p.filename());
     });
     checked.clear();
@@ -132,7 +132,7 @@ Options parse(const std::vector<std::string>& args) {
         throw runtime_error("Input replay requires --ticks and --snapshot in simulation mode.");
     if (!o.snapshot.empty()) {
         const auto dest = localFile(o.snapshot);
-        if (_wcsicmp(dest.extension().c_str(), L".png") != 0 || fs::exists(dest))
+        if (!hasExtension(dest, ".png") || fs::exists(dest))
             throw runtime_error("A snapshot requires a new .png file.");
         if (o.fullscreen || o.paused)
             throw runtime_error("Window controls cannot be used with --snapshot.");

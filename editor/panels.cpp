@@ -1,10 +1,11 @@
 #include "editor/controls.hpp"
 #include <chrono>
+#include <initializer_list>
 #include <numbers>
 namespace meridian {
 using namespace controls;
 
-void Studio::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
+void Studio::init(NativeWindow hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
     window = hwnd;
     renderer.init(device, ctx);
     auto& io = I::GetIO();
@@ -46,6 +47,7 @@ void Studio::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
     c[ImGuiCol_TitleBgActive] = color(0x402c3a);
     c[ImGuiCol_PlotHistogram] = color(rose);
     c[ImGuiCol_ModalWindowDimBg] = color(bg, .7f);
+#ifdef _WIN32
     wchar_t sys[MAX_PATH]{};
     GetWindowsDirectoryW(sys, MAX_PATH);
     const auto fonts = fs::path(sys) / L"Fonts";
@@ -58,6 +60,41 @@ void Studio::init(HWND hwnd, ID3D11Device* device, ID3D11DeviceContext* ctx) {
     bold = font(L"seguisb.ttf", 17);
     serif = font(L"georgia.ttf", 22);
     symbols = font(L"segmdl2.ttf", 15);
+#else
+    // Use installed fonts. A minimal desktop can still operate with ImGui's built-in face.
+    auto font = [&](float size, std::initializer_list<const char*> paths) {
+        std::error_code ec;
+        for (const char* file : paths) {
+            if (!fs::is_regular_file(file, ec))
+                continue;
+            if (auto* face = io.Fonts->AddFontFromFileTTF(file, size))
+                return face;
+        }
+        return io.Fonts->AddFontDefault();
+    };
+    constexpr auto sans = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf";
+    ui = font(18, {"/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf", sans,
+                   "/usr/share/fonts/TTF/DejaVuSans.ttf"});
+    bold = font(17, {"/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+                     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+                     "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"});
+    serif = font(22, {"/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+                      "/usr/share/fonts/TTF/DejaVuSerif.ttf",
+                      "/usr/share/fonts/truetype/liberation2/LiberationSerif-Regular.ttf"});
+    symbols = font(15, {sans, "/usr/share/fonts/TTF/DejaVuSans.ttf"});
+    // Keep each tool's ID and shortcut. Replace Windows private glyphs with
+    // ordinary Unicode symbols or a legible text fallback when absent.
+    struct Icon {
+        ImWchar code, glyph, fallback;
+    };
+    constexpr Icon icons[] = {
+        {0xe7a7, 0x21b6, 'Z'}, {0xe7a6, 0x21b7, 'Y'}, // Undo, redo
+        {0xe768, 0x25b6, '>'}, {0xe769, 0x2225, '|'}, {0xe893, 0x21a6, '+'}, // Play, pause, step
+        {0xe714, 0x25c9, 'C'}, {0xe7c9, 0x2196, 'Q'}, {0xe759, 0x2725, 'W'}, // Camera, select, move
+        {0xe7ad, 0x21bb, 'E'}, {0xe9a6, 0x22a1, 'F'}, {0xe80a, 0x25a6, 'G'}}; // Rotate, frame, grid
+    for (const auto& icon : icons)
+        symbols->AddRemapChar(icon.code, symbols->IsGlyphInFont(icon.glyph) ? icon.glyph : icon.fallback);
+#endif
     io.FontDefault = ui;
 }
 
@@ -464,7 +501,7 @@ void Studio::settings() {
             section("Sound");
             for (size_t i = 0; i < a.size(); i++) {
                 I::PushID(int(i));
-                auto name = utf8(fs::path(wide(a[i].path)).filename().wstring());
+            auto name = utf8(nativePath(a[i].path).filename().native());
                 if (I::Selectable(name.c_str(), clipIndex == int(i)))
                     clipIndex = int(i);
                 I::PopID();
@@ -692,7 +729,8 @@ void Studio::inspector() {
                 if (!mode) {
                     changed(integer("Segments", e->segments, 6, 128));
                 } else {
-                    changed(number("Pixel error", e->detailPixels, .025f, .125f, 16.f, "%.3f px"));
+                    changed(number("Pixel error", e->detailPixels, .025f, minDetailPixels, maxDetailPixels,
+                                   "%.3f px"));
                     hint("Smaller values request a closer fit to the curved surface.\n"
                          "Camera pixels and shadow map texels use the same target.\n"
                          "The most demanding view sets the mesh, up to 128 segments.\n"
@@ -725,7 +763,7 @@ void Studio::inspector() {
         if (e->shape == Shape::Model)
             rigControls(*e);
         if (!e->path.empty())
-            note(utf8(fs::path(wide(e->path)).filename().wstring()).c_str());
+            note(utf8(nativePath(e->path).filename().native()).c_str());
     }
     section("Physics body");
     label("Motion");

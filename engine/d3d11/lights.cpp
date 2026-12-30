@@ -2,6 +2,7 @@
 #include "engine/camera.hpp"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 
 using namespace DirectX;
 namespace meridian::d3d {

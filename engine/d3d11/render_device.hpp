@@ -2,14 +2,15 @@
 #include "engine/files.hpp"
 #include "engine/renderer.hpp"
 #include <d3d11.h>
-#include <wrl/client.h>
+#include "engine/com_ptr.hpp"
+#include "engine/d3d11/platform.hpp"
 
 namespace meridian::d3d {
 // The CLI and standalone player use the same adapter selection and render path.
 struct RenderDevice {
-    using Driver = Microsoft::WRL::ComPtr<ID3D11Device>;
+    using Driver = ComPtr<ID3D11Device>;
     Driver device;
-    Microsoft::WRL::ComPtr<ID3D11DeviceContext> context;
+    ComPtr<ID3D11DeviceContext> context;
     Renderer renderer;
     std::string adapter;
     bool software = false;
@@ -20,17 +21,33 @@ struct RenderDevice {
                                      device.ReleaseAndGetAddressOf(), nullptr,
                                      context.ReleaseAndGetAddressOf());
         };
+#ifdef __linux__
+        prepareGraphics(forceWARP);
+        if (FAILED(init(D3D_DRIVER_TYPE_HARDWARE)))
+            throw std::runtime_error("Vulkan device unavailable. Check your Vulkan driver and display.");
+#else
         if (forceWARP || FAILED(init(D3D_DRIVER_TYPE_HARDWARE))) {
             if (FAILED(init(D3D_DRIVER_TYPE_WARP)))
                 throw std::runtime_error("D3D11 unavailable");
             software = true;
         }
-        Microsoft::WRL::ComPtr<IDXGIDevice> gpu;
-        Microsoft::WRL::ComPtr<IDXGIAdapter> a;
+#endif
+        ComPtr<IDXGIDevice> gpu;
+        ComPtr<IDXGIAdapter> a;
         DXGI_ADAPTER_DESC description{};
         if (SUCCEEDED(device.As(&gpu)) && SUCCEEDED(gpu->GetAdapter(&a)) &&
-            SUCCEEDED(a->GetDesc(&description)))
+            SUCCEEDED(a->GetDesc(&description))) {
+#ifdef __linux__
+            adapter = adapterName(description.Description);
+            software = isSoftwareAdapter(adapter);
+#else
             adapter = utf8(description.Description);
+#endif
+        }
+#ifdef __linux__
+        if (forceWARP && !software)
+            throw std::runtime_error("Unable to verify the software Vulkan adapter");
+#endif
         renderer.init(device.Get(), context.Get());
     }
 };

@@ -1,13 +1,13 @@
 #pragma once
 #include <d3d11.h>
-#include <wrl/client.h>
+#include "engine/com_ptr.hpp"
 #include <cstdio>
 #include <cstring>
 #include <stdexcept>
 #include <string>
 
 namespace meridian::d3d {
-using Microsoft::WRL::ComPtr;
+using meridian::ComPtr;
 inline void check(HRESULT hr, const char* action) {
     if (SUCCEEDED(hr))
         return;

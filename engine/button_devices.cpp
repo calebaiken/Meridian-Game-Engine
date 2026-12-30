@@ -1,30 +1,13 @@
 #include "engine/button_devices.hpp"
 #include "engine/runtime.hpp"
+#ifdef _WIN32
 #include <windows.h>
 #include <Xinput.h>
+#endif
 #include <algorithm>
+#include <iterator>
 
 namespace meridian {
-namespace {
-struct Button {
-    unsigned code;
-    std::string_view token;
-};
-constexpr Button pad[] = {{XINPUT_GAMEPAD_A, "PadA"},
-                          {XINPUT_GAMEPAD_B, "PadB"},
-                          {XINPUT_GAMEPAD_X, "PadX"},
-                          {XINPUT_GAMEPAD_Y, "PadY"},
-                          {XINPUT_GAMEPAD_DPAD_UP, "PadUp"},
-                          {XINPUT_GAMEPAD_DPAD_DOWN, "PadDown"},
-                          {XINPUT_GAMEPAD_DPAD_LEFT, "PadLeft"},
-                          {XINPUT_GAMEPAD_DPAD_RIGHT, "PadRight"},
-                          {XINPUT_GAMEPAD_LEFT_SHOULDER, "PadLB"},
-                          {XINPUT_GAMEPAD_RIGHT_SHOULDER, "PadRB"},
-                          {XINPUT_GAMEPAD_START, "PadStart"},
-                          {XINPUT_GAMEPAD_BACK, "PadBack"}};
-static_assert(XUSER_MAX_COUNT == 4);
-} // namespace
-
 void ButtonDevices::configure(ActionInput& input, const std::vector<Action>& actions) {
     map_.configure(actions);
     usesPad_ = std::any_of(std::begin(pad), std::end(pad), [&](Button b) { return bound(b.token); });
@@ -34,35 +17,44 @@ void ButtonDevices::configure(ActionInput& input, const std::vector<Action>& act
 void ButtonDevices::reset(ActionInput& input) noexcept {
     map_.reset(input);
     sides_ = {};
-    slot_ = XUSER_MAX_COUNT;
+    slot_ = noPad;
+#ifndef _WIN32
+    controller_.reset();
+#endif
     disconnected_ = false;
     padHeld_ = ignoreUntilUp_ = 0;
 }
 
+bool ButtonDevices::routeKey(ActionInput& input, std::string_view token, bool down, bool repeat,
+                             int pair, bool right) {
+    if (!bound(token))
+        return false;
+    if (repeat)
+        return true;
+    if (pair < 0) {
+        map_.set(input, token, down);
+        return true;
+    }
+    // Modifier pairs, both Enter keys and keypad navigation each share
+    // a logical binding. Only the last physical key up releases it.
+    auto& held = sides_[std::size_t(pair)];
+    const unsigned side = right ? 2 : 1;
+    const auto next = uint8_t(down ? held | side : held & ~side);
+    if (bool(next) != bool(held))
+        map_.set(input, token, down);
+    held = next;
+    return true;
+}
+
+#ifdef _WIN32
 bool ButtonDevices::key(ActionInput& input, unsigned vk, uint32_t flags, bool down) {
     const bool extended = (flags & (1u << 24)) != 0;
     const bool repeat = down && (flags & (1u << 30));
     auto emit = [&](std::string_view token) {
-        if (!bound(token))
-            return false;
-        if (!repeat)
-            map_.set(input, token, down);
-        return true;
+        return routeKey(input, token, down, repeat, -1, false);
     };
-    // Modifier pairs, both Enter keys and keypad navigation each share
-    // a logical binding. Only the last physical key up releases it.
     auto pair = [&](int index, std::string_view token, bool right) {
-        if (!bound(token))
-            return false;
-        auto& held = sides_[index];
-        const unsigned side = right ? 2 : 1;
-        if (!repeat) {
-            const auto next = uint8_t(down ? held | side : held & ~side);
-            if (bool(next) != bool(held))
-                map_.set(input, token, down);
-            held = next;
-        }
-        return true;
+        return routeKey(input, token, down, repeat, index, right);
     };
     if ((vk >= 'A' && vk <= 'Z') || (vk >= '0' && vk <= '9')) {
         const char letter = char(vk);
@@ -109,24 +101,40 @@ bool ButtonDevices::readPad(unsigned slot, uint16_t& buttons) {
     buttons = state.Gamepad.wButtons;
     return true;
 }
+#endif
+
+void ButtonDevices::cancelPad(ActionInput& input) noexcept {
+    for (const auto& b : pad)
+        if (padHeld_ & b.code)
+            map_.cancel(input, b.token);
+    slot_ = noPad;
+    padHeld_ = ignoreUntilUp_ = 0;
+}
 
 void ButtonDevices::poll(ActionInput& input, uint64_t millis, PadReader reader) {
     if (!usesPad_ || (disconnected_ && millis - lastProbe_ < 1000))
         return;
     uint16_t buttons{};
+    const auto read = [&](unsigned slot) {
+        return reader ? reader(slot, buttons) : readPad(slot, buttons);
+    };
+#ifdef _WIN32
+    static_assert(noPad == XUSER_MAX_COUNT);
+    constexpr unsigned slots = noPad;
+#else
+    // SDL discovers all controllers in one read. An injected reader still
+    // exposes four test slots with identical behavior on either platform.
+    const unsigned slots = reader ? noPad : 1;
+#endif
     const auto previous = slot_;
-    if (slot_ != XUSER_MAX_COUNT && !reader(slot_, buttons)) {
+    if (slot_ != noPad && !read(slot_)) {
         // A still-held keyboard alternative survives a disconnect. The
         // next pad may already be present, so acquire it on this poll.
-        for (const auto& b : pad)
-            if (padHeld_ & b.code)
-                map_.cancel(input, b.token);
-        slot_ = XUSER_MAX_COUNT;
-        padHeld_ = ignoreUntilUp_ = 0;
+        cancelPad(input);
     }
-    if (slot_ == XUSER_MAX_COUNT) {
-        for (unsigned i = 0; i < XUSER_MAX_COUNT; ++i) {
-            if (i == previous || !reader(i, buttons))
+    if (slot_ == noPad) {
+        for (unsigned i = 0; i < slots; ++i) {
+            if ((slots > 1 && i == previous) || !read(i))
                 continue;
             slot_ = i;
             disconnected_ = false;

@@ -7,7 +7,9 @@
 #include "engine/files.hpp"
 #include "engine/fields.hpp"
 #include "engine/responses.hpp"
+#ifdef _WIN32
 #include <commdlg.h>
+#endif
 #include <algorithm>
 #include <numbers>
 #include <cmath>
@@ -15,11 +17,6 @@
 namespace meridian {
 namespace I = ImGui;
 namespace {
-constexpr wchar_t scenes[] = L"Meridian scene\0*.meridian;*.json\0\0";
-constexpr wchar_t inputs[] =
-    L"Models, sprites and audio\0*.glb;*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac;*.m4a\0\0";
-constexpr wchar_t sounds[] = L"Audio files\0*.wav;*.mp3;*.flac;*.m4a\0\0";
-constexpr wchar_t movies[] = L"MPEG-4 movie\0*.mp4\0\0";
 constexpr size_t objectLimit = 100000;
 constexpr const char* objectLimitMessage = "Scene limit reached (100,000 objects).";
 constexpr const char* lightLimit = "This edit would enable more than 128 lights. Hide another light first.";
@@ -35,19 +32,43 @@ DisplayScale DisplayScale::fit(unsigned dpi, int w, int h) {
     const float room = std::min(float(w) / minWidth, float(h) / minHeight);
     return {std::min(native, std::max(.5f, room))};
 }
-std::string Studio::choose(bool write, const wchar_t* types, const wchar_t* ext) {
+#ifdef _WIN32
+std::string desktop::chooseFile(NativeWindow owner, bool write, FileFilter filter) {
+    // OPENFILENAME consumes pairs of UTF-16 strings ending in a double NUL.
+    auto types = wide(filter.label) + L'\0' + wide(filter.patterns) + L'\0';
+    auto ext = filter.extension ? wide(filter.extension) : std::wstring();
     wchar_t file[32768]{};
     OPENFILENAMEW d{sizeof(d)};
-    d.hwndOwner = window;
-    d.lpstrFilter = types;
+    d.hwndOwner = owner;
+    d.lpstrFilter = types.c_str();
     d.lpstrFile = file;
     d.nMaxFile = 32768;
-    d.lpstrDefExt = ext;
+    d.lpstrDefExt = ext.empty() ? nullptr : ext.c_str();
     d.Flags = OFN_EXPLORER | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR |
               (write ? OFN_OVERWRITEPROMPT : OFN_FILEMUSTEXIST);
     if (write ? GetSaveFileNameW(&d) : GetOpenFileNameW(&d))
         return utf8(file);
+    if (CommDlgExtendedError())
+        throw std::runtime_error("The file dialog could not complete this selection.");
     return {};
+}
+desktop::Decision desktop::confirm(NativeWindow owner, const char* question, const char*, bool allowDiscard) {
+    const int answer = MessageBoxW(owner, wide(question).c_str(), L"Meridian",
+                                   (allowDiscard ? MB_YESNOCANCEL : MB_YESNO) | MB_ICONQUESTION);
+    if (!answer)
+        throw std::runtime_error("Cannot open the confirmation dialog.");
+    if (answer == IDYES)
+        return Decision::Accept;
+    return answer == IDNO && allowDiscard ? Decision::Discard : Decision::Cancel;
+}
+#endif
+std::string Studio::choose(bool write, desktop::FileFilter filter) {
+    try {
+        return desktop::chooseFile(window, write, filter);
+    } catch (const std::exception& e) {
+        alert(e.what());
+        return {};
+    }
 }
 void Studio::alert(const std::string& e) {
     error = e;
@@ -55,29 +76,34 @@ void Studio::alert(const std::string& e) {
 }
 bool Studio::mayClose() {
     // Minimized windows suspend frames. Collect a completed job on a taskbar close too.
-    if (packaging() && window && IsIconic(window))
+    if (packaging() && window && desktop::minimized(window))
         pollProject();
     if (packaging())
         return false;
-    if (actionEdit.active && actionEdit.rows != scene.actions &&
-        MessageBoxW(window, L"Discard changes to the open input actions draft?", L"Meridian",
-                    MB_YESNO | MB_ICONQUESTION) != IDYES)
+    using desktop::Decision;
+    try {
+        if (actionEdit.active && actionEdit.rows != scene.actions &&
+            desktop::confirm(window, "Discard changes to the open input actions draft?", "Discard") !=
+                Decision::Accept)
+            return false;
+        if (spriteEdit.entity &&
+            desktop::confirm(window, "Discard the open sprite sheet draft?", "Discard") != Decision::Accept)
+            return false;
+        if (writer &&
+            desktop::confirm(window, "Cancel the active render?", "Stop rendering") != Decision::Accept)
+            return false;
+        if (!dirty)
+            return true;
+        const auto answer = desktop::confirm(window, "Save changes to the current scene?", "Save", true);
+        if (answer == Decision::Accept) {
+            save(false);
+            return !dirty;
+        }
+        return answer == Decision::Discard;
+    } catch (const std::exception& e) {
+        alert(e.what());
         return false;
-    if (spriteEdit.entity && MessageBoxW(window, L"Discard the open sprite sheet draft?", L"Meridian",
-                                         MB_YESNO | MB_ICONQUESTION) != IDYES)
-        return false;
-    if (writer &&
-        MessageBoxW(window, L"Cancel the active render?", L"Meridian", MB_YESNO | MB_ICONQUESTION) != IDYES)
-        return false;
-    if (!dirty)
-        return true;
-    int r = MessageBoxW(window, L"Save changes to the current scene?", L"Meridian",
-                        MB_YESNOCANCEL | MB_ICONQUESTION);
-    if (r == IDYES) {
-        save(false);
-        return !dirty;
     }
-    return r == IDNO;
 }
 void Studio::pushSnapshot(std::deque<Snapshot>& stack, Scene&& before) {
     // Charge by logical payload including dynamic tracks and imported paths.
@@ -249,7 +275,7 @@ void Studio::open(const std::string& file) {
 }
 void Studio::save(bool copy) {
     try {
-        auto out = path.empty() || copy ? choose(true, scenes, L"meridian") : path;
+        auto out = path.empty() || copy ? choose(true, controls::sceneFilter) : path;
         if (out.empty())
             return;
         if (liveEdit)
@@ -563,13 +589,12 @@ void Studio::import(const std::string& file) {
     }
     try {
         auto src = localFile(file);
-        auto ext = src.extension().wstring();
-        std::transform(ext.begin(), ext.end(), ext.begin(), ::towlower);
-        if (ext == L".meridian" || ext == L".json") {
+        const auto ext = [&](std::string_view suffix) { return hasExtension(src, suffix); };
+        if (ext(".meridian") || ext(".json")) {
             open(file);
             return;
         }
-        if (ext == L".wav" || ext == L".mp3" || ext == L".flac" || ext == L".m4a") {
+        if (ext(".wav") || ext(".mp3") || ext(".flac") || ext(".m4a")) {
             auto length = audio().duration(file);
             if (length <= 0 || length > 86400)
                 throw std::runtime_error("Unsupported audio duration");
@@ -585,11 +610,11 @@ void Studio::import(const std::string& file) {
         if (scene.entities.size() >= objectLimit)
             return alert(objectLimitMessage);
         Entity e;
-        e.name = utf8(src.stem().wstring());
+        e.name = utf8(src.stem().native());
         e.path = file;
         e.color = {1, 1, 1};
         ModelImportInfo report;
-        if (ext == L".glb") {
+        if (ext(".glb")) {
             auto m = loadModel(file, &report);
             cacheImportedModel(file, m);
             e.size = m.size;
@@ -597,7 +622,7 @@ void Studio::import(const std::string& file) {
             e.roughness = 1;
             e.metallic = 0;
             e.shape = Shape::Model;
-        } else if (ext == L".png" || ext == L".jpeg" || ext == L".jpg" || ext == L".bmp") {
+        } else if (ext(".png") || ext(".jpeg") || ext(".jpg") || ext(".bmp")) {
             auto im = loadImage(file);
             e.size = {2.f * im.width / im.height, 2, .05f};
             e.shape = Shape::Sprite;
@@ -855,7 +880,7 @@ void Studio::exportPNG() {
     repaint = true;
     try {
         const auto target = localFile(dest);
-        if (_wcsicmp(target.extension().c_str(), L".png"))
+        if (!hasExtension(target, ".png"))
             throw std::runtime_error("Choose a .png filename for still frames.");
         if (stillWidth < 1 || stillHeight < 1 || stillWidth > 8192 || stillHeight > 8192 ||
             uint64_t(stillWidth) * stillHeight > 16777216)
@@ -937,11 +962,11 @@ void Studio::actions() {
         if (pressed(ImGuiKey_N))
             showNew = true;
         if (pressed(ImGuiKey_O))
-            open(choose(false, scenes));
+            open(choose(false, controls::sceneFilter));
         if (pressed(ImGuiKey_S))
             save(io.KeyShift);
         if (pressed(ImGuiKey_I))
-            import(choose(false, inputs));
+            import(choose(false, controls::assetFilter));
         if (pressed(ImGuiKey_Z))
             undo(io.KeyShift);
         if (pressed(ImGuiKey_Y))

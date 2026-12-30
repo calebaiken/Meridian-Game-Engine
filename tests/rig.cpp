@@ -2,6 +2,7 @@
 #include "engine/runtime.hpp"
 #include <array>
 #include <bit>
+#include <string_view>
 using namespace rigchecks;
 using namespace meridian;
 #ifdef MERIDIAN_RIG_INTERVAL_PROBE
@@ -170,6 +171,7 @@ void checkPlaybackClock(Temp& tmp) {
     const float end = .1f, before = std::nextafter(end, 0.f);
     b.track(label, 0, "translation", {0, before, end}, {0, 0, 0, 1, 0, 0, 2, 0, 0}, "STEP");
     auto path = tmp.write(b);
+    expect(utf8(localFile(path).filename().native()).starts_with("\u03b2"), "Non-ASCII GLB filename lost");
     auto model = loadModel(path);
     expect(animationClips(path).at(0).name == label && animationClips(model)[0].name == label,
            "Escaped clip name differs from authored label");

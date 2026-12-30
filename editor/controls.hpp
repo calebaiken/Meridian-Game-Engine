@@ -23,11 +23,12 @@ inline const char* objectKind(const Entity& e) {
 }
 constexpr const char* bodyNames[] = {"None", "Static", "Dynamic", "Kinematic"};
 constexpr const char* colliders[] = {"Box", "Sphere"};
-constexpr wchar_t sceneFilter[] = L"Meridian scene\0*.meridian;*.json\0\0";
-constexpr wchar_t assetFilter[] =
-    L"Models, sprites and audio\0*.glb;*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac;*.m4a\0\0";
-constexpr wchar_t audioFilter[] = L"Audio exports\0*.wav;*.mp3;*.flac;*.m4a\0\0";
-constexpr wchar_t movieFilter[] = L"MPEG-4 movie\0*.mp4\0\0";
+constexpr desktop::FileFilter sceneFilter{"Meridian scene", "*.meridian;*.json", "meridian"};
+constexpr desktop::FileFilter assetFilter{"Models, sprites and audio",
+                                          "*.glb;*.png;*.jpg;*.jpeg;*.bmp;*.wav;*.mp3;*.flac;*.m4a"};
+constexpr desktop::FileFilter audioFilter{"Audio files", "*.wav;*.mp3;*.flac;*.m4a"};
+constexpr desktop::FileFilter movieFilter{"MPEG-4 movie", "*.mp4", "mp4"};
+constexpr desktop::FileFilter stillFilter{"PNG image", "*.png", "png"};
 constexpr auto bg = 0x121115, panel = 0x1e1b23, raised = 0x29242d, field = 0x151319, muted = 0xbeb3b4,
                gold = 0xe0ba76, rose = 0xe19bad, cream = 0xf3eee6, edge = 0x3c3541, success = 0x83bea0;
 inline ImVec4 color(int c, float alpha = 1) {
@@ -95,8 +96,9 @@ inline std::string renderSummary(const RenderStats& stats, int hz, bool compact)
     std::snprintf(text, sizeof(text),
                   compact ? "%u visible  /  %u %s  /  %llu %s  /  %d × %d  /  %d Hz"
                           : "%u visible    /    %u %s    /    %llu %s    /    %d × %d    /    %d Hz physics",
-                  stats.visible, stats.draws, stats.draws == 1 ? "draw" : "draws", stats.triangles,
-                  stats.triangles == 1 ? "tri" : "tris", stats.width, stats.height, hz);
+                  stats.visible, stats.draws, stats.draws == 1 ? "draw" : "draws",
+                  static_cast<unsigned long long>(stats.triangles), stats.triangles == 1 ? "tri" : "tris",
+                  stats.width, stats.height, hz);
     return text;
 }
 inline void lightStats(const RenderStats& stats) {

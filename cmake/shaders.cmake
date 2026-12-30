@@ -23,3 +23,17 @@ add_custom_command(
 
 target_sources(meridian PRIVATE "${shader_header}")
 target_include_directories(meridian PRIVATE "${shader_output}")
+
+set(studio_header "${shader_output}/meridian/studio_shaders.hpp")
+add_custom_command(
+  OUTPUT "${studio_header}"
+  COMMAND "${CMAKE_COMMAND}" -E make_directory "${shader_output}/meridian"
+  COMMAND meridian-shader-build "${shader_dir}/studio.hlsl" "${studio_header}"
+          "$<IF:$<CONFIG:Debug>,debug,release>"
+  WORKING_DIRECTORY "${shader_dir}"
+  DEPENDS meridian-shader-build "${CMAKE_CURRENT_LIST_FILE}" "${shader_dir}/studio.hlsl"
+  COMMENT "Compiling Meridian editor shaders"
+  VERBATIM)
+target_sources(studio_ui PRIVATE "${studio_header}")
+target_include_directories(studio_ui PRIVATE "${shader_output}")
+add_custom_target(meridian-shaders DEPENDS "${shader_header}" "${studio_header}")

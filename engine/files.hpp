@@ -1,4 +1,8 @@
 #pragma once
+#include <string_view>
+#if defined(__linux__)
+#include "engine/linux/files.hpp"
+#else
 #include <windows.h>
 #include <filesystem>
 #include <fstream>
@@ -29,10 +33,19 @@ inline std::wstring wide(const std::string& s) {
     MultiByteToWideChar(CP_UTF8, 0, s.data(), int(s.size()), r.data(), n);
     return r;
 }
-inline fs::path localFile(const std::string& name) {
+inline fs::path nativePath(const std::string& name) {
     if (name.empty() || name.find('\0') != name.npos)
         throw std::runtime_error("Invalid path");
-    auto p = fs::absolute(wide(name)).lexically_normal();
+    return fs::path(wide(name));
+}
+inline std::string genericPath(const fs::path& path) {
+    return utf8(path.generic_wstring());
+}
+inline bool samePath(const fs::path& a, const fs::path& b) {
+    return _wcsicmp(a.c_str(), b.c_str()) == 0;
+}
+inline fs::path localFile(const std::string& name) {
+    auto p = fs::absolute(nativePath(name)).lexically_normal();
     if (p.root_name().wstring().size() != 2 || p.native().find(L':', 2) != std::wstring::npos)
         throw std::runtime_error("Use a local drive path");
     return p;
@@ -68,5 +81,23 @@ inline void publish(const fs::path& dest, const void* data, size_t size, bool re
         DeleteFileW(tmp.c_str());
         throw std::runtime_error("Unable to publish output. Check the destination and available space.");
     }
+}
+} // namespace meridian
+#endif
+
+namespace meridian {
+// File format suffixes are ASCII regardless of the filesystem's case rules.
+inline bool hasExtension(const fs::path& path, std::string_view extension) {
+    const auto suffix = path.extension();
+    const auto& actual = suffix.native();
+    if (extension.size() < 2 || extension.front() != '.' || extension.size() != actual.size())
+        return false;
+    const auto lower = [](unsigned c) { return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c; };
+    for (std::size_t i = 0; i < actual.size(); ++i) {
+        const auto expected = static_cast<unsigned char>(extension[i]);
+        if (!expected || expected >= 0x80 || lower(static_cast<unsigned>(actual[i])) != lower(expected))
+            return false;
+    }
+    return true;
 }
 } // namespace meridian

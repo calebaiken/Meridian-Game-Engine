@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <numeric>
 namespace meridian {
 using namespace controls;
@@ -26,10 +27,10 @@ bool Studio::protectedOutput(const std::string& file) const {
     if (path.empty())
         return false;
     const auto source = localFile(path), target = localFile(file);
-    if (!_wcsicmp(source.c_str(), target.c_str()))
+    if (samePath(source, target))
         return true;
     // A fresh output has no file identity. Access errors must still stop the write.
-    if (!fs::exists(target) || !fs::exists(source))
+    if (!fs::exists(fs::symlink_status(target)) || !fs::exists(fs::symlink_status(source)))
         return false;
     std::error_code ec;
     const bool alias = fs::equivalent(target, source, ec);
@@ -44,7 +45,7 @@ bool Studio::startMovie(const std::string& file) {
         actionEdit.active || spriteEdit.entity)
         return false;
     try {
-        if (_wcsicmp(localFile(file).extension().c_str(), L".mp4"))
+        if (!hasExtension(localFile(file), ".mp4"))
             throw std::runtime_error("Please use .mp4 for movies.");
         validate(scene);
         if (protectedOutput(file))
@@ -694,7 +695,7 @@ void Studio::modals() {
         I::SameLine();
         I::BeginDisabled(!allowed);
         if (button("Choose destination…", -1, 2) && !cancel) {
-            auto file = choose(true, L"PNG image\0*.png\0\0", L"png");
+            auto file = choose(true, stillFilter);
             if (!file.empty()) {
                 pendingPNG = file;
                 shot.pending = false;
@@ -815,7 +816,7 @@ void Studio::modals() {
             close();
         I::SameLine();
         if (button("Choose destination…", -1, 2) && !cancel) {
-            auto file = choose(true, movieFilter, L"mp4");
+            auto file = choose(true, movieFilter);
             if (!file.empty()) {
                 close();
                 startMovie(file);

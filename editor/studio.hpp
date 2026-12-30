@@ -10,10 +10,10 @@
 #include "engine/media.hpp"
 #include "engine/package.hpp"
 #include "editor/actions.hpp"
+#include "editor/platform.hpp"
 #include "imgui.h"
-#include <windows.h>
 #include <d3d11.h>
-#include <wrl/client.h>
+#include "engine/com_ptr.hpp"
 #include <array>
 #include <deque>
 #include <memory>
@@ -41,15 +41,39 @@ class Studio {
     friend struct StudioChecks;
 
   public:
-    void init(HWND, ID3D11Device*, ID3D11DeviceContext*);
+    void init(NativeWindow, ID3D11Device*, ID3D11DeviceContext*);
     void frame(double dt);
     void open(const std::string&);
     void import(const std::string&);
+    const std::string& snapshotError() const noexcept {
+        return error.empty() ? viewportError : error;
+    }
     bool mayClose();
     bool simulationKey(unsigned virtualKey, uint32_t flags, bool down);
     void suspendSimulation() noexcept;
     void devicesChanged() noexcept { devices.devicesChanged(); }
+#ifndef _WIN32
+    void deviceEvent(const SDL_Event& event) noexcept {
+        if (simulating)
+            devices.deviceEvent(runtime.input, event);
+    }
+#endif
     bool packaging() const noexcept { return project.job.valid(); }
+    // A negative timeout sleeps until input. The first frame at the hover
+    // threshold measures the tooltip, so wake once more to paint its contents.
+    int idleWaitMs(ImGuiID hoverId, float hoverTime) const noexcept {
+        const int worker = packaging() ? 100 : -1;
+        if (!hoverId) {
+            // ImGui shares its delay across short gaps. Let that timer clear
+            // before sleeping, or a different row after a long idle opens instantly.
+            return hoverTime > 0 ? 100 : worker;
+        }
+        const float remaining = ImGui::GetStyle().HoverDelayNormal - hoverTime;
+        if (remaining <= 0)
+            return remaining > -ImGui::GetIO().DeltaTime ? 1 : worker;
+        const int delay = int(1000 * remaining) + 1;
+        return worker < 0 || delay < worker ? delay : worker;
+    }
     bool busy() const {
         return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty() ||
                shot.pending || lightingShot.pending || spriteEdit.playing;
@@ -57,7 +81,7 @@ class Studio {
     void alert(const std::string&);
 
   private:
-    HWND window{};
+    NativeWindow window{};
     ImFont *ui = nullptr, *serif = nullptr, *bold = nullptr, *symbols = nullptr;
     Renderer renderer;
     struct RigLabel {
@@ -127,7 +151,7 @@ class Studio {
         bool operator==(const ShotSampling&) const = default;
     };
     struct ShotPreview {
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
+        ComPtr<ID3D11ShaderResourceView> texture;
         int width = 0, height = 0;
         uint64_t revision = 0;
         ShotSampling sampling;
@@ -143,7 +167,7 @@ class Studio {
         bool create = false, playing = false, reveal = false, confirmDelete = false;
         double start = 0;
         std::unique_ptr<SpriteTimeline> timeline;
-        Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> texture;
+        ComPtr<ID3D11ShaderResourceView> texture;
         int width = 0, height = 0;
         std::string error, imageError;
     } spriteEdit;
@@ -154,7 +178,7 @@ class Studio {
         bool open = false;
     } unusedClips;
     bool showSprite = false;
-    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> spriteAtlas;
+    ComPtr<ID3D11ShaderResourceView> spriteAtlas;
     SpriteLibrary spriteLibrary;
     uint64_t spriteRevision = 0;
     bool viewMoved = false, wasDirty = false;
@@ -311,6 +335,6 @@ class Studio {
     void modals();
     void actions();
     void changed(bool live);
-    std::string choose(bool save, const wchar_t* filter, const wchar_t* ext = nullptr);
+    std::string choose(bool save, desktop::FileFilter filter);
 };
 } // namespace meridian

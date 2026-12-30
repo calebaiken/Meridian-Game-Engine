@@ -21,7 +21,7 @@ bool Studio::simulationBound(std::string_view token) const noexcept {
 }
 
 bool Studio::simulationKey(unsigned key, uint32_t flags, bool down) {
-    if (!simulating || (window && GetFocus() != window))
+    if (!simulating || (window && !desktop::focused(window)))
         return false;
     if (showHelp || actionEdit.active || showActions || showProject || project.active || editingControl()) {
         devices.reset(runtime.input);
@@ -49,12 +49,13 @@ void Studio::togglePause() {
 void Studio::sampleDevices() {
     if (!simulating)
         return;
-    if (showHelp || editingControl() || ImGui::GetIO().AppFocusLost || (window && GetFocus() != window)) {
+    if (showHelp || editingControl() || ImGui::GetIO().AppFocusLost ||
+        (window && !desktop::focused(window))) {
         suspendSimulation();
         return;
     }
     if (window && devices.usesPad())
-        devices.poll(runtime.input, GetTickCount64());
+        devices.poll(runtime.input, desktop::milliseconds());
 }
 
 void Studio::singleStep() {

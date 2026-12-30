@@ -10,6 +10,8 @@ Meridian Team.*.tmp
 Pip's Playhouse/
 Meridian Studio.cmd
 Meridian-*-win64.zip
+Meridian-*-linux-x86_64.tar.gz
+Meridian-*-linux-x86_64.tar.gz.sha256
 *.part
 *.pdb
 *.ilk

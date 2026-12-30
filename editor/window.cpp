@@ -2,6 +2,7 @@
 #include "engine/files.hpp"
 #include "imgui_impl_dx11.h"
 #include "imgui_impl_win32.h"
+#include "imgui_internal.h"
 #include <d3d11.h>
 #include <dwmapi.h>
 #include <shellapi.h>
@@ -328,10 +329,11 @@ int run(HINSTANCE module, int show) {
             }
             if (quit)
                 break;
+            const auto& ui = *ImGui::GetCurrentContext();
             if (minimized || (capture.empty() && settle == 0 && !studio.busy() &&
-                              !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive())) {
-                // Poll the file worker at 10 Hz without continuously redrawing the viewport.
-                DWORD wait = !minimized && studio.packaging() ? 100 : INFINITE;
+                              !ui.IO.WantTextInput && !ImGui::IsAnyItemActive() && ui.InputEventsQueue.empty())) {
+                const int ms = minimized ? -1 : studio.idleWaitMs(ui.HoverItemDelayId, ui.HoverItemDelayTimer);
+                const DWORD wait = ms < 0 ? INFINITE : DWORD(ms);
                 if (MsgWaitForMultipleObjectsEx(0, nullptr, wait, QS_ALLINPUT, MWMO_INPUTAVAILABLE) ==
                     WAIT_TIMEOUT)
                     settle = 1;

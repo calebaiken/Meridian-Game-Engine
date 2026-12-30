@@ -1,5 +1,7 @@
 # Meridian command line
 
+Linux uses `./meridian-cli` beside `./Meridian`. The [Linux build](linux.md) uses the same scene files, commands and JSON output. On Linux, use UTF-8 names and forward slashes. Rendering requires a Vulkan driver and a display or Xvfb. `--warp` requests Mesa Lavapipe. The render report identifies the adapter, graphics backend and software flag.
+
 `bin\meridian-cli.exe` launches the adjacent `Meridian.exe` in headless mode with inherited console streams. Keep both files together. The command line uses the editor's native scene parser, validation and physics. It runs locally without a display, network service, language runtime or AI account. A script or agent can call it as a subprocess and parse its output.
 
 | Command | Output |

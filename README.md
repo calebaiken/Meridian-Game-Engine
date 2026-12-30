@@ -1,8 +1,10 @@
 # Meridian Game Engine
 
-A small native Windows x64 game engine and desktop scene editor. The editor opens on an empty grid. The engine library, editor and automation executable share the same C++20 scene and physics code. This is an early development build.
+A compact C++20 game engine and scene editor for Windows x64 and [Linux x86-64](docs/linux.md). The editor opens on an empty grid. The engine library, editor and automation executable share the same C++20 scene and physics code. This is an early development build.
 
 ## Launch
+
+On Linux, follow the [Ubuntu runtime and build instructions](docs/linux.md). The Linux port is in validation. The Windows instructions follow.
 
 Run the [build and test](#build-and-test) command once on a new checkout, then open `bin/Meridian.exe`. For a portable copy, take the contents of `bin` including licenses. Keep `MeridianPlayer.exe` beside the editor for portable project export. Use `meridian-cli.exe` to control the engine from another program. No installer, account, network service, browser, Node.js or separate engine runtime is needed. Windows supplies Direct3D 11, imaging and Media Foundation codecs. Editor preferences use the Crimson Archive dark palette and local Segoe UI and Georgia fonts.
 
@@ -29,7 +31,9 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-[Version 0.10.0](docs/release-0.10.0.md) plays [GLB base color animation](docs/color-animation.md). The inspector shows the number of color tracks on the selected clip and explains how to restore them when a shared material takes precedence. Color-only clips reuse the existing GPU mesh.
+Version 0.11.0 adds [automatic curve detail](docs/curve-detail.md). Select a sphere or cylinder and choose **Surface → Detail → Automatic**. Set a screen-space tolerance in pixels. The editor shows the chosen segment count and flags cases where 128 segments cannot meet the bound. Switch back to **Fixed** to recover the original count.
+
+[Version 0.10.0](docs/release-0.10.0.md) added [GLB base color animation](docs/color-animation.md). The inspector shows the number of color tracks on the selected clip and explains how to restore them when a shared material takes precedence. Color-only clips reuse the existing GPU mesh.
 
 [Version 0.9.0](docs/release-0.9.0.md) added [box face editing](docs/modeling.md). Choose a local face in the inspector or pick one in the 3D viewport, preview the shape and apply it as a single undoable edit. Primitive physics colliders keep their original dimensions.
 

@@ -1,0 +1,54 @@
+name: Native Linux
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ubuntu:
+    name: Build and verify Meridian on Ubuntu x86-64
+    if: github.event.repository.private && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CC: clang
+      CXX: clang++
+      DEBIAN_FRONTEND: noninteractive
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install the native build and test dependencies
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get install -y -qq --no-install-recommends \
+            clang cmake ninja-build pkg-config libsdl2-dev libpng-dev libjpeg-dev \
+            libavcodec-dev libavformat-dev libavutil-dev libswresample-dev ffmpeg \
+            mesa-vulkan-drivers libvulkan1 xauth xvfb xdotool imagemagick \
+            fonts-dejavu-core fonts-liberation2 python3-pil zenity libglib2.0-bin
+          /usr/bin/python3 tools/prepare-linux.py build-linux/sdk
+      - name: Compile the native editor, player, CLI and tests
+        run: |
+          cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+          cmake --build build-linux --parallel 2 -- -k 12
+      - name: Exercise the extracted editor and packaged player
+        run: bash tools/test-linux.sh build-linux
+      - name: Save the verified download
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Meridian-linux-x86_64
+          path: build-linux/release/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+      - name: Save test results and captures
+        if: always() && hashFiles('build-linux/results/files.txt') != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-verification
+          path: build-linux/results/
+          retention-days: 1
+          if-no-files-found: error

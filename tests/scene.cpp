@@ -1,6 +1,8 @@
 #include "engine/scene.hpp"
 #include "engine/assets.hpp"
 #include "engine/files.hpp"
+#include <chrono>
+#include <fstream>
 #include <iostream>
 #include <cmath>
 #include <limits>
@@ -167,11 +169,17 @@ int main() {
         setKey(s, 2, b, true);
         expect(sampleCamera(s, 1.999f).position.x == s.camera.position.x, "Cut before");
         expect(sampleCamera(s, 2).position.x == b.position.x && s.keys.size() == 2, "Cut at");
-        auto folder = fs::current_path() / (L"meridian-test-" + std::to_wstring(GetCurrentProcessId()));
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto folder = fs::current_path() / ("meridian-test-" + std::to_string(stamp));
         expect(fs::create_directory(folder), "Test directory");
-        const auto asset = folder / L"trial Δ.glb", scene = folder / L"δοκιμή.meridian";
+        const auto assets = folder / nativePath("素材");
+        expect(fs::create_directory(assets), "Asset directory");
+        const auto asset = assets / nativePath("trial Δ.glb"), scene = folder / nativePath("δοκιμή.meridian");
+        expect(hasExtension(asset, ".GlB") && !hasExtension(scene, ".glb") &&
+                   !hasExtension(nativePath("suffix.glb.bak"), ".glb"),
+               "Case-insensitive format suffix");
         glb(asset);
-        auto model = loadModel(utf8(asset.wstring()));
+        auto model = loadModel(utf8(asset.native()));
         expect(model.meshes.size() == 1 && model.meshes[0].indices.size() == 3 && model.size.x == 4 &&
                    model.size.y == 2,
                "GLB size");
@@ -179,14 +187,17 @@ int main() {
         Entity e;
         e.id = 1;
         e.shape = Shape::Model;
-        e.path = utf8(asset.wstring());
+        e.path = utf8(asset.native());
         setTransformKey(e, 0);
         s.entities.push_back(e);
-        saveScene(s, utf8(scene.wstring()));
-        auto copy = loadScene(utf8(scene.wstring()));
+        const auto filename = utf8(scene.native());
+        saveScene(s, filename);
+        auto copy = loadScene(filename);
         expect(serializeScene(s) == serializeScene(copy), "UTF8 round trip and paths");
-        const auto filename = utf8(scene.wstring());
+        expect(referencesAsset(copy, e.path) && !referencesAsset(copy, filename), "Asset path identity");
         const auto before = readBytes(filename, maxSceneBytes);
+        expect(std::string(before.begin(), before.end()).find("素材/trial Δ.glb") != std::string::npos,
+               "Portable relative path in scene document");
         bool refused = false;
         try {
             saveScene(s, filename, true, before.size() - 1);
@@ -228,6 +239,7 @@ int main() {
                "Maximum entity scene must reload with keys and overrides");
         std::cout << "100,000-object scene saved and loaded in " << bytes << " bytes.\n";
         fs::remove(asset);
+        fs::remove(assets);
         fs::remove(scene);
         fs::remove(folder);
         std::cout << "Scene round trips, transform tracks, invalid input, cuts, interpolation, asset paths "

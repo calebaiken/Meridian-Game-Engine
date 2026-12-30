@@ -48,33 +48,14 @@ Builder fixture() {
 std::string write(rigchecks::Temp& files, Builder b, Edits edits) {
     if (!edits.size())
         return files.write(std::move(b));
-    b.doc["buffers"] = Json::array({{{"byteLength", b.data.size()}}});
-    auto text = b.doc.dump();
+    auto text = b.document();
     for (const auto& [from, to] : edits) {
         const auto at = text.find(from);
         if (at == std::string::npos)
             throw std::runtime_error("Missing fixture token " + from);
         text.replace(at, from.size(), to);
     }
-    while (text.size() % 4)
-        text.push_back(' ');
-    std::string glb;
-    auto word = [&](uint32_t x) {
-        for (int i = 0; i < 4; ++i)
-            glb.push_back(char((x >> (i * 8)) & 255));
-    };
-    word(0x46546c67);
-    word(2);
-    word(uint32_t(28 + text.size() + b.data.size()));
-    word(uint32_t(text.size()));
-    word(0x4e4f534a);
-    glb += text;
-    word(uint32_t(b.data.size()));
-    word(0x004e4942);
-    glb.append(reinterpret_cast<const char*>(b.data.data()), b.data.size());
-    const auto path = files.folder / (std::to_wstring(++files.version) + L".glb");
-    publish(path, glb.data(), glb.size());
-    return utf8(path.wstring());
+    return files.publishGLB(b.binary(std::move(text)));
 }
 
 void failed(const std::string& name, const std::string& detail) {

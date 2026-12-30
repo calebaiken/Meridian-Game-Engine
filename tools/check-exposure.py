@@ -22,7 +22,7 @@ def require(outcome, message):
 
 def run(*args):
     result = subprocess.run(args, stdin=subprocess.DEVNULL, capture_output=True,
-                            creationflags=subprocess.CREATE_NO_WINDOW, timeout=90)
+                            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), timeout=90)
     if result.returncode:
         raise RuntimeError(result.stderr.decode("utf-8", errors="replace"))
     return result.stdout
@@ -60,7 +60,7 @@ def fixture(folder):
 def packet_clocks(path):
     data = json.loads(run("ffprobe", "-v", "error", "-show_entries",
                           "stream=index,codec_name,time_base,sample_rate,channels,width,height:"
-                          "packet=stream_index,pts,duration", "-of", "json", path))
+                          "packet=stream_index,pts,duration:packet_side_data=side_data_type,skip_samples", "-of", "json", path))
     streams = {s["codec_name"]: s for s in data["streams"]}
     require(len(data["streams"]) == 2 and set(streams) == {"aac", "h264"}, "Wrong streams")
     audio, video = streams["aac"], streams["h264"]
@@ -76,7 +76,13 @@ def packet_clocks(path):
     require(len(v) == RATE and len(a) >= HZ // 1024, "Wrong packet count")
     require(all(abs(t - Fraction(i, RATE)) <= Fraction(1, 10_000)
                 for i, (t, _) in enumerate(v)), "Video timeline drift")
-    require(all(abs(t - Fraction(i * 1024, HZ)) <= Fraction(1, 10_000)
+    # FFmpeg stores AAC encoder delay as negative priming packets and explicit
+    # skip_samples. Only discount padding the demuxer actually declares.
+    first = next(p for p in data["packets"] if p["stream_index"] == audio["index"])
+    delay = sum(int(x.get("skip_samples", 0)) for x in first.get("side_data_list", [])
+                if x.get("side_data_type") == "Skip Samples")
+    require(0 <= delay <= 2048 and delay % 1024 == 0, "Unexpected AAC priming")
+    require(all(abs(t - Fraction(i * 1024 - delay, HZ)) <= Fraction(1, 10_000)
                 for i, (t, _) in enumerate(a)), "Audio timeline drift")
     return v, a
 
@@ -146,7 +152,7 @@ def check(cli, folder):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("cli", type=Path, help="Path to built meridian-cli.exe")
+    parser.add_argument("cli", type=Path, help="Path to the built meridian-cli executable")
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="meridian-audio-") as tmp:
         check(args.cli.resolve(strict=True), Path(tmp))

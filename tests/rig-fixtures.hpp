@@ -9,6 +9,7 @@
 #include <iostream>
 #include <limits>
 #include <span>
+#include <utility>
 
 namespace rigchecks {
 using namespace meridian;
@@ -121,29 +122,41 @@ struct Builder {
         samplers.push_back({{"input", input}, {"output", output}, {"interpolation", mode}});
         return append;
     }
-    void save(const fs::path& file) {
+    std::string document() {
         doc["buffers"] = Json::array({{{"byteLength", data.size()}}});
-        std::string json = doc.dump();
+        return doc.dump();
+    }
+    // Raw importer cases need to preserve the exact JSON spelling, including
+    // intentionally duplicated keys. Only frame and pad the supplied bytes.
+    std::vector<uint8_t> binary(std::string json) const {
         while (json.size() % 4)
             json.push_back(' ');
-        uint32_t h[] = {0x46546c67, 2, uint32_t(28 + json.size() + data.size()), uint32_t(json.size()),
-                        0x4e4f534a};
-        uint32_t b[] = {uint32_t(data.size()), 0x004e4942};
         std::vector<uint8_t> bytes;
-        auto append = [&](const void* ptr, size_t n) {
-            auto p = static_cast<const uint8_t*>(ptr);
-            bytes.insert(bytes.end(), p, p + n);
+        bytes.reserve(28 + json.size() + data.size());
+        auto word = [&](uint32_t value) {
+            for (int i = 0; i < 4; ++i)
+                bytes.push_back(uint8_t(value >> (8 * i)));
         };
-        append(h, sizeof(h));
-        append(json.data(), json.size());
-        append(b, sizeof(b));
-        append(data.data(), data.size());
+        word(0x46546c67);
+        word(2);
+        word(uint32_t(28 + json.size() + data.size()));
+        word(uint32_t(json.size()));
+        word(0x4e4f534a);
+        bytes.insert(bytes.end(), json.begin(), json.end());
+        word(uint32_t(data.size()));
+        word(0x004e4942);
+        bytes.insert(bytes.end(), data.begin(), data.end());
+        return bytes;
+    }
+    std::vector<uint8_t> binary() { return binary(document()); }
+    void save(const fs::path& file) {
+        const auto bytes = binary();
         publish(file, bytes.data(), bytes.size());
     }
 };
 struct Temp {
     fs::path folder;
-    int version = 0;
+    std::vector<fs::path> written;
     Temp() {
         const auto root = fs::temp_directory_path();
         const auto seed = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
@@ -156,16 +169,18 @@ struct Temp {
         }
         throw std::runtime_error("Temporary directory collision");
     }
-    std::string write(Builder b) {
-        auto file = folder / (std::to_wstring(++version) + L".glb");
-        b.save(file);
-        return utf8(file.wstring());
+    std::string publishGLB(const std::vector<uint8_t>& bytes) {
+        auto file = folder / nativePath("\u03b2" + std::to_string(written.size() + 1) + ".glb");
+        publish(file, bytes.data(), bytes.size());
+        written.push_back(std::move(file));
+        return utf8(written.back().native());
     }
+    std::string write(Builder b) { return publishGLB(b.binary()); }
     Model load(Builder b) { return loadModel(write(std::move(b))); }
     ~Temp() {
         std::error_code ec;
-        for (int i = 1; i <= version; ++i)
-            fs::remove(folder / (std::to_wstring(i) + L".glb"), ec);
+        for (const auto& file : written)
+            fs::remove(file, ec);
         fs::remove(folder, ec);
     }
 };

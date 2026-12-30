@@ -13,7 +13,7 @@
 #include <d3d11.h>
 #include <DirectXMath.h>
 #include <DirectXPackedVector.h>
-#include <wrl/client.h>
+#include "engine/com_ptr.hpp"
 #include <algorithm>
 #include <array>
 #include <bit>
@@ -26,7 +26,6 @@
 
 namespace meridian {
 namespace {
-using Microsoft::WRL::ComPtr;
 using namespace DirectX;
 
 using namespace d3d;

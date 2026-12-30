@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <stdexcept>
 #include <string_view>
 
@@ -14,6 +15,7 @@ struct Entry {
     const char* name;
     const char* profile;
 };
+constexpr Entry studio[] = {{"studioVS", "vs_4_0"}, {"studioPS", "ps_4_0"}};
 constexpr Entry entries[] = {
     {"meshVS", "vs_5_0"},        {"shadowVS", "vs_5_0"},       {"fullscreenVS", "vs_5_0"},
     {"surfacePS", "ps_5_0"},     {"shadowPS", "ps_5_0"},       {"backdropPS", "ps_5_0"},
@@ -90,7 +92,10 @@ int wmain(int argc, wchar_t** argv) {
         stream.open(staging, std::ios::binary);
         stream << "#pragma once\nnamespace meridian::shaders {\n";
         size_t total = 0;
-        for (auto entry : entries) {
+        const std::span<const Entry> program = fs::path(argv[1]).filename() == L"studio.hlsl"
+                                                   ? std::span<const Entry>(studio)
+                                                   : std::span<const Entry>(entries);
+        for (auto entry : program) {
             auto code = compile(argv[1], entry, mode == L"debug");
             total += code->GetBufferSize();
             emit(stream, entry, *code.Get());

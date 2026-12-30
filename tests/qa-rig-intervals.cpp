@@ -66,24 +66,7 @@ Triple shift(int i) {
 }
 
 std::vector<uint8_t> binary(Builder& b) {
-    b.doc["buffers"] = Json::array({{{"byteLength", b.data.size()}}});
-    auto text = b.doc.dump();
-    while (text.size() % 4)
-        text.push_back(' ');
-    std::vector<uint8_t> bytes;
-    auto put = [&](uint32_t v) {
-        for (int i = 0; i < 4; ++i)
-            bytes.push_back(uint8_t(v >> (8 * i)));
-    };
-    put(0x46546c67);
-    put(2);
-    put(uint32_t(28 + text.size() + b.data.size()));
-    put(uint32_t(text.size()));
-    put(0x4e4f534a);
-    bytes.insert(bytes.end(), text.begin(), text.end());
-    put(uint32_t(b.data.size()));
-    put(0x004e4942);
-    bytes.insert(bytes.end(), b.data.begin(), b.data.end());
+    auto bytes = b.binary();
     fixtureBytes += bytes.size();
     expect(fixtureBytes < 5u * 1024 * 1024, "Aggregate GLB fixture budget exceeded");
     return bytes;

@@ -13,6 +13,10 @@
 #include "engine/responses.hpp"
 #include "engine/package.hpp"
 #include "engine/d3d11/render_device.hpp"
+#ifdef __linux__
+#include <SDL.h>
+#include <cstdio>
+#endif
 #include <cmath>
 #include <chrono>
 #include "engine/runtime.hpp"
@@ -232,7 +236,7 @@ const string& optionValue(const std::vector<string>& args, size_t& i) {
 
 json inspectModel(const std::vector<string>& args) {
     if (args.size() < 2 || args[1].empty() || args[1].starts_with("--") ||
-        _wcsicmp(localFile(args[1]).extension().c_str(), L".glb"))
+        !hasExtension(localFile(args[1]), ".glb"))
         throw std::runtime_error("Choose a local .glb file to inspect");
     std::optional<int> clip;
     std::optional<double> time;
@@ -365,9 +369,17 @@ json exportImage(const std::vector<string>& args) {
     auto dest = localFile(output);
     if (fs::exists(dest))
         throw std::runtime_error("Output already exists");
-    if (_wcsicmp(dest.extension().c_str(), movie ? L".mp4" : L".png") != 0)
+    if (!hasExtension(dest, movie ? ".mp4" : ".png"))
         throw std::runtime_error(movie ? "Use .mp4 for movies" : "Use .png for frames");
     auto start = std::chrono::steady_clock::now();
+#ifdef __linux__
+    d3d::prepareGraphics(warp);
+    if (SDL_Init(SDL_INIT_VIDEO) != 0)
+        throw std::runtime_error(std::string("Cannot initialize SDL video: ") + SDL_GetError());
+    struct VideoSession {
+        ~VideoSession() { SDL_Quit(); }
+    } video;
+#endif
     d3d::RenderDevice gpu(warp);
     auto& r = gpu.renderer;
     int frames = movie ? int(std::ceil(s.duration * fps)) : 1;
@@ -396,7 +408,7 @@ json exportImage(const std::vector<string>& args) {
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
     auto stats = r.stats();
     auto result = report(s);
-    result["output"] = utf8(dest.wstring());
+    result["output"] = utf8(dest.native());
     result["bytes"] = fs::file_size(dest);
     result["width"] = w;
     result["height"] = h;
@@ -407,6 +419,11 @@ json exportImage(const std::vector<string>& args) {
     result["elapsedSeconds"] = elapsed;
     result["adapter"] = gpu.adapter;
     result["software"] = gpu.software;
+#ifdef __linux__
+    result["backend"] = "Vulkan (DXVK Native)";
+#else
+    result["backend"] = "Direct3D 11";
+#endif
     if (movie || samples || degrees)
         result["fps"] = fps;
     if (!movie)
@@ -472,7 +489,7 @@ json exportProject(const std::vector<string>& args) {
         mode = "simulation";
     if (mode != "simulation" && mode != "sequence")
         throw std::runtime_error("Choose simulation or sequence for --mode");
-    const auto target = utf8(localFile(output).wstring());
+    const auto target = utf8(localFile(output).native());
     const auto result =
         packageProject(loadScene(args[1]), installedPlayerPath(), target,
                        mode == "sequence" ? PlaybackMode::Sequence : PlaybackMode::Simulation);
@@ -623,8 +640,12 @@ json run(std::vector<string> args) {
 }
 } // namespace
 
-static bool sendJSON(DWORD stream, const std::string& message) {
-    HANDLE handle = GetStdHandle(stream);
+static bool sendJSON(bool error, const std::string& message) {
+#ifdef __linux__
+    FILE* stream = error ? stderr : stdout;
+    return std::fwrite(message.data(), 1, message.size(), stream) == message.size() && !std::fflush(stream);
+#else
+    HANDLE handle = GetStdHandle(error ? STD_ERROR_HANDLE : STD_OUTPUT_HANDLE);
     for (size_t pos = 0; pos < message.size();) {
         DWORD n = 0;
         if (!WriteFile(handle, message.data() + pos, DWORD(std::min<size_t>(32768, message.size() - pos)), &n,
@@ -634,18 +655,23 @@ static bool sendJSON(DWORD stream, const std::string& message) {
         pos += n;
     }
     return true;
+#endif
 }
 
+#ifdef __linux__
+int meridianCommand(int argc, char** argv) {
+#else
 int meridianCommand(int argc, wchar_t** argv) {
+#endif
     try {
         std::vector<std::string> args;
         for (int i = 1; i < argc; ++i)
             args.push_back(meridian::utf8(argv[i]));
         // Escape non-ASCII even when the caller uses a legacy Windows console code page.
-        return sendJSON(STD_OUTPUT_HANDLE, run(std::move(args)).dump(2, ' ', true) + "\n") ? 0 : 1;
+        return sendJSON(false, run(std::move(args)).dump(2, ' ', true) + "\n") ? 0 : 1;
     } catch (const std::exception& e) {
         const json error = {{"ok", false}, {"error", e.what()}};
-        sendJSON(STD_ERROR_HANDLE, error.dump(-1, ' ', true, json::error_handler_t::replace) + "\n");
+        sendJSON(true, error.dump(-1, ' ', true, json::error_handler_t::replace) + "\n");
         return 1;
     }
 }

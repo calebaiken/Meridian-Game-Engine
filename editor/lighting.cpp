@@ -5,8 +5,8 @@
 namespace meridian {
 using namespace controls;
 namespace {
-constexpr wchar_t images[] = L"Surface maps\0*.png;*.jpg;*.jpeg;*.bmp\0\0";
-constexpr wchar_t panoramas[] = L"Radiance HDR panorama\0*.hdr\0\0";
+constexpr desktop::FileFilter images{"Surface maps", "*.png;*.jpg;*.jpeg;*.bmp"};
+constexpr desktop::FileFilter panoramas{"Radiance HDR panorama", "*.hdr", "hdr"};
 constexpr const char* kinds[] = {"None", "Point", "Spot"};
 constexpr const char* coverage[] = {"Opaque", "Cutout", "Blend"};
 } // namespace
@@ -69,13 +69,13 @@ void Studio::lightingControls(Entity* object) {
         if (I::CollapsingHeader("HDR environment")) {
             const bool linked = !env.sky.empty();
             if (linked) {
-                const auto name = utf8(fs::path(wide(env.sky)).filename().wstring());
+                const auto name = utf8(nativePath(env.sky).filename().native());
                 fittedText(I::GetCursorScreenPos(), width(), cream, name);
                 I::Dummy({width(), I::GetTextLineHeight()});
                 hint(env.sky.c_str());
             }
             if (button(linked ? "Replace HDR…" : "Import HDR…", linked ? width() - 78 : -1, 3)) {
-                const auto file = choose(false, panoramas, L"hdr");
+                const auto file = choose(false, panoramas);
                 if (!file.empty())
                     setSky(file);
             }
@@ -237,7 +237,7 @@ void Studio::surfaceControls(Entity& e) {
                 }
                 hint("Remove this map");
                 if (!path.empty())
-                    note(utf8(fs::path(wide(path)).filename().wstring()).c_str());
+                    note(utf8(nativePath(path).filename().native()).c_str());
             }
             I::PopID();
         };

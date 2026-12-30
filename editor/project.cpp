@@ -1,15 +1,16 @@
 #include "editor/controls.hpp"
 #include "engine/installation.hpp"
+#ifdef _WIN32
 #include <shlobj.h>
 #include <shellapi.h>
+#endif
 #include <chrono>
+#include <system_error>
 #include <utility>
 
 namespace meridian {
 using namespace controls;
 namespace {
-using Microsoft::WRL::ComPtr;
-
 bool invalidCharacter(unsigned char c) {
     return c < 32 || std::strchr("<>:\"/\\|?*", c);
 }
@@ -37,8 +38,13 @@ const char* Studio::projectNameIssue(const std::string& name) {
                   stem.substr(3) == "²" || stem.substr(3) == "³")))
         return "Windows reserves this name. Choose a different folder name.";
     try {
-        if (wide(name).size() > 255)
+        if (nativePath(name).native().size() > 255) {
+#ifdef _WIN32
             return "Shorten the folder name to 255 characters or fewer.";
+#else
+            return "Shorten the folder name to 255 UTF-8 bytes or fewer.";
+#endif
+        }
     } catch (const std::exception&) {
         return "Enter a valid Unicode folder name.";
     }
@@ -60,12 +66,15 @@ bool nameInput(std::string& name) {
                         &name);
 }
 
-std::string chooseParent(HWND owner, const std::string& parent) {
+} // namespace
+
+#ifdef _WIN32
+std::string desktop::chooseFolder(NativeWindow owner, const std::string& parent) {
     auto check = [](HRESULT hr) {
         if (FAILED(hr))
             throw std::runtime_error("Cannot select this folder. Try another local folder.");
     };
-    ComPtr<IFileOpenDialog> picker;
+    Microsoft::WRL::ComPtr<IFileOpenDialog> picker;
     check(CoCreateInstance(__uuidof(FileOpenDialog), nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&picker)));
     FILEOPENDIALOGOPTIONS flags{};
     check(picker->GetOptions(&flags));
@@ -73,7 +82,7 @@ std::string chooseParent(HWND owner, const std::string& parent) {
                              FOS_NOCHANGEDIR | FOS_DONTADDTORECENT));
     picker->SetTitle(L"Choose where to create the project folder");
     picker->SetOkButtonLabel(L"Choose folder");
-    ComPtr<IShellItem> item;
+    Microsoft::WRL::ComPtr<IShellItem> item;
     if (!parent.empty() &&
         SUCCEEDED(SHCreateItemFromParsingName(wide(parent).c_str(), nullptr, IID_PPV_ARGS(&item))))
         picker->SetFolder(item.Get());
@@ -85,9 +94,19 @@ std::string chooseParent(HWND owner, const std::string& parent) {
     PWSTR raw{};
     check(item->GetDisplayName(SIGDN_FILESYSPATH, &raw));
     std::unique_ptr<wchar_t, decltype(&CoTaskMemFree)> held(raw, &CoTaskMemFree);
-    return utf8(localFile(utf8(raw)).wstring());
+    return utf8(localFile(utf8(raw)).native());
 }
 
+void desktop::openFolder(NativeWindow owner, const std::string& path) {
+    const auto folder = localFile(path);
+    const auto attributes = GetFileAttributesW(folder.c_str());
+    if (!owner || attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
+        INT_PTR(ShellExecuteW(owner, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <= 32)
+        throw std::runtime_error("Cannot open the folder. Check its location.");
+}
+#endif
+
+namespace {
 void pathTip(const std::string& path) {
     I::BeginTooltip();
     I::PushTextWrapPos(440);
@@ -159,10 +178,10 @@ bool Studio::startProject() {
     }
     try {
         project.focus = ProjectDialog::Browse;
-        if (!fs::path(wide(project.parent)).is_absolute())
+        if (project.parent.empty() || !nativePath(project.parent).is_absolute())
             throw ParentError();
-        auto output = localFile(project.parent) / wide(project.name);
-        project.destination = utf8(output.wstring());
+        auto output = localFile(project.parent) / nativePath(project.name);
+        project.destination = utf8(output.native());
         project.focus = ProjectDialog::None;
         // Freeze the authored document, not the current simulation or scrubbed pose.
         // The worker only owns values. It never calls ImGui, the renderer or Studio.
@@ -171,12 +190,15 @@ bool Studio::startProject() {
                 std::error_code ec;
                 if (!fs::is_directory(output.parent_path(), ec))
                     throw ParentError();
-                if (fs::exists(output, ec))
+                auto existing = fs::symlink_status(output, ec);
+                if (ec && ec != std::errc::no_such_file_or_directory)
+                    throw ParentError();
+                if (fs::exists(existing))
                     throw NameError();
                 // The packager repeats these preflights and publishes without replacement.
                 if (!source.empty())
                     resolveAssets(authored, source);
-                return packageProject(authored, installedPlayerPath(), utf8(output.wstring()), mode);
+                return packageProject(authored, installedPlayerPath(), utf8(output.native()), mode);
             });
         return true;
     } catch (const std::exception& e) {
@@ -220,7 +242,7 @@ void Studio::projectDialog() {
         project.name = scene.name + " Player";
         std::replace_if(project.name.begin(), project.name.end(), invalidCharacter, '_');
         if (!path.empty())
-            project.parent = utf8(localFile(path).parent_path().wstring());
+            project.parent = utf8(localFile(path).parent_path().native());
     }
     // Escape pressed during the copy cannot dismiss a result the user has not seen yet.
     const bool wasWorking = packaging();
@@ -253,7 +275,11 @@ void Studio::projectDialog() {
         I::PushFont(bold, 20);
         txt(success, "Portable project created");
         I::PopFont();
+#ifdef _WIN32
         note("Share the whole folder. Open MeridianPlayer.exe to play it.");
+#else
+        note("Share the whole folder. Run MeridianPlayer on Linux.");
+#endif
         I::SetCursorPosY(107);
         txt(gold, "Destination");
         pathLine(project.destination, width(), cream);
@@ -280,15 +306,12 @@ void Studio::projectDialog() {
         I::SameLine();
         if (button("Open folder", 138, 3)) {
             // Open only the published directory. Never invoke the player on export.
-            auto folder = wide(project.destination);
-            auto attributes = GetFileAttributesW(folder.c_str());
-            if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY) ||
-                !window ||
-                INT_PTR(ShellExecuteW(window, L"explore", folder.c_str(), nullptr, nullptr, SW_SHOWNORMAL)) <=
-                    32)
-                project.error = "Cannot open the folder. Check its location.";
-            else
+            try {
+                desktop::openFolder(window, project.destination);
                 project.error.clear();
+            } catch (const std::exception& e) {
+                project.error = e.what();
+            }
         }
         I::SameLine();
         if (focus == ProjectDialog::Done)
@@ -322,7 +345,7 @@ void Studio::projectDialog() {
     if (button("Browse…", -1, 3) && window) {
         project.focus = ProjectDialog::Browse;
         try {
-            auto folder = chooseParent(window, project.parent);
+            auto folder = desktop::chooseFolder(window, project.parent);
             if (!folder.empty()) {
                 project.parent = std::move(folder);
                 project.error.clear();
@@ -340,7 +363,7 @@ void Studio::projectDialog() {
     else if (!issue) {
         std::string dest = project.parent;
         if (dest.back() != '\\' && dest.back() != '/')
-            dest += '\\';
+            dest += char(fs::path::preferred_separator);
         pathLine(dest + project.name, width(), muted);
     }
     I::SetCursorPosY(187);

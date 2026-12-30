@@ -1,9 +1,8 @@
 #include "engine/assets.hpp"
 #include "engine/color_target.hpp"
 #include "engine/files.hpp"
+#include "engine/image_io.hpp"
 #include "engine/rig.hpp"
-#include <wincodec.h>
-#include <wrl/client.h>
 #include <DirectXMath.h>
 #include <memory>
 #include <map>
@@ -17,68 +16,19 @@
 #include "vendor/cgltf.h"
 
 namespace meridian {
-using Microsoft::WRL::ComPtr;
 using namespace DirectX;
 static void verify(bool ok, const char* s) {
     if (!ok)
         throw std::runtime_error(s);
 }
-static bool supportedSize(UINT w, UINT h) {
-    return w && h && w <= 8192 && h <= 8192;
-}
-bool imageDimensions(const std::string& name, int& width, int& height) noexcept {
-    width = height = 0;
-    try {
-        const auto path = localFile(name);
-        std::error_code ec;
-        const auto bytes = fs::file_size(path, ec);
-        if (ec || !bytes || bytes > (256u << 20))
-            return false;
-        ComPtr<IWICImagingFactory> factory;
-        ComPtr<IWICBitmapDecoder> decoder;
-        ComPtr<IWICBitmapFrameDecode> frame;
-        UINT w = 0, h = 0;
-        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
-                                    IID_PPV_ARGS(&factory))) ||
-            FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
-                                                      WICDecodeMetadataCacheOnDemand, &decoder)) ||
-            FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || !supportedSize(w, h))
-            return false;
-        width = int(w);
-        height = int(h);
-        return true;
-    } catch (const std::exception&) {
-        return false;
-    }
-}
-static Image decode(const uint8_t* data, size_t bytes, size_t remaining = 256u << 20) {
-    ComPtr<IWICImagingFactory> f;
-    ComPtr<IWICStream> stream;
-    ComPtr<IWICBitmapDecoder> decoder;
-    ComPtr<IWICBitmapFrameDecode> frame;
-    ComPtr<IWICFormatConverter> conv;
-    verify(bytes > 0 && bytes <= 256u << 20, "Invalid image size");
-    verify(SUCCEEDED(
-               CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
-               SUCCEEDED(f->CreateStream(&stream)) &&
-               SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(data), DWORD(bytes))) &&
-               SUCCEEDED(f->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand,
-                                                    &decoder)) &&
-               SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(f->CreateFormatConverter(&conv)) &&
-               SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
-                                          nullptr, 0, WICBitmapPaletteTypeCustom)),
-           "Unable to decode texture. Use a PNG or JPEG.");
-    UINT w = 0, h = 0;
-    verify(SUCCEEDED(conv->GetSize(&w, &h)) && supportedSize(w, h), "Image exceeds 8192 pixels per side");
-    verify(size_t(w) * h * 4 <= remaining, "GLB texture budget exceeds 384 MiB");
-    Image result{int(w), int(h), std::vector<uint8_t>(size_t(w) * h * 4)};
-    verify(SUCCEEDED(conv->CopyPixels(nullptr, w * 4, UINT(result.rgba.size()), result.rgba.data())),
-           "Incomplete image");
-    return result;
-}
 Image loadImage(const std::string& name) {
-    auto file = readBytes(name, 256u << 20);
-    return decode(file.data(), file.size());
+    auto file = readBytes(name, detail::maxImageBytes);
+    return detail::decodeImage(file.data(), file.size());
+}
+void savePNG(const Image& image, const std::string& path, bool replace) {
+    auto file = localFile(path);
+    auto encoded = encodePNG(image);
+    publish(file, encoded.data(), encoded.size(), replace);
 }
 
 static Vec3 store(FXMVECTOR v) {
@@ -112,7 +62,7 @@ struct TexturePool {
             const auto& data = *img->buffer_view;
             auto src = cgltf_buffer_view_data(&data);
             verify(src && data.size, "Missing texture data");
-            auto decoded = decode(src, data.size, (384u << 20) - bytes);
+            auto decoded = detail::decodeImage(src, data.size, (384u << 20) - bytes);
             bytes += decoded.rgba.size();
             stored = std::make_shared<const Image>(std::move(decoded));
         }

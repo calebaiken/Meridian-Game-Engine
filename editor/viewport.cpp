@@ -1102,7 +1102,7 @@ void Studio::timeline() {
                           ink(0x34635e, .82f), 3);
         dl->PushClipRect({x(clip.start), p.y + 55}, {x(clip.start + clip.duration), p.y + 80}, true);
         dl->AddText({x(clip.start) + 5, p.y + 60}, ink(cream),
-                    utf8(fs::path(wide(clip.path)).filename().wstring()).c_str());
+                    utf8(nativePath(clip.path).filename().native()).c_str());
         dl->PopClipRect();
     }
     dl->AddLine({x(time), p.y + 15}, {x(time), p.y + 86}, ink(rose), 2);

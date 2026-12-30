@@ -156,9 +156,9 @@ struct TraceFile {
     fs::path path;
     explicit TraceFile(string_view bytes) {
         static unsigned serial = 0;
-        path = fs::temp_directory_path() /
-               (L"meridian-trace-Δ-" + std::to_wstring(GetCurrentProcessId()) + L"-" +
-                std::to_wstring(GetTickCount64()) + L"-" + std::to_wstring(++serial) + L".json");
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto stem = "meridian-trace-Δ-" + std::to_string(stamp) + "-" + std::to_string(++serial);
+        path = fs::temp_directory_path() / nativePath(stem + ".json");
         publish(path, bytes.data(), bytes.size());
     }
     ~TraceFile() {

@@ -1,37 +1,45 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.11.0 LANGUAGES CXX)
-if(NOT WIN32 OR NOT MSVC)
-  message(FATAL_ERROR "Meridian currently requires the Windows SDK and MSVC.")
-endif()
+project(Meridian VERSION 0.12.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
+set(IM vendor/imgui)
+set(ui_sources ${IM}/imgui.cpp ${IM}/imgui_widgets.cpp ${IM}/imgui_tables.cpp
+  ${IM}/imgui_draw.cpp ${IM}/backends/imgui_impl_dx11.cpp)
+set(engine_sources engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
+  engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/curve_detail.cpp engine/rig.cpp engine/color_target.cpp
+  engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
+  engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
+  engine/playback.cpp engine/input_map.cpp engine/button_devices.cpp
+  engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp)
+set(editor_sources editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp
+  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
+  editor/project.cpp editor/actions.cpp editor/input.cpp editor/camera.cpp editor/taper.cpp)
+set(player_notices vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include(cmake/linux.cmake)
+  return()
+elseif(NOT WIN32 OR NOT MSVC)
+  message(FATAL_ERROR "Supported hosts are Windows x64 with MSVC and Linux x86-64.")
+endif()
+
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 add_compile_definitions(NOMINMAX UNICODE _UNICODE WIN32_LEAN_AND_MEAN _WIN32_WINNT=0x0A00)
 add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /Gy /Gw /MP2)
 add_link_options(/OPT:REF /OPT:ICF /INCREMENTAL:NO)
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
-set(IM vendor/imgui)
-add_library(studio_ui STATIC ${IM}/imgui.cpp ${IM}/imgui_widgets.cpp ${IM}/imgui_tables.cpp
-  ${IM}/imgui_draw.cpp ${IM}/backends/imgui_impl_win32.cpp ${IM}/backends/imgui_impl_dx11.cpp)
+add_library(studio_ui STATIC ${ui_sources} ${IM}/backends/imgui_impl_win32.cpp)
 target_include_directories(studio_ui PUBLIC ${IM} ${IM}/backends)
-add_library(meridian STATIC engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
-  engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/curve_detail.cpp engine/image_io.cpp engine/rig.cpp engine/color_target.cpp engine/media.cpp
-  engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
-  engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
-  engine/playback.cpp engine/package.cpp engine/input_map.cpp engine/button_devices.cpp
-  engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp)
+add_library(meridian STATIC ${engine_sources} engine/image_io.cpp engine/media.cpp engine/package.cpp)
 include(cmake/shaders.cmake)
 target_include_directories(meridian PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(meridian PUBLIC d3d11 dxgi ole32 windowscodecs PRIVATE xinput9_1_0)
-add_library(editor_core STATIC editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp
-  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
-  editor/project.cpp editor/actions.cpp editor/input.cpp editor/camera.cpp editor/taper.cpp)
+add_library(editor_core STATIC ${editor_sources})
 target_link_libraries(editor_core PUBLIC meridian studio_ui comdlg32 shell32 dwmapi)
 add_executable(MeridianPlayer WIN32 player/main.cpp player/launch.cpp player/window.cpp editor/app.rc)
 target_compile_definitions(MeridianPlayer PRIVATE MERIDIAN_PLAYER)
 target_include_directories(MeridianPlayer PRIVATE editor)
 target_link_libraries(MeridianPlayer PRIVATE meridian shell32)
-set(player_notices vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt)
 set(notice_dir "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/$<CONFIG>/licenses")
 add_custom_target(player-notices
   COMMAND ${CMAKE_COMMAND} -E make_directory "${notice_dir}"

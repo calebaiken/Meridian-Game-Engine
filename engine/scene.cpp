@@ -413,7 +413,9 @@ Scene parseScene(const std::string& text) {
 }
 void resolveAssets(Scene& s, const std::string& sceneFile) {
     auto base = localFile(sceneFile).parent_path();
-    visitAssetPaths(s, [&](std::string& p) { p = utf8((base / wide(p)).lexically_normal().wstring()); });
+    visitAssetPaths(s, [&](std::string& p) {
+        p = utf8((base / nativePath(p)).lexically_normal().native());
+    });
     validate(s);
 }
 bool referencesAsset(const Scene& s, const std::string& path) {
@@ -424,7 +426,7 @@ bool referencesAsset(const Scene& s, const std::string& path) {
             return;
         auto asset = localFile(p);
         std::error_code ec;
-        found = _wcsicmp(dest.c_str(), asset.c_str()) == 0 || fs::equivalent(dest, asset, ec);
+        found = samePath(dest, asset) || fs::equivalent(dest, asset, ec);
     });
     return found;
 }
@@ -523,7 +525,7 @@ void saveScene(const Scene& source, const std::string& path, bool replace, size_
     visitAssetPaths(scene, [&](auto& p) {
         auto src = localFile(p);
         auto rel = src.lexically_relative(dest.parent_path());
-        p = utf8((rel.empty() ? src : rel).generic_wstring());
+        p = genericPath(rel.empty() ? src : rel);
     });
     const auto text = sceneDocument(std::move(scene), byteBudget);
     publish(dest, text.data(), text.size(), replace);

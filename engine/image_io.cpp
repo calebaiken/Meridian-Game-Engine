@@ -1,4 +1,4 @@
-#include "engine/assets.hpp"
+#include "engine/image_io.hpp"
 #include "engine/files.hpp"
 #include <wincodec.h>
 #include <wrl/client.h>
@@ -7,10 +7,63 @@
 
 namespace meridian {
 using Microsoft::WRL::ComPtr;
+bool imageDimensions(const std::string& name, int& width, int& height) noexcept {
+    width = height = 0;
+    try {
+        const auto path = localFile(name);
+        std::error_code ec;
+        const auto bytes = fs::file_size(path, ec);
+        if (ec || !bytes || bytes > detail::maxImageBytes)
+            return false;
+        ComPtr<IWICImagingFactory> factory;
+        ComPtr<IWICBitmapDecoder> decoder;
+        ComPtr<IWICBitmapFrameDecode> frame;
+        UINT w = 0, h = 0;
+        if (FAILED(CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER,
+                                    IID_PPV_ARGS(&factory))) ||
+            FAILED(factory->CreateDecoderFromFilename(path.c_str(), nullptr, GENERIC_READ,
+                                                      WICDecodeMetadataCacheOnDemand, &decoder)) ||
+            FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) ||
+            !detail::supportedSize(w, h))
+            return false;
+        width = int(w);
+        height = int(h);
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
+}
+Image detail::decodeImage(const uint8_t* data, size_t bytes, size_t remaining) {
+    auto verify = [](bool ok, const char* error) {
+        if (!ok)
+            throw std::runtime_error(error);
+    };
+    ComPtr<IWICImagingFactory> f;
+    ComPtr<IWICStream> stream;
+    ComPtr<IWICBitmapDecoder> decoder;
+    ComPtr<IWICBitmapFrameDecode> frame;
+    ComPtr<IWICFormatConverter> conv;
+    verify(data && bytes > 0 && bytes <= maxImageBytes, "Invalid image size");
+    verify(SUCCEEDED(
+               CoCreateInstance(CLSID_WICImagingFactory, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&f))) &&
+               SUCCEEDED(f->CreateStream(&stream)) &&
+               SUCCEEDED(stream->InitializeFromMemory(const_cast<BYTE*>(data), DWORD(bytes))) &&
+               SUCCEEDED(f->CreateDecoderFromStream(stream.Get(), nullptr, WICDecodeMetadataCacheOnDemand,
+                                                    &decoder)) &&
+               SUCCEEDED(decoder->GetFrame(0, &frame)) && SUCCEEDED(f->CreateFormatConverter(&conv)) &&
+               SUCCEEDED(conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppRGBA, WICBitmapDitherTypeNone,
+                                          nullptr, 0, WICBitmapPaletteTypeCustom)),
+           "Unable to decode texture. Use a PNG or JPEG.");
+    UINT w = 0, h = 0;
+    verify(SUCCEEDED(conv->GetSize(&w, &h)), "Invalid image dimensions");
+    checkImageSize(w, h, remaining);
+    Image result{int(w), int(h), std::vector<uint8_t>(size_t(w) * h * 4)};
+    verify(SUCCEEDED(conv->CopyPixels(nullptr, w * 4, UINT(result.rgba.size()), result.rgba.data())),
+           "Incomplete image");
+    return result;
+}
 std::vector<uint8_t> encodePNG(const Image& im) {
-    if (im.width < 1 || im.height < 1 || im.width > 16384 || im.height > 16384 ||
-        im.rgba.size() != size_t(im.width) * im.height * 4)
-        throw std::runtime_error("Expected a positive, tightly packed RGBA8 image");
+    detail::checkPNG(im);
     auto require = [](HRESULT hr) {
         if (FAILED(hr))
             throw std::runtime_error("Windows PNG encode failed");
@@ -51,10 +104,5 @@ std::vector<uint8_t> encodePNG(const Image& im) {
     if (got != result.size())
         throw std::runtime_error("Incomplete PNG encode");
     return result;
-}
-void savePNG(const Image& image, const std::string& path, bool replace) {
-    auto file = localFile(path);
-    auto encoded = encodePNG(image);
-    publish(file, encoded.data(), encoded.size(), replace);
 }
 } // namespace meridian
