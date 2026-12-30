@@ -142,6 +142,7 @@ class Studio {
     bool viewMoved = false, wasDirty = false;
     Camera initialView;
     float translationSnap = .25f, angleSnap = 15.f, scaleSnap = .1f;
+    bool individualOrigins = false;
     struct Target {
         size_t index;
         uint32_t id;
@@ -149,7 +150,7 @@ class Studio {
     };
     struct Gesture {
         int mode = 0, axis = -1;
-        bool changed = false, wasDirty = false, append = false;
+        bool changed = false, wasDirty = false, append = false, individualOrigins = false;
         ImVec2 start{}, direction{}, center{}, ringX{}, ringY{};
         float units = 1, angle = 0, previous = 0;
         Vec3 pivot{}, side{}, up{};
@@ -239,6 +240,7 @@ class Studio {
                          bool changing = false);
     void palette();
     void snapOptions();
+    void setIndividualOrigins(bool enabled);
     void groupInspector();
     bool reorderLayers(int amount);
     void layerActions();

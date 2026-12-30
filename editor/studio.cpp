@@ -580,8 +580,9 @@ void Studio::import(const std::string& file) {
         e.name = utf8(src.stem().wstring());
         e.path = file;
         e.color = {1, 1, 1};
+        ModelImportInfo report;
         if (ext == L".glb") {
-            auto m = loadModel(file);
+            auto m = loadModel(file, &report);
             cacheImportedModel(file, m);
             e.size = m.size;
             // Leave the embedded material factors intact on import.
@@ -595,6 +596,16 @@ void Studio::import(const std::string& file) {
         } else
             throw std::runtime_error("Import GLB, PNG, JPEG, BMP or a WAV, MP3, FLAC or M4A audio file.");
         add(std::move(e), true);
+        if (report.skippedChannels) {
+            status = "Imported • Skipped " + std::to_string(report.skippedChannels) +
+                     (report.skippedChannels == 1 ? " animation channel" : " animation channels");
+        }
+        if (!report.unsupportedExtensions.empty()) {
+            status += " • Unsupported " + report.unsupportedExtensions.front();
+            const auto others = report.unsupportedExtensions.size() + report.unlistedExtensions - 1;
+            if (others)
+                status += " and " + std::to_string(others) + " more";
+        }
     } catch (const std::exception& e) {
         alert(e.what());
     }

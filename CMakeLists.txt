@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.7.0 LANGUAGES CXX)
+project(Meridian VERSION 0.8.0 LANGUAGES CXX)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "Meridian currently requires the Windows SDK and MSVC.")
 endif()
@@ -41,7 +41,9 @@ add_dependencies(MeridianPlayer player-notices)
 add_executable(MeridianStudio WIN32 editor/window.cpp editor/app.rc tools/cli.cpp)
 add_dependencies(MeridianStudio MeridianPlayer)
 target_include_directories(MeridianStudio PRIVATE editor)
-set_target_properties(MeridianStudio PROPERTIES OUTPUT_NAME Meridian)
+# The default /IMPLIB:Meridian.lib aliases the engine archive. MSBuild then
+# treats the engine as an output and misses engine-only changes on relink.
+set_target_properties(MeridianStudio PROPERTIES OUTPUT_NAME Meridian ARCHIVE_OUTPUT_NAME MeridianStudio)
 target_link_libraries(MeridianStudio PRIVATE editor_core)
 add_executable(meridian-cli tools/console.cpp)
 target_link_options(meridian-cli PRIVATE /NODEFAULTLIB /ENTRY:startConsole)
@@ -55,7 +57,7 @@ if(BUILD_TESTING)
                playback qa-playback package qa-package qa-transport
                input-map qa-input-map qa-button-devices responses qa-responses input-trace qa-input-trace
                camera qa-camera camera-render qa-camera-render qa-camera-editor
-               shutter qa-shutter exposure qa-exposure qa-shutter-editor)
+               shutter qa-shutter exposure qa-exposure qa-shutter-editor qa-pivots qa-rig-intervals)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -75,6 +77,9 @@ if(BUILD_TESTING)
   add_test(NAME shutter-cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/shutter.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(shutter-cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 180)
+  add_test(NAME inspect-model COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/model-info.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
+  set_tests_properties(inspect-model PROPERTIES TIMEOUT 120)
   add_executable(test-qa-player-window tests/qa-player-window.cpp player/window.cpp)
   target_link_libraries(test-qa-player-window PRIVATE meridian shell32)
   add_test(NAME qa-player-window COMMAND test-qa-player-window)
@@ -88,8 +93,9 @@ if(BUILD_TESTING)
   add_dependencies(test-qa-camera-editor MeridianPlayer)
   target_link_libraries(test-qa-shutter-editor PRIVATE editor_core mfplat mfreadwrite mfuuid)
   add_dependencies(test-qa-shutter-editor MeridianPlayer)
+  target_link_libraries(test-qa-pivots PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

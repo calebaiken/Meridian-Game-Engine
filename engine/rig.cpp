@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <map>
+#include <numeric>
 #include <stdexcept>
 #include <utility>
 
@@ -413,6 +414,28 @@ void verifyTime(const cgltf_accessor& t) {
                 t.count <= 8'000'000,
             "Invalid GLB animation key times");
 }
+// Every accepted channel writes a distinct node property. Group them once
+// in file accessor order so interleaved clocks form contiguous runs. Leave
+// cgltf's arrays untouched and allocate nothing for already ordered inputs.
+std::vector<uint32_t> channelOrder(const cgltf_animation& clip) {
+    bool ordered = true;
+    for (size_t i = 0; i < clip.channels_count; ++i) {
+        const auto* s = clip.channels[i].sampler;
+        require(s && s->input && s->output, "Incomplete GLB animation sampler");
+        if (i && s->input < clip.channels[i - 1].sampler->input)
+            ordered = false;
+    }
+    if (ordered)
+        return {};
+    std::vector<uint32_t> order(clip.channels_count);
+    std::iota(order.begin(), order.end(), 0u);
+    std::sort(order.begin(), order.end(), [&](uint32_t a, uint32_t b) {
+        const auto* x = clip.channels[a].sampler->input;
+        const auto* y = clip.channels[b].sampler->input;
+        return x == y ? a < b : x < y;
+    });
+    return order;
+}
 void readAnimations(Rig& rig, const cgltf_data& data) {
     rig.budget.reserve(data.animations_count, sizeof(ClipInfo) + sizeof(Clip));
     rig.info.reserve(data.animations_count);
@@ -424,11 +447,15 @@ void readAnimations(Rig& rig, const cgltf_data& data) {
         auto& info = rig.info.emplace_back(clipInfo(source, i));
         auto& clip = rig.clips.emplace_back();
         rig.budget.reserve(info.name.size(), 1);
+        // Three transform properties and one weight vector per node bound
+        // the temporary reorder list to 2 MiB at the 131072-node limit.
+        require(source.channels_count <= 4 * data.nodes_count, "Too many GLB animation channels");
+        const auto order = channelOrder(source);
         rig.budget.reserve(source.channels_count, sizeof(Track));
         clip.tracks.reserve(source.channels_count);
         std::fill(seen.begin(), seen.end(), 0);
         for (size_t k = 0; k < source.channels_count; ++k) {
-            const auto& ch = source.channels[k];
+            const auto& ch = source.channels[order.empty() ? k : order[k]];
             require(ch.target_node && ch.target_path >= cgltf_animation_path_type_translation &&
                         ch.target_path <= cgltf_animation_path_type_weights,
                     "Only GLB transform and morph animation is supported");
@@ -491,22 +518,38 @@ void readAnimations(Rig& rig, const cgltf_data& data) {
         }
     }
 }
-void evaluate(const Track& track, float time, float* dst) {
-    const auto& times = *track.times;
+struct KeyInterval {
+    size_t index;
+    float dt = 0, u = 0; // Zero duration holds the first or last key.
+};
+#ifdef MERIDIAN_RIG_INTERVAL_PROBE
+thread_local size_t intervalSearches = 0;
+#endif
+KeyInterval locate(const std::vector<float>& times, float time) {
+#ifdef MERIDIAN_RIG_INTERVAL_PROBE
+    ++intervalSearches;
+#endif
+    const auto it = std::upper_bound(times.begin(), times.end(), time);
+    if (it == times.begin())
+        return {0};
+    const size_t i = size_t(it - times.begin() - 1);
+    if (it == times.end())
+        return {i};
+    const float dt = times[i + 1] - times[i];
+    return {i, dt, (time - times[i]) / dt};
+}
+void evaluate(const Track& track, const KeyInterval& keys, float* dst) {
     const bool cubic = track.interpolation == cgltf_interpolation_type_cubic_spline;
     const bool step = track.interpolation == cgltf_interpolation_type_step;
     const uint32_t width = track.width;
     const size_t stride = width * (cubic ? 3u : 1u);
     auto value = [&](size_t i) { return track.values.data() + i * stride + (cubic ? width : 0); };
-    auto it = std::upper_bound(times.begin(), times.end(), time);
-    if (it == times.begin() || it == times.end() || step) {
-        size_t pos = it == times.begin() ? 0 : size_t(it - times.begin() - 1);
-        std::copy_n(value(pos), width, dst);
+    const size_t i = keys.index;
+    if (keys.dt == 0 || step) {
+        std::copy_n(value(i), width, dst);
         return;
     }
-    size_t i = it - times.begin() - 1;
-    float dt = times[i + 1] - times[i];
-    float u = (time - times[i]) / dt;
+    const float dt = keys.dt, u = keys.u;
     const float* a = value(i);
     const float* b = value(i + 1);
     if (cubic) {
@@ -539,15 +582,21 @@ void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state) {
     state.trs = rig.rest;
     state.weights = rig.defaultWeights;
     state.changed.assign(rig.nodes.size(), false);
-    if (clip)
+    if (clip) {
+        const std::vector<float>* previous = nullptr;
+        KeyInterval keys{};
         for (const auto& track : clip->tracks) {
+            if (previous != track.times.get()) {
+                previous = track.times.get();
+                keys = locate(*previous, time);
+            }
             auto& t = state.trs[track.node];
             if (track.path == cgltf_animation_path_type_weights) {
-                evaluate(track, time, state.weights.data() + rig.nodes[track.node].weightOffset);
+                evaluate(track, keys, state.weights.data() + rig.nodes[track.node].weightOffset);
                 continue;
             }
             float v[4]{};
-            evaluate(track, time, v);
+            evaluate(track, keys, v);
             if (track.path == cgltf_animation_path_type_translation)
                 t.translation = {v[0], v[1], v[2]};
             if (track.path == cgltf_animation_path_type_rotation)
@@ -556,6 +605,7 @@ void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state) {
                 t.scale = {v[0], v[1], v[2]};
             state.changed[track.node] = true;
         }
+    }
     state.world.resize(rig.nodes.size());
     for (uint32_t i : rig.order) {
         auto& node = rig.nodes[i];

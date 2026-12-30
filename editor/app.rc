@@ -1,8 +1,8 @@
 #include <windows.h>
 101 ICON "meridian.ico"
 1 VERSIONINFO
-FILEVERSION 0,7,0,0
-PRODUCTVERSION 0,7,0,0
+FILEVERSION 0,8,0,0
+PRODUCTVERSION 0,8,0,0
 FILEOS VOS_NT_WINDOWS32
 FILETYPE VFT_APP
 BEGIN
@@ -17,9 +17,9 @@ BEGIN
    VALUE "FileDescription", "Meridian Game Engine\0"
    VALUE "OriginalFilename", "Meridian.exe\0"
 #endif
-   VALUE "FileVersion", "0.7.0\0"
+   VALUE "FileVersion", "0.8.0\0"
    VALUE "ProductName", "Meridian\0"
-   VALUE "ProductVersion", "0.7.0\0"
+   VALUE "ProductVersion", "0.8.0\0"
   END
  END
  BLOCK "VarFileInfo"

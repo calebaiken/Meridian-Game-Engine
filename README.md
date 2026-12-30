@@ -29,7 +29,7 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-[Version 0.7.0](docs/release-0.7.0.md) adds [motion blur](docs/shutter.md) for recorded stills and movies. All [camera views introduced in 0.6](docs/release-0.6.0.md) work in the editor, player and export tools. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
+[Version 0.8.0](docs/release-0.8.0.md) adds [individual pivots](docs/workbench.md), [GLB inspection](docs/rigging.md#inspect-a-glb-before-linking-it) and shared keyframe searches. [Version 0.7.0](docs/release-0.7.0.md) added [motion blur](docs/shutter.md) for recorded stills and movies. All [camera views introduced in 0.6](docs/release-0.6.0.md) work in the editor, player and export tools. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
 
 | Dimension | Camera | Physics |
 | --- | --- | --- |
@@ -68,7 +68,7 @@ For motion blur, select **Export > Movie (MP4)** or choose **Recorded sequence**
 - [Physics](docs/native-physics.md) covers the solver, units and tuning limits. [Local fields](docs/fields.md) cover attractive and repulsive sources, directional acceleration, vortex flow, masks and delayed activation in every dimension. See [numerical checks](docs/qa-fields.md) for the precision and limitations of those effects.
 - [Automation](docs/automation.md) documents JSON scene creation, inspection, validation, edit operations and deterministic tick counts. Start with `bin\meridian-cli.exe schema`. The CLI has no credential requirement or embedded language model.
 - [Animation](docs/animation.md) and [native media](docs/native-media.md) describe interpolation, audio and frame timing.
-- [Release history](docs/verification.md) records the 0.1 and 0.2 builds. The [engine study](docs/engine-review.md) documents the scope of the Unreal, Godot and Unity review. The [editor](docs/qa-workbench.md), [physics](docs/qa-dynamics.md) and [animation](docs/qa-rigging.md) reviews describe subsequent regression tests.
+- [Release history](docs/verification.md) records the 0.1 and 0.2 builds. The [engine study](docs/engine-review.md) documents the scope of the Unreal, Godot and Unity review. The [Blender study](docs/blender.md) covers modeling, animation and tests with real GLB exports. The [editor](docs/qa-workbench.md), [physics](docs/qa-dynamics.md) and [animation](docs/qa-rigging.md) reviews describe subsequent regression tests.
 
 ### Build and test
 

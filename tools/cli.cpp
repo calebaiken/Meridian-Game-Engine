@@ -4,6 +4,7 @@
 #include "engine/renderer.hpp"
 #include "engine/shutter.hpp"
 #include "engine/assets.hpp"
+#include "engine/rig.hpp"
 #include "engine/media.hpp"
 #include "engine/installation.hpp"
 #include "engine/input_map.hpp"
@@ -18,6 +19,7 @@
 #include <charconv>
 #include <iostream>
 #include <optional>
+#include <unordered_set>
 
 namespace {
 using namespace meridian;
@@ -30,6 +32,7 @@ json usage() {
             "meridian-cli new [2D|2.5D|3D] [--view free|isometric|topDown] [--out new-file]",
             "meridian-cli validate scene-file",
             "meridian-cli inspect scene-file",
+            "meridian-cli inspect-model model.glb [--clip INDEX [--time SECONDS]]",
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
@@ -207,7 +210,7 @@ template <class T> T number(const string& arg, T lo, T hi) {
     const auto end = arg.data() + arg.size();
     auto parsed = std::from_chars(arg.data(), end, v);
     if (parsed.ec != std::errc{} || parsed.ptr != end || !(v >= lo && v <= hi))
-        throw std::runtime_error("Invalid export parameter: " + arg);
+        throw std::runtime_error("Invalid numeric parameter: " + arg);
     return v;
 }
 
@@ -215,6 +218,72 @@ const string& optionValue(const std::vector<string>& args, size_t& i) {
     if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
         throw std::runtime_error("Missing value for " + args[i]);
     return args[++i];
+}
+
+json inspectModel(const std::vector<string>& args) {
+    if (args.size() < 2 || args[1].empty() || args[1].starts_with("--") ||
+        _wcsicmp(localFile(args[1]).extension().c_str(), L".glb"))
+        throw std::runtime_error("Choose a local .glb file to inspect");
+    std::optional<int> clip;
+    std::optional<double> time;
+    for (size_t i = 2; i < args.size(); ++i) {
+        const auto& option = args[i];
+        const auto& value = optionValue(args, i);
+        if (option == "--clip" && !clip)
+            clip = number(value, 0, 4095);
+        else if (option == "--time" && !time)
+            time = number(value, 0., 86400.);
+        else
+            throw std::runtime_error("Unknown or repeated model option: " + option);
+    }
+    if (time && !clip)
+        throw std::runtime_error("Choose --clip INDEX when using --time");
+
+    // Run the same importer as the editor. Count shared decoded images once,
+    // even if several materials or maps reference the same pixel storage.
+    ModelImportInfo report;
+    const Model model = loadModel(args[1], &report);
+    std::unordered_set<const Image*> images;
+    uint64_t vertices = 0, indices = 0, textureBytes = 0;
+    for (const auto& mesh : model.meshes) {
+        vertices += mesh.vertices.size();
+        indices += mesh.indices.size();
+        for (const auto& map : mesh.material.maps)
+            if (map.image && images.insert(map.image.get()).second)
+                textureBytes += map.image->rgba.size();
+    }
+    auto xyz = [](Vec3 p) { return json::array({p.x, p.y, p.z}); };
+    const auto clips = animationClips(model);
+    json result = {{"ok", true},
+                   {"meshCount", model.meshes.size()},
+                   {"vertices", vertices},
+                   {"triangles", indices / 3},
+                   {"size", xyz(model.size)},
+                   {"geometryBytes", vertices * sizeof(Vertex) + indices * sizeof(uint32_t)},
+                   {"textureCount", images.size()},
+                   {"textureBytes", textureBytes},
+                   {"rigBytes", rigBytes(model)},
+                   {"unsupportedExtensions", report.unsupportedExtensions},
+                   {"unlistedExtensions", report.unlistedExtensions},
+                   {"skippedChannels", report.skippedChannels},
+                   {"clipCount", clips.size()},
+                   {"clips", json::array()}};
+    for (size_t i = 0; i < clips.size(); ++i) {
+        const auto counts = report.clips.at(i);
+        result["clips"].push_back({{"index", i},
+                                   {"name", clips[i].name},
+                                   {"duration", clips[i].duration},
+                                   {"channels", counts.kept},
+                                   {"skippedChannels", counts.skipped}});
+    }
+    if (clip) {
+        const Animation playback{*clip, 1, 0, false};
+        const double local = clipTime(model, playback, time.value_or(0));
+        Pose pose;
+        samplePose(model, playback, local, pose);
+        result["pose"] = {{"clip", *clip}, {"time", local}, {"min", xyz(pose.min)}, {"max", xyz(pose.max)}};
+    }
+    return result;
 }
 
 json exportImage(const std::vector<string>& args) {
@@ -393,6 +462,8 @@ json run(std::vector<string> args) {
     if (args.empty() || args[0] == "--help" || args[0] == "-h")
         return {{"ok", true}, {"usage", usage()}};
     const auto command = args.front();
+    if (command == "inspect-model")
+        return inspectModel(args);
     if (command == "package")
         return exportProject(args);
     if (command == "render" || command == "movie")

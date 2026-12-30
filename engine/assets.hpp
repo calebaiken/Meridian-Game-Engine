@@ -53,5 +53,15 @@ std::vector<uint8_t> encodePNG(const Image&);
 void savePNG(const Image&, const std::string& path, bool replace = false);
 Mesh primitive(Shape shape, int segments);
 void generateTangents(Mesh& mesh);
-Model loadModel(const std::string& path); // centered and normalized to unit bounds
+// Collected only on request, never retained by a cached Model.
+struct ModelImportInfo {
+    struct Channels {
+        size_t kept = 0, skipped = 0;
+    };
+    std::vector<Channels> clips;
+    std::vector<std::string> unsupportedExtensions;
+    size_t unlistedExtensions = 0, skippedChannels = 0;
+};
+// Centered and normalized to unit bounds. Read the report only on success.
+Model loadModel(const std::string& path, ModelImportInfo* report = nullptr);
 } // namespace meridian

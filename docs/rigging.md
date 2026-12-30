@@ -9,9 +9,29 @@
 
 A scale of `1` runs at the authored rate. A speed of `0` holds one pose. To play a 2.5-second clip backwards once, choose speed `-1`, set the offset to `2.5` seconds and disable looping. The offset is the local clip time at scene time zero.
 
-The engine evaluates `offset + speed * sceneTime` in seconds. Looping wraps to the half-open interval `[0, duration)`, including for negative time. GLB keys use single precision. If a looping sample rounds to the final key at that precision, it wraps to zero. The preceding representable time still plays normally. With looping disabled the engine holds the closest endpoint outside that interval. Clip duration is the latest key across the clip. A channel with a later first key or an earlier last key holds its corresponding endpoint until a new sample is available.
+The engine evaluates `offset + speed * sceneTime` in seconds. Looping wraps to the half-open interval `[0, duration)`, including for negative time. GLB keys use single precision. If a looping sample rounds to the final key at that precision, it wraps to zero. The preceding representable time still plays normally. With looping disabled the engine holds the closest endpoint outside that interval. Clip duration is the latest key across its retained channels. A channel with a later first key or an earlier last key holds its corresponding endpoint until a new sample is available.
 
 The timeline's **K** and **Shift + K** controls author [whole-object and camera keys](animation.md). Use a DCC package to change the skeleton, weight painting or the GLB's embedded animation keys. Physics colliders follow the entity transform. Individual bones and morph targets have no automatically generated colliders.
+
+## Inspect a GLB before linking it
+
+`meridian-cli inspect-model path.glb [--clip INDEX [--time SECONDS]]` runs the editor's full importer on a local GLB. It reads the model without opening a scene or writing any files. For example, with the [CLI](automation.md) from a Release build and a model named `arm.glb` in the current directory, list the clips and inspect the first one at half a second.
+
+```powershell
+$cli = '.\build\out\Release\meridian-cli.exe'
+$model = & $cli inspect-model .\arm.glb | ConvertFrom-Json
+$model.clips
+if ($model.clipCount -gt 0) {
+    $frame = & $cli inspect-model .\arm.glb --clip 0 --time 0.5 | ConvertFrom-Json
+    $frame.pose
+}
+```
+
+The JSON report includes `meshCount`, `vertices`, `triangles`, `size`, `geometryBytes`, `textureCount`, `textureBytes`, `rigBytes`, `clipCount` and `clips`. Each clip has a zero-based `index`, `name`, `duration` in seconds, a count of retained `channels` and a count of `skippedChannels`. A static model returns an empty clip list. Geometry bytes cover imported vertices and 32-bit indices. Texture counts and bytes count each shared decoded RGBA image once. Rig bytes measure retained animation data. These figures describe CPU data and exclude temporary buffers and GPU resources.
+
+Choose an existing clip from 0 through 4095 to add `pose` to the report. Its `time` defaults to zero. The command accepts finite times from 0 through 86400 seconds and holds the final key when the request exceeds the clip's duration. It reports the clamped time and clip index. A missing clip, `--time` without `--clip`, duplicate options or an import failure returns exit code 1 with `ok` set to false and an `error` message on standard error.
+
+**Read the two coordinate systems separately.** The model's `size` is its rest extent in imported units, with a minimum of 0.001 per axis. The sampled `pose.min` and `pose.max` are bounds in normalized model space, centered on the original rest bounds. Motion can carry them beyond ±0.5. Multiply each coordinate by the corresponding `size` component for its displacement from the rest center in imported units.
 
 ## Automation and C++
 
@@ -45,6 +65,14 @@ if (samplePose(model, entity.animation, scene.sampleTime, pose)) {
 
 Initialize COM on the importing thread for embedded images. `Model::rig` owns immutable local geometry, node data, inverse binds and clip tracks. Reuse a separate `Pose` per concurrent sampler. A rest-pose request returns `false` and leaves the scratch pose untouched. A missing or invalid clip raises an exception. Call `clipTime(model, animation, seconds)` to get a cache key for a specific rig and clip. `rigBytes(model)` counts logical data retained by the rig, excluding allocator overhead, temporary working sets and GPU resources.
 
+### Shared key times
+
+The importer groups each clip's tracks by the GLB input accessor that holds their key times. It can reorder interleaved channels because each writes a different node property. Clip indices stay in file order. Each fresh pose performs one interval search per distinct input accessor. Two different accessors containing equal times still get separate searches.
+
+For example, 64 joints referencing a single time array need one search per pose. Each channel still applies its own interpolation, tangents and value width. The current interval lives on the sampler's stack, so independent instances, reverse playback and out-of-order seeks share no mutable cursor. Grouping adds no retained index table or per-pose allocations. Sorting interleaved input uses up to 2 MiB of temporary indices at the node limit. Skinning and morph deformation still process the affected vertices.
+
+### Scene clock
+
 `sampleTransforms` sets `Scene::sampleTime` even when there are no entity keys. `Runtime::step` and `Runtime::advance` set the clock after each completed physics tick. Partial ticks do not advance animation. The runtime divides the integer tick count by the fixed tick rate. When the rate changes, the next segment starts from the elapsed time with a correction for rounding in the previous sum. The sampled time is transient, so saving a scene preserves the clip settings without storing per-frame vertices or the playhead.
 
 ## Transform and file conventions
@@ -73,6 +101,8 @@ The engine mirrors Z into its left-handed space and keeps the rest bounds as a f
 
 Both model import and clip discovery check `extensionsRequired`. Meridian accepts `KHR_materials_unlit`, `KHR_materials_emissive_strength` and `KHR_texture_transform`. Unsupported required features appear by name in the import error. For example, a required clearcoat layer or animation pointer means the export depends on a feature Meridian cannot reproduce. Re-export using the supported material or node tracks. Removing a required declaration alone can lose detail.
 
+Read `unsupportedExtensions` for the first 256 unsupported declarations in `extensionsUsed`, in file order. `unlistedExtensions` counts additional entries. Diagnostic labels show up to 128 printable ASCII bytes, replacing other bytes with a question mark. `skippedChannels` at the top level totals the optional animation channels dropped across all clips. The editor's import message identifies the first unsupported extension and any dropped channels. See [the three Blender exports](blender.md#three-export-checks) for verified examples.
+
 An optional extension can accompany usable core data. Meridian uses the underlying metallic-roughness material, embedded PNG or JPEG, uncompressed geometry and supported animation channels. A Draco or meshopt alternative needs actual core mesh data in the GLB. Meridian skips optional extension channels with no core target node, preserving the order of clips. A clip made entirely of such channels retains its index and samples the rest pose.
 
 Use a single embedded binary buffer. Choose dense float positions, normals and tangents. Use float or normalized unsigned byte or short values for UVs and vertex colors. Texture maps can select UV set 0 or 1. Morph positions, normals and tangents require matching base attributes and float deltas. Keep the joints of every active skin in the selected scene. A declared skeleton node must contain all its joints in its subtree.
@@ -95,14 +125,30 @@ The sampler runs on the CPU. One model plays a single clip at a time. There is n
 ## Reproduce the checks
 
 ```powershell
-ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic' --output-on-failure
+ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic|inspect-model' --output-on-failure
 .\build\out\Release\test-rig-render.exe --warp
 .\build\out\Release\test-rig.exe --benchmark
+.\build\out\Release\test-qa-rig-intervals.exe --benchmark
 ```
 
 The CPU tests generate numerical GLB inputs and exercise inverse binds, parent motion, handedness, morph-before-skin ordering, serialization and rejected inputs. They also cover one simulated hour at 120 Hz, alternating rates, adjacent single-precision keys, escaped labels and signed morph weights. Extension checks cover named errors, a pointer-only clip before a core clip and longer optional tracks surrounding a shorter core timeline. The compression fixtures place opaque alternative bytes beside core geometry and joint animation outputs. They check fallback behavior. They do not test a compression codec.
 
-The render tests check object IDs, pixels, animated bounds, independent phases and the displacement of a cast shadow. The benchmark times full CPU pose evaluation for 12,000 and 60,000 vertices after eight warm-ups. It excludes file decoding, GPU transfers, rendering and presentation. Use `test-rig.exe --fixtures existing-empty-directory` to retain the three numerical GLBs for independent inspection. Existing files are protected.
+The render tests check object IDs, pixels, animated bounds, independent phases and the displacement of a cast shadow. Use `test-rig.exe --fixtures existing-empty-directory` to retain the three numerical GLBs for independent inspection. Existing files are protected.
+
+`test-rig.exe --benchmark` compares one shared time array with 64 distinct arrays on the same 64-joint rigs. Each joint has two keys and each vertex has four influences. For both 12,000 and 60,000 vertices the test alternates which layout runs first at every timestamp. Each layout gets eight warm-ups and 120 measured poses. It reports median and 95th-percentile CPU times and retained rig bytes. After both timers stop, it compares the float bits of vertex positions, normals, tangents, handedness and pose bounds. A geometry mismatch fails the check. Timing has no pass threshold.
+
+The December 30, 2026 Windows Release run found zero differences across 8,640,000 paired vertex samples and 240 paired bounds. The table compares two input layouts on the same sampler.
+
+| Vertices | Input layout | Median CPU time | 95th percentile | Retained rig bytes |
+| ---: | --- | ---: | ---: | ---: |
+| 12,000 | 64 distinct | 0.55045 ms | 0.5955 ms | 1,171,911 |
+| 12,000 | 1 shared | 0.54050 ms | 0.5886 ms | 1,169,895 |
+| 60,000 | 64 distinct | 3.09095 ms | 3.4749 ms | 5,779,911 |
+| 60,000 | 1 shared | 3.07210 ms | 3.4827 ms | 5,777,895 |
+
+The 60,000-vertex median improved slightly while the 95th percentile rose slightly. These timings are specific to this run. Sharing decoded input arrays already saved 2,016 retained bytes per test rig before the interval optimization. A separate instrumented build counted 2,048 searches for 64 distinct inputs across 32 poses, 32 searches for one shared input and 96 for three interleaved inputs.
+
+The independent `test-qa-rig-intervals.exe --benchmark` uses 128 tracks with 513 keys and only 96 vertices to make key lookup a larger fraction of the work. It measures batches of 64 poses. Both benchmarks time full CPU sampling, excluding import, GPU transfers and drawing. Differences on dense animation tracks can be much less visible on large meshes where vertex deformation dominates.
 
 The [cinematic test](../tests/cinematic.cpp) renders a generated two-joint GLB into 18 frames at 320 × 180 and 24 fps on D3D11 WARP. It exports a temporary H.264 movie with silent AAC audio, opens it with Windows Media Foundation and checks the decoded frames and timestamps. The one-second clip runs at double speed, so frame 12 must return to the starting pose.
 

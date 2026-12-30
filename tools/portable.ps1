@@ -29,6 +29,15 @@ foreach ($component in 'Meridian.exe','MeridianPlayer.exe') {
     if ($binary.VersionInfo.ProductVersion -ne $version -or $binary.VersionInfo.FileVersion -ne $version) {
         throw "Build $component matching the current source version first."
     }
+    # A version stamp alone cannot detect a missed link after a library update.
+    $libraries = @('meridian.lib')
+    if ($component -eq 'Meridian.exe') { $libraries += @('editor_core.lib','studio_ui.lib') }
+    foreach ($name in $libraries) {
+        $library = Get-Item -LiteralPath (Join-Path $build "Release/$name")
+        if ($binary.LastWriteTimeUtc -lt $library.LastWriteTimeUtc) {
+            throw "$component predates $name. Relink and retest before packaging."
+        }
+    }
 }
 $expected = @{}
 foreach ($key in $originals.Keys) {

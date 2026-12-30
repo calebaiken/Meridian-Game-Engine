@@ -8,11 +8,14 @@
 | `new [2D\|2.5D\|3D] [--view VIEW]` | Empty version 1 scene with the selected camera. Defaults to 3D. |
 | `validate FILE` | Validation status and counts |
 | `inspect FILE` | Counts and the fully populated scene under `scene` |
+| `inspect-model FILE.glb [--clip INDEX [--time SECONDS]]` | Imported geometry, textures, storage, warnings and animation clips, with optional sampled bounds |
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
 | `render FILE --out IMAGE.png [--view VIEW]` | PNG frame and JSON renderer statistics |
 | `movie FILE --out MOVIE.mp4 [--view VIEW]` | H.264 cinematic, with AAC when the scene has audio |
+
+Use [`inspect-model`](rigging.md#inspect-a-glb-before-linking-it) directly on a local GLB before linking it. A successful import may use fallbacks. Read `unsupportedExtensions`, `unlistedExtensions` and `skippedChannels`, then check each clip’s `channels` and `skippedChannels`. Required features that cannot be loaded fail the command. The zero-based clip must exist. Time defaults to zero and accepts 0 through 86,400 seconds with a clip. Sampling holds at the last key. The file remains unchanged.
 
 Read `schema.views` for the exact [camera view](cameras.md) names. `free` works in every dimension, `isometric` works in 2.5D and 3D, and `topDown` works in 3D. Omit the option to use the authored shot. Export overrides apply to the entire track in memory and preserve the timing of cuts. For a permanent change, patch `/camera/view` and any relevant `/keys/N/camera/view` properties, validate and save a new scene.
 

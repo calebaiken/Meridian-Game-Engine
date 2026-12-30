@@ -128,6 +128,8 @@ void Studio::palette() {
         Move,
         Rotate,
         Scale,
+        PivotCenter,
+        PivotIndividual,
         Focus,
         Perspective,
         Isometric,
@@ -162,6 +164,7 @@ void Studio::palette() {
     };
     const bool object = (selection || fieldSelection) && workspace != 2;
     const bool camera = workspace != 2 || !selection;
+    const bool pivot = workspace != 2 && !drag.mode && !viewMoved && !simulating && !playing && !writer;
     auto* sprite = workspace == 0 && chosen.size() == 1 ? find(scene, selection) : nullptr;
     const bool sheet = sprite && !sprite->locked && sprite->shape == Shape::Sprite;
     Entry commands[] = {
@@ -191,6 +194,8 @@ void Studio::palette() {
         {"Move tool", "W", Op::Move},
         {"Rotate tool", "E", Op::Rotate},
         {"Scale tool", "R", Op::Scale},
+        {"Pivot  /  Selection center", individualOrigins ? "" : "Active", Op::PivotCenter, pivot},
+        {"Pivot  /  Individual origins", individualOrigins ? "Active" : "", Op::PivotIndividual, pivot},
         {"Frame selection", "F", Op::Focus},
         {"Perspective camera", "", Op::Perspective, camera && scene.dimension != Dimension::Flat},
         {"Isometric camera", "", Op::Isometric,
@@ -371,6 +376,10 @@ void Studio::palette() {
     case Op::Scale:
         switchWorkspace(0);
         tool = int(op) - int(Op::Select);
+        break;
+    case Op::PivotCenter:
+    case Op::PivotIndividual:
+        setIndividualOrigins(op == Op::PivotIndividual);
         break;
     case Op::Focus:
         focus();
@@ -737,6 +746,8 @@ void Studio::modals() {
              "Shift + click selects a range. Drag across empty space with Q to select centers.");
         note("H hides or shows, Ctrl + L locks or unlocks. X toggles snapping. Right-click the magnet to "
              "edit step sizes. Esc cancels an active transform.");
+        note("Choose Individual origins in the group inspector to rotate or scale each object in place. "
+             "Ctrl + P also finds both pivot settings.");
         note("Ctrl + E exports a PNG of the current shot.");
         note("Ctrl + N / O / S    New, open or save a scene\nCtrl + I    Import a model, sprite or audio "
              "file\nCtrl + D    Duplicate object     •     Delete    Remove\nCtrl + Z / Y    Undo or redo    "

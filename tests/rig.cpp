@@ -1,7 +1,14 @@
 #include "rig-fixtures.hpp"
 #include "engine/runtime.hpp"
+#include <array>
+#include <bit>
 using namespace rigchecks;
 using namespace meridian;
+#ifdef MERIDIAN_RIG_INTERVAL_PROBE
+namespace meridian::animation_detail {
+extern thread_local size_t intervalSearches;
+}
+#endif
 void checkHierarchy(Temp& tmp) {
     auto path = tmp.write(hierarchy());
     auto model = loadModel(path);
@@ -517,14 +524,105 @@ Builder weightedTriangles(int count) {
     b.doc["skins"] = Json::array({{{"joints", jointIds}}});
     return b;
 }
+void shareJointTimes(Builder& b) {
+    auto& samplers = b.doc["animations"][0]["samplers"];
+    const int common = samplers[0]["input"];
+    for (auto& sampler : samplers)
+        sampler["input"] = common;
+}
+// These channels alternate between three input accessors. A STEP translation
+// leads a cubic and a morph track on clock A. Clock B has adjacent float keys.
+// Clock C is constant. The control file has identical data in eight accessors.
+Builder mixedClocks(bool share) {
+    Builder b;
+    b.doc["nodes"].push_back({{"children", {0}}});
+    b.doc["nodes"].push_back({{"children", {1}}});
+    b.doc["scenes"][0]["nodes"] = {2};
+    b.doc["nodes"][0]["weights"] = {0, 0};
+    b.prim()["targets"] =
+        Json::array({{{"POSITION", b.sparse(1, {.75f, 0, 0})}}, {{"POSITION", b.sparse(2, {0, .5f, 0})}}});
+    const Floats clockA{.25f, .5f, 1.25f}, clockB{0, .5f, std::nextafter(.5f, 1.f), 2}, clockC{.75f};
+    b.track("Clocks", 1, "translation", clockA, {0, 0, 0, 0, 1, 0, 0, 2, 0}, "STEP");
+    b.track("", 0, "scale", clockB, {1, 1, 1, 1, 1, 1, 2, 1, 1, 2, 1.5f, 1}, "LINEAR", 0);
+    b.track("", 2, "scale", clockC, {1, 1, 1}, "LINEAR", 0);
+    b.track("", 0, "translation", clockA,
+            {0, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 1, 0, 0, .5f, 0, 0, 2, 0, 0, 3, 0, 0, 0, 0, 0},
+            "CUBICSPLINE", 0);
+    b.track("", 1, "rotation", clockB, {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 1, 0}, "LINEAR", 0);
+    b.track("", 2, "translation", clockC, {0, 0, 0}, "STEP", 0);
+    b.track("", 0, "weights", clockA, {0, 0, 1, .5f, .25f, 1}, "LINEAR", 0);
+    b.track("", 2, "rotation", clockB, {0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0}, "STEP", 0);
+    if (share) {
+        auto& samplers = b.doc["animations"][0]["samplers"];
+        for (size_t i = 3; i < samplers.size(); ++i)
+            samplers[i]["input"] = samplers[i % 3]["input"];
+    }
+    return b;
+}
+
+auto bits(Vec3 v) {
+    return std::bit_cast<std::array<uint32_t, 3>>(v);
+}
+bool sameDeformation(const Vertex& x, const Vertex& y) {
+    return bits(x.position) == bits(y.position) && bits(x.normal) == bits(y.normal) &&
+           bits(x.tangent) == bits(y.tangent) &&
+           std::bit_cast<uint32_t>(x.handedness) == std::bit_cast<uint32_t>(y.handedness);
+}
+void checkIntervals(Temp& tmp) {
+    const auto shared = tmp.load(mixedClocks(true)), distinct = tmp.load(mixedClocks(false));
+    const std::array<double, 13> times{.5,   std::nextafter(.5f, 1.f), .25, 2,    0,     -.125,
+                                       .375, std::nextafter(.5f, 0.f), .75, 1.25, 1.875, 2.125,
+                                       .5};
+    Pose p, q;
+    for (const auto& a : {Animation{0, 1, 0, false}, Animation{0, 1, 0, true}, Animation{0, -2, .5f, true}})
+        for (double t : times) {
+            expect(samplePose(shared, a, t, p) && samplePose(distinct, a, t, q),
+                   "Missing clock fixture pose");
+            expect(bits(p.min) == bits(q.min) && bits(p.max) == bits(q.max), "Shared clock changed bounds");
+            for (size_t i = 0; i < 3; ++i) {
+                const auto& x = p.vertices.at(0).at(i);
+                const auto& y = q.vertices.at(0).at(i);
+                expect(sameDeformation(x, y), "Interleaving changed pose bits");
+            }
+        }
+    // Independent model-space coordinates for the half-second STEP, cubic,
+    // and linear morph samples, followed one float later by a doubled X scale.
+    const Animation a{0, 1, 0, false};
+    samplePose(shared, a, .5, p);
+    position(p, 0, {0, 0, 0});
+    position(p, 1, {1.375f, 0, 0});
+    position(p, 2, {0, 1.125f, 0});
+    samplePose(shared, a, std::nextafter(.5f, 1.f), p);
+    position(p, 1, {2.75f, 0, 0});
+    samplePose(shared, a, .375, p);
+    position(p, 0, {-.21875f, -.5f, 0});
+}
+
+#ifdef MERIDIAN_RIG_INTERVAL_PROBE
+void probeIntervals(Temp& tmp) {
+    const auto searches = [](const Model& model) {
+        Pose pose;
+        animation_detail::intervalSearches = 0;
+        for (int i = 0; i < 32; ++i)
+            samplePose(model, {0, 1, 0, false}, i / 16., pose);
+        return animation_detail::intervalSearches;
+    };
+    auto b = weightedTriangles(1200);
+    const auto separate = searches(tmp.load(b));
+    shareJointTimes(b);
+    const auto shared = searches(tmp.load(b));
+    const auto interleaved = searches(tmp.load(mixedClocks(true)));
+    std::cout << "32 poses, 64 distinct clocks " << separate << ", one shared clock " << shared
+              << ", three interleaved clocks " << interleaved << " interval searches\n";
+    expect(separate == 2048 && shared == 32 && interleaved == 96, "Unexpected key interval search count");
+}
+#endif
+
 void checkMemory(Temp& tmp) {
     constexpr int count = 1200;
     auto a = weightedTriangles(count);
     auto separate = tmp.load(a);
-    auto& times = a.doc["animations"][0]["samplers"];
-    const int shared = times[0]["input"];
-    for (auto& sampler : times)
-        sampler["input"] = shared;
+    shareJointTimes(a);
     auto same = tmp.load(a);
     expect(rigBytes(separate) - rigBytes(same) == 63 * (2 * sizeof(float) + sizeof(Floats)),
            "Shared time keys decoded separately");
@@ -553,28 +651,65 @@ void checkMemory(Temp& tmp) {
           "Sparse delta affected another vertex");
 }
 void benchmark(Temp& temp, int count) {
-    auto model = temp.load(weightedTriangles(count));
-    Pose pose;
-    std::vector<double> milliseconds;
+    auto b = weightedTriangles(count);
+    std::array<Model, 2> models;
+    models[0] = temp.load(b);
+    shareJointTimes(b);
+    models[1] = temp.load(std::move(b));
+    constexpr int warmups = 8, frames = 120;
+    std::array<Pose, 2> poses;
+    std::array<std::array<double, frames>, 2> samples{};
     using Clock = std::chrono::steady_clock;
     double maxZ = 0;
-    for (int i = -8; i < 120; i++) {
-        auto start = Clock::now();
-        samplePose(model, {0}, i / 60., pose);
-        auto elapsed = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
-        if (i >= 0)
-            milliseconds.push_back(elapsed);
-        maxZ = std::max(maxZ, std::abs(double(pose.min.z)));
+    size_t vertexDifferences = 0, boundDifferences = 0;
+    for (int i = -warmups; i < frames; ++i) {
+        const double time = i / 60.;
+        // Alternate which model samples each time first. Compare only after
+        // both clocks stop, with separate reusable output buffers.
+        for (int j = 0; j < 2; ++j) {
+            const int side = (i + warmups + j) % 2;
+            auto& pose = poses[side];
+            const auto start = Clock::now();
+            const bool sampled = samplePose(models[side], {0}, time, pose);
+            const auto elapsed = Clock::now() - start;
+            if (!sampled || pose.vertices.size() != 1 || pose.vertices[0].size() != size_t(count))
+                throw std::runtime_error("Benchmark returned incomplete geometry");
+            if (i >= 0)
+                samples[side][i] = std::chrono::duration<double, std::milli>(elapsed).count();
+        }
+        if (i < 0)
+            continue;
+        const auto& x = poses[0];
+        const auto& y = poses[1];
+        maxZ = std::max(maxZ, std::abs(double(x.min.z)));
+        if (bits(x.min) != bits(y.min) || bits(x.max) != bits(y.max))
+            ++boundDifferences;
+        for (int v = 0; v < count; ++v)
+            if (!sameDeformation(x.vertices[0][v], y.vertices[0][v]))
+                ++vertexDifferences;
     }
-    expect(pose.vertices[0].size() == count && maxZ > .65, "Benchmark did not deform all vertices");
-    std::sort(milliseconds.begin(), milliseconds.end());
-    std::cout << count << " vertices, 64 joints, 4 influences per vertex, 120 CPU samples after 8 warm-ups. "
-              << "Median " << (milliseconds[59] + milliseconds[60]) * .5 << " ms, p95 " << milliseconds[113]
-              << " ms, " << rigBytes(model) << " retained rig bytes. No GPU upload or draw.\n";
+    std::cout << count << " vertices, 64 joints, 4 influences per vertex, " << frames << " CPU samples after "
+              << warmups << " warm-ups per layout. No GPU upload or draw.\n";
+    for (int side = 0; side < 2; ++side) {
+        auto& ms = samples[side];
+        std::sort(ms.begin(), ms.end());
+        std::cout << (side ? "1 shared input" : "64 distinct inputs") << " median " << (ms[59] + ms[60]) * .5
+                  << " ms, p95 " << ms[113] << " ms, " << rigBytes(models[side]) << " retained rig bytes.\n";
+    }
+    std::cout << vertexDifferences << " of " << count * frames << " vertex samples differ, "
+              << boundDifferences << " of " << frames << " poses differ in bounds.\n";
+    expect(maxZ > .65 && !vertexDifferences && !boundDifferences, "Benchmark deformation mismatch");
 }
 int main(int argc, char** argv) {
     try {
         Temp tmp;
+#ifdef MERIDIAN_RIG_INTERVAL_PROBE
+        if (argc != 2 || std::string_view(argv[1]) != "--interval-probe")
+            throw std::runtime_error("Instrumented build requires --interval-probe");
+        probeIntervals(tmp);
+#else
+        if (argc == 2 && std::string_view(argv[1]) == "--interval-probe")
+            throw std::runtime_error("Recompile separately with MERIDIAN_RIG_INTERVAL_PROBE");
         checkHierarchy(tmp);
         checkSkin(tmp);
         checkMorph(tmp);
@@ -587,6 +722,7 @@ int main(int argc, char** argv) {
         checkImportConstraints(tmp);
         checkBad(tmp);
         checkMemory(tmp);
+        checkIntervals(tmp);
         if (argc == 2 && std::string_view(argv[1]) == "--benchmark") {
             benchmark(tmp, 12000);
             benchmark(tmp, 60000);
@@ -599,6 +735,7 @@ int main(int argc, char** argv) {
             skin().save(dir / "skin.glb");
             morph().save(dir / "morph.glb");
         }
+#endif
         std::cout << checks << " model animation checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << "After " << checks << " animation checks: " << e.what() << '\n';

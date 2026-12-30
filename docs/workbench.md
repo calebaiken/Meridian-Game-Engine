@@ -46,7 +46,12 @@ The marquee uses each object's projected center. It can include objects obscured
 | X, snapping | Right-click the magnet for move distance, angle and scale step. Hold Ctrl during a drag to invert snapping. |
 | Esc | Cancel an active transform without adding an undo step |
 
-Groups use the arithmetic center of editable members. Moving or rotating the group preserves spacing. Axis scaling updates that dimension of each object's local size and the same world component of its position relative to the pivot. A rotated object stays free of shear. Uniform scaling in 2D preserves thickness. In the group inspector, edit the center numerically, align centers on a common coordinate or assign a color. A duplicate offsets its recorded position keys along with its base transform.
+Select several objects and choose **Pivot** in the group inspector, or press **Ctrl + P** and type **Pivot**. Both modes keep a shared handle at the arithmetic mean of editable origins. Hidden selected objects still participate. Locked objects stay fixed and do not contribute to the mean.
+
+- **Selection center** is the default. Rotation preserves spacing around the shared handle. Scaling changes both sizes and positions relative to that handle.
+- **Individual origins** rotates or scales each object in place. Gold markers identify the individual centers. Use this to resize several parts without changing their spacing.
+
+The choice lasts for this editor session. Translation, snapping and alignment work the same in either mode. An axis scale changes the corresponding local size without introducing shear. In 2D, uniform scaling preserves thickness. Press **Esc** to cancel a drag or **Ctrl + Z** to undo a completed drag. The group inspector also lets you edit the center, align members or assign a color. A duplicate offsets its recorded position keys along with its base transform.
 
 The inspector labels X, Y and Z beside each value. Drag the number to adjust it, hover for more digits or Ctrl + click to type. Narrow fields shorten long numbers for display without changing the stored coordinate.
 
@@ -145,7 +150,7 @@ Hover over the filename for the full path. The editor checks the complete Radian
 
 ## Model import
 
-Choose **Import asset** or press **Ctrl + I** to select a GLB. The model appears at the camera target and the view frames it. **Ctrl + Z** removes the import and restores the previous camera in one step. **Ctrl + Y** restores them together.
+Choose **Import asset** or press **Ctrl + I** to select a GLB. The model appears at the camera target and the view frames it. Check the footer for any skipped animation channels or unsupported extensions. Hover a shortened message for details. [Inspect the file](rigging.md#inspect-a-glb-before-linking-it) for a per-clip breakdown. **Ctrl + Z** removes the import and restores the previous camera in one step. **Ctrl + Y** restores them together.
 
 The initial mesh upload and the inspector’s clip list use the same decoded model. An explicit reimport replaces the cached mesh for every object linked to that file. Other asset paths keep their caches. Use **File > Reload linked visuals** to refresh all linked files after editing them elsewhere. Undo restores scene edits and camera movement. It cannot restore earlier versions of an external file.
 

@@ -265,6 +265,116 @@ struct StudioChecks {
         s.stillWidth = 1920;
         s.stillHeight = 1080;
     }
+    void pivotChecks() {
+        auto& io = ImGui::GetIO();
+        const auto flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        Scene group;
+        group.dimension = Dimension::Flat;
+        group.camera = defaultCamera(group.dimension);
+        group.camera.position.x = group.camera.target.x = 4;
+        for (float x : {0.f, 2.f, 10.f, 100.f}) {
+            auto& e = group.entities.emplace_back();
+            e.id = uint32_t(group.entities.size());
+            e.position = {x, 1, 0};
+            e.locked = x == 100;
+        }
+        s.loaded(group, {});
+        s.selectAll();
+        const auto original = serializeScene(group);
+        const auto revision = s.revision;
+        s.beginTransform(3, 0, {});
+        require(!s.individualOrigins && s.drag.pivot == Vec3{4, 1, 0} && s.drag.targets.size() == 3,
+                "Default group pivot averages unlocked origins, excluding a locked active member");
+        s.setIndividualOrigins(true);
+        require(!s.individualOrigins, "The pivot command is unavailable during a gesture");
+        s.individualOrigins = true; // Simulate a preference change arriving independently of the UI.
+        s.applyTransform({}, 0, {2, 1, 1});
+        const auto& items = s.scene.entities;
+        require(items[0].position.x == -4 && items[1].position.x == 0 && items[2].position.x == 16 &&
+                    items[3].position.x == 100 && items[3].size.x == 1,
+                "A center scale keeps its original pivot throughout the drag");
+        s.cancelGesture();
+        s.beginTransform(3, -1, {});
+        s.individualOrigins = false;
+        s.applyTransform({}, 0, {2, 2, 1});
+        for (size_t i = 0; i < items.size(); ++i)
+            require(items[i].position == group.entities[i].position &&
+                        items[i].size == (items[i].locked ? Vec3{1, 1, 1} : Vec3{2, 2, 1}),
+                    "Individual scale keeps every origin and preserves planar thickness");
+        s.cancelGesture();
+        frame();
+        frame();
+        click(1280, 394);
+        key(ImGuiKey_DownArrow);
+        key(ImGuiKey_Enter);
+        frame();
+        require(s.individualOrigins && !s.dirty && s.revision == revision && s.history.empty() &&
+                    serializeScene(s.scene) == original,
+                "The inspector changes only the editor pivot preference");
+        s.snap = true;
+        key(ImGuiKey_E);
+        drag(744.5f, 391.6f, 682.5f, 329.6f, true);
+        require(!s.dirty && s.history.empty() && serializeScene(s.scene) == original,
+                "Escape restores the pre-rotation scene");
+        drag(744.5f, 391.6f, 682.5f, 329.6f);
+        for (size_t i = 0; i < items.size(); ++i)
+            require(items[i].position == group.entities[i].position &&
+                        items[i].rotation.z == (items[i].locked ? 0.f : 90.f),
+                    "Snapped ring rotation turns each unlocked object in place");
+        const auto rotated = serializeScene(s.scene);
+        require(s.history.size() == 1 && s.dirty, "A multi-object rotation makes one edit");
+        chord(ImGuiKey_Z);
+        require(!s.dirty && s.individualOrigins && serializeScene(s.scene) == original,
+                "Undo restores the scene and leaves the pivot preference intact");
+        palette("selection center");
+        require(!s.individualOrigins && s.future.size() == 1 && !s.dirty, "Pivot preference keeps redo");
+        chord(ImGuiKey_Y);
+        require(!s.individualOrigins && serializeScene(s.scene) == rotated,
+                "Redo restores the stored result even after switching pivots");
+        palette("individual origins");
+        key(ImGuiKey_W);
+        drag(752.5f, 391.6f, 794.f, 391.6f);
+        for (size_t i = 0; i < items.size(); ++i)
+            require(items[i].position.x == group.entities[i].position.x + (items[i].locked ? 0.f : .5f),
+                    "Translation still snaps the common handle and preserves spacing");
+
+        Scene calibration;
+        calibration.name = "Pivot alignment";
+        calibration.style = Style::Realistic;
+        calibration.camera.view = CameraView::Isometric;
+        calibration.camera.target.y = .7f;
+        calibration.camera.span = 9.6f;
+        auto probe = [&](Shape shape, const char* name, Vec3 position, Vec3 color) {
+            auto& e = calibration.entities.emplace_back();
+            e.id = uint32_t(calibration.entities.size());
+            e.name = name;
+            e.shape = shape;
+            e.position = position;
+            e.size = {2, 1.4f, 1.2f};
+            e.color = color;
+        };
+        probe(Shape::Box, "Rose box", {-4, .7f, 0}, {.81f, .33f, .41f});
+        probe(Shape::Cylinder, "Amber cylinder", {0, .7f, 4}, {.96f, .7f, .28f});
+        probe(Shape::Box, "Teal box", {4, .7f, 0}, {.31f, .69f, .66f});
+        probe(Shape::Cylinder, "Violet cylinder", {0, .7f, -4}, {.65f, .5f, .81f});
+        s.loaded(calibration, {});
+        s.selectAll();
+        frame();
+        key(ImGuiKey_E);
+        drag(682, 463, 725, 463);
+        require(s.individualOrigins && s.history.size() == 1 && s.chosen.size() == 4,
+                "An editor preference survives changing documents");
+        for (size_t i = 0; i < items.size(); ++i)
+            require(items[i].position == calibration.entities[i].position && items[i].rotation.y == 30,
+                    "The shared isometric handle rotates each probe about its own Y axis");
+        io.AddMousePosEvent(160, 400);
+        frame();
+        capture(L"pivot.png");
+        s.snap = false;
+        s.setIndividualOrigins(false);
+        io.ConfigFlags = flags;
+    }
     void navigationChecks() {
         Scene scene;
         scene.dimension = Dimension::Flat;
@@ -858,7 +968,8 @@ struct StudioChecks {
         const auto file = localFile(source);
         s.import(source);
         require(s.error.empty() && s.scene.entities.size() == 2 && s.selection == s.scene.entities[1].id &&
-                    s.scene.camera.span != world.camera.span && s.history.size() == 1,
+                    s.scene.camera.span != world.camera.span && s.history.size() == 1 &&
+                    s.status == "Asset imported",
                 "Adding and framing a GLB creates one undo step");
         require(s.rigPath == source && s.rigLabels.size() == 4 && s.rigLabels.front().starts_with("Child"),
                 "The first inspector selection already has the decoded clip labels");
@@ -900,6 +1011,25 @@ struct StudioChecks {
         frame();
         require(!s.renderer.stats().assetLoads && s.renderer.warning().empty(),
                 "A valid same-path reimport is ready on the first draw");
+        auto mixed = rigchecks::hierarchy();
+        mixed.doc["extensionsUsed"] = {"KHR_animation_pointer", "KHR_materials_anisotropy"};
+        mixed.doc["materials"] =
+            rigchecks::Json::array({{{"pbrMetallicRoughness", {{"metallicFactor", .25}}}}});
+        mixed.prim()["material"] = 0;
+        mixed.track("", 0, "weights", {0, 1}, {.25f, .5f}, "LINEAR", 0);
+        mixed.doc["animations"][0]["channels"].back()["target"] = {
+            {"path", "pointer"},
+            {"extensions",
+             {{"KHR_animation_pointer", {{"pointer", "/materials/0/pbrMetallicRoughness/metallicFactor"}}}}}};
+        require(fs::remove(file), "Release the imported file before replacing its contents");
+        mixed.save(file);
+        s.import(source);
+        frame();
+        require(
+            s.error.empty() && s.status.find("Skipped 1 animation channel") != std::string::npos &&
+                s.status.find("KHR_animation_pointer and 1 more") != std::string::npos &&
+                s.rigLabels.size() == 8 && s.history.size() == 3,
+            "An optional material channel warns without suppressing usable motion or adding an undo step");
         s.loaded({}, {});
     }
     void animatedPreviewChecks() {
@@ -1434,6 +1564,14 @@ struct StudioChecks {
         fs::remove(project);
         s.loaded(Scene{}, {});
     }
+    void palette(const char* name) {
+        chord(ImGuiKey_P);
+        frame();
+        ImGui::GetIO().AddInputCharactersUTF8(name);
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+    }
     void cameraChecks() {
         auto& io = ImGui::GetIO();
         const auto flags = io.ConfigFlags;
@@ -1469,14 +1607,6 @@ struct StudioChecks {
             frame();
         };
         inspectorTop();
-        auto palette = [&](const char* name) {
-            chord(ImGuiKey_P);
-            frame();
-            io.AddInputCharactersUTF8(name);
-            frame();
-            key(ImGuiKey_Enter);
-            frame();
-        };
         auto popup = []() {
             return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
         };
@@ -2477,6 +2607,7 @@ struct StudioChecks {
                 "Open scene");
         fs::remove(p);
         selectionChecks();
+        pivotChecks();
         navigationChecks();
         viewportRecoveryChecks();
         controlChecks();

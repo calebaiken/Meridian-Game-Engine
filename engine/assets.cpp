@@ -163,19 +163,37 @@ struct TexturePool {
         dst.maps[Emissive] = get(mat.emissive_texture);
     }
 };
-void checkExtensions(const cgltf_data& data) {
+bool supportedExtension(std::string_view name) {
+    return name == "KHR_texture_transform" || name == "KHR_materials_unlit" ||
+           name == "KHR_materials_emissive_strength";
+}
+std::string extensionLabel(std::string_view name) {
+    // Keep file-supplied labels on one line in both the status bar and CLI.
+    std::string label(name.substr(0, 128));
+    for (char& c : label)
+        if (c < ' ' || c > '~')
+            c = '?';
+    if (name.size() > label.size())
+        label += "...";
+    return label.empty() ? "(unnamed)" : label;
+}
+// Each declaration is a separate mutable JSON string owned by cgltf. Decode
+// it once, using the length so an escaped NUL cannot turn a prefix into a match.
+std::string_view decodeDeclaration(char* declaration) {
+    return {declaration, cgltf_decode_string(declaration)};
+}
+void checkExtensions(cgltf_data& data) {
     // cgltf parses several extensions which the engine cannot render.
     // Optional alternatives can fall back to their core glTF representations.
     std::string missing;
     for (size_t i = 0; i < data.extensions_required_count; ++i) {
-        std::string_view name(data.extensions_required[i]);
+        auto name = decodeDeclaration(data.extensions_required[i]);
         verify(!name.empty(), "Empty GLB required extension name");
-        if (name == "KHR_texture_transform" || name == "KHR_materials_unlit" ||
-            name == "KHR_materials_emissive_strength")
+        if (supportedExtension(name))
             continue;
         if (!missing.empty())
             missing += ", ";
-        missing += name.substr(0, 128);
+        missing += extensionLabel(name);
         if (missing.size() > 512) {
             missing += "...";
             break;
@@ -408,10 +426,30 @@ std::vector<ClipInfo> animationClips(const std::string& path) {
     auto data = parseGLB(bytes);
     return detail::readClipInfo(*data);
 }
-Model loadModel(const std::string& name) {
+Model loadModel(const std::string& name, ModelImportInfo* report) {
     auto bytes = readBytes(name, 256u << 20);
     std::vector<uint8_t> visible;
     auto data = parseGLB(bytes, &visible);
+    if (report) {
+        *report = {};
+        for (size_t i = 0; i < data->extensions_used_count; ++i) {
+            auto extension = decodeDeclaration(data->extensions_used[i]);
+            if (supportedExtension(extension))
+                continue;
+            if (report->unsupportedExtensions.size() < 256)
+                report->unsupportedExtensions.emplace_back(extensionLabel(extension));
+            else
+                ++report->unlistedExtensions;
+        }
+        report->clips.resize(data->animations_count);
+        for (size_t i = 0; i < data->animations_count; ++i)
+            report->clips[i].kept = data->animations[i].channels_count;
+        for (auto [clip, original] : data.get_deleter().fullCounts) {
+            const auto skipped = original - clip->channels_count;
+            report->clips[size_t(clip - data->animations)].skipped = skipped;
+            report->skippedChannels += skipped;
+        }
+    }
     bool rigged = data->animations_count != 0 || data->skins_count != 0;
     for (size_t i = 0; !rigged && i < data->meshes_count; ++i)
         rigged = data->meshes[i].primitives_count && data->meshes[i].primitives[0].targets_count;

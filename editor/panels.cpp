@@ -513,6 +513,12 @@ void Studio::settings() {
         commit("Shadows changed");
     lightingControls(nullptr);
 }
+void Studio::setIndividualOrigins(bool enabled) {
+    if (drag.mode || viewMoved || simulating || playing || writer || workspace == 2)
+        return;
+    individualOrigins = enabled;
+    status = enabled ? "Pivot set to individual origins" : "Pivot set to selection center";
+}
 void Studio::groupInspector() {
     auto* active = find(scene, selection);
     if (!active)
@@ -572,7 +578,20 @@ void Studio::groupInspector() {
                 commit("Centers aligned");
             }
         }
-        note("Move, rotate or scale in the viewport. Locked objects stay fixed.");
+    }
+    constexpr const char* pivots[] = {"Selection center", "Individual origins"};
+    int pivotIndex = individualOrigins ? 1 : 0;
+    I::BeginDisabled(drag.mode || viewMoved || targets.size() < 2);
+    label("Pivot", .24f);
+    if (choice("##groupPivot", pivotIndex, pivots))
+        setIndividualOrigins(pivotIndex == 1);
+    I::EndDisabled();
+    if (targets.size() < 2)
+        note("Unlock another object to use a group pivot.");
+    else
+        note(individualOrigins ? "Rotate and scale each object in place."
+                               : "Rotate and scale around the center of the unlocked objects.");
+    if (workspace == 0) {
         section("Surface");
         auto color = targets.front()->color;
         bool recolor = tint("Set color", color);

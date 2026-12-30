@@ -140,6 +140,8 @@ void Studio::beginTransform(int mode, int axis, ImVec2 mouse) {
     }
     if (mode == 4)
         return;
+    // The shared handle stays at the mean for hit testing, snapping and pointer angles.
+    drag.individualOrigins = individualOrigins;
     drag.targets.reserve(chosen.size());
     double sum[3]{};
     for (size_t i = 0; i < scene.entities.size(); i++) {
@@ -176,8 +178,10 @@ void Studio::applyTransform(Vec3 offset, float angle, Vec3 resize) {
         if (drag.mode == 1)
             position = v3(as(t.position) + as(offset));
         if (drag.mode == 2 && angle != 0) {
-            auto local = as(t.position) - center;
-            position = v3(center + XMVector3TransformNormal(local, rotation));
+            if (!drag.individualOrigins) {
+                auto local = as(t.position) - center;
+                position = v3(center + XMVector3TransformNormal(local, rotation));
+            }
             angles = worldAngles(t.rotation, e.rotation, rotationAxis, angle, rotation);
         }
         if (drag.mode == 3) {
@@ -185,7 +189,8 @@ void Studio::applyTransform(Vec3 offset, float angle, Vec3 resize) {
                 if (resize[j] == 1)
                     continue;
                 size[j] = std::clamp(t.size[j] * resize[j], .0001f, 100000.f);
-                position[j] = drag.pivot[j] + (t.position[j] - drag.pivot[j]) * resize[j];
+                if (!drag.individualOrigins)
+                    position[j] = drag.pivot[j] + (t.position[j] - drag.pivot[j]) * resize[j];
             }
         }
         for (int j = 0; j < 3; ++j) {
@@ -616,6 +621,8 @@ void Studio::screen() {
             }
         }
         if (!film && selection && (tool || chosen.size() > 1)) {
+            const bool inPlace = (tool == 2 || tool == 3) &&
+                                 (drag.mode ? drag.individualOrigins : individualOrigins);
             double sum[3]{};
             size_t shown = 0;
             for (const auto& e : scene.entities) {
@@ -627,6 +634,8 @@ void Studio::screen() {
                         p.y >= origin.y + shelf && p.y <= end.y) {
                         dl->AddCircle(p, 5, ink(bg, .9f), 16, 3.f);
                         dl->AddCircle(p, 5, ink(e.locked ? muted : gold), 16, 1.3f);
+                        if (inPlace && !e.locked)
+                            dl->AddCircleFilled(p, 3, ink(gold), 16);
                         ++shown;
                     }
                 }
