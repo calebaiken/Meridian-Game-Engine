@@ -1,0 +1,76 @@
+Meridian 0.12.0 | Ubuntu 24.04 x86-64 | 2026-12-30T07:46:34Z
+Source 677b3528705a0fe75c398afa584b4349630e165e
+Xvfb, Mesa software Vulkan and dummy audio. Physical hardware not tested.
+
+ 1/42 Test  #1: scene ............................   Passed    1.23 sec
+ 2/42 Test  #2: physics ..........................   Passed    0.29 sec
+ 3/42 Test  #3: fields ...........................   Passed    0.04 sec
+ 4/42 Test  #4: qa-fields ........................   Passed    0.03 sec
+ 5/42 Test  #5: sprites ..........................   Passed    0.05 sec
+ 6/42 Test  #6: runtime ..........................   Passed    0.03 sec
+ 7/42 Test  #7: rig ..............................   Passed    0.11 sec
+ 8/42 Test  #8: layers ...........................   Passed    0.03 sec
+ 9/42 Test  #9: qa-dynamics ......................   Passed    0.03 sec
+10/42 Test #10: qa-sensors .......................   Passed    0.03 sec
+11/42 Test #11: prefilter ........................   Passed    0.90 sec
+12/42 Test #12: qa-prefilter .....................   Passed    0.76 sec
+13/42 Test #13: qa-rotation ......................   Passed    0.03 sec
+14/42 Test #14: playback .........................   Passed    0.03 sec
+15/42 Test #15: qa-playback ......................   Passed    0.03 sec
+16/42 Test #16: qa-transport .....................   Passed    0.03 sec
+17/42 Test #17: input-map ........................   Passed    0.05 sec
+18/42 Test #18: qa-input-map .....................   Passed    0.04 sec
+19/42 Test #19: responses ........................   Passed    0.03 sec
+20/42 Test #20: qa-responses .....................   Passed    0.03 sec
+21/42 Test #21: input-trace ......................   Passed    0.07 sec
+22/42 Test #22: qa-input-trace ...................   Passed    0.05 sec
+23/42 Test #23: qa-camera ........................   Passed    0.04 sec
+24/42 Test #24: shutter ..........................   Passed    0.03 sec
+25/42 Test #25: qa-shutter .......................   Passed    0.04 sec
+26/42 Test #26: qa-rig-intervals .................   Passed    0.04 sec
+27/42 Test #27: box ..............................   Passed    0.03 sec
+28/42 Test #28: qa-box ...........................   Passed    0.06 sec
+29/42 Test #29: rig-color ........................   Passed    0.06 sec
+30/42 Test #30: qa-color-tracks ..................   Passed    0.06 sec
+31/42 Test #31: qa-color-import ..................   Passed    0.08 sec
+32/42 Test #32: curve-detail .....................   Passed    0.09 sec
+33/42 Test #33: qa-curve-detail ..................   Passed    0.25 sec
+34/42 Test #34: linux-files ......................   Passed    0.06 sec
+35/42 Test #35: linux-images .....................   Passed    0.06 sec
+36/42 Test #36: linux-input ......................   Passed    0.04 sec
+37/42 Test #37: linux-launch .....................   Passed    0.04 sec
+38/42 Test #38: linux-media ......................   Passed    0.44 sec
+39/42 Test #39: linux-package ....................   Passed    0.61 sec
+40/42 Test #40: linux-dialogs ....................   Passed    0.46 sec
+41/42 Test #41: qa-dynamics-accuracy .............   Passed    0.04 sec
+42/42 Test #42: cli-headless .....................   Passed    0.37 sec
+
+100% tests passed, 0 tests failed out of 42
+Total Test time (real) =   6.87 sec
+
+34: 173 Linux file checks passed
+35: Linux image IO passed 349 checks including embedded PNG and JPEG
+36: 282 Linux input checks passed across 47 keys, 12 buttons and live remapping.
+37: 49 Linux player launch checks passed
+38: 308 Linux media checks passed
+39: 244 Linux package checks passed, including five deterministic interventions
+40: 54 Linux dialog checks passed with SDL dummy video and wrapped desktop calls.
+42: 12 display-free launches passed. UTF-8 paths, schema, edits, ticks and error output verified.
+
+Camera landmark checks
+2D   free       peak center error 0.0000 px, 16 to 16 segments
+2.5D free       peak center error 0.0716 px, 16 to 16 segments
+2.5D isometric  peak center error 0.0783 px, 16 to 16 segments
+3D   free       peak center error 0.0716 px, 16 to 16 segments
+3D   isometric  peak center error 0.0740 px, 16 to 16 segments
+3D   topDown    peak center error 0.0000 px, 16 to 16 segments
+
+Exposure, H.264 and AAC
+Samples per frame 1, 29 H.264 and 48 AAC packets, 48128 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [9, 9, 9, 9, 9]
+Samples per frame 3, 29 H.264 and 48 AAC packets, 48128 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [15, 15, 15, 15, 15]
+Samples per frame 8, 29 H.264 and 48 AAC packets, 48128 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [16, 17, 17, 17, 17]
+Decoded PCM SHA-256 d12bae9a4ea21f9aa234c5dbbbb41a6d9af06d016ed1591d74bbc8e4e90ad082
+Three distinct decoded videos. Identical stream clocks and decoded stereo audio.
+
+Windows headless CLI comparison
+12 display-free launches passed. UTF-8 paths, schema, edits, ticks and error output verified.

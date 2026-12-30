@@ -1,0 +1,331 @@
+{
+  "archive": "Meridian-0.12.0-linux-x86_64.tar.gz",
+  "sha256": "3a4d25a34ca49ff2bc69fd41192bf77294abb33a2a37e152fe2c6279c489dd5f",
+  "bytes": 4293615,
+  "installed": 10768336,
+  "members": {
+    "Meridian": {
+      "size": 2332312,
+      "mode": "0o755",
+      "sha256": "a50cfb6b2eb0582e5c95c2e505e05fabf88b6349b7432bae97f4785184983372",
+      "needed": [
+        "libpng16.so.16",
+        "libz.so.1",
+        "libjpeg.so.8",
+        "libavformat.so.60",
+        "libavcodec.so.60",
+        "libavutil.so.58",
+        "libswresample.so.4",
+        "libdxvk_d3d11.so.0",
+        "libdxvk_dxgi.so.0",
+        "libSDL2-2.0.so.0",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6"
+      ],
+      "rpath": [
+        "$ORIGIN/lib"
+      ],
+      "elf": "ELF64 LE x86-64"
+    },
+    "MeridianPlayer": {
+      "size": 1110736,
+      "mode": "0o755",
+      "sha256": "d5a9d6ac7221b666c02a658293c98d04313efade23d31b3d181a210ade3d04d8",
+      "needed": [
+        "libdxvk_d3d11.so.0",
+        "libdxvk_dxgi.so.0",
+        "libSDL2-2.0.so.0",
+        "libpng16.so.16",
+        "libz.so.1",
+        "libjpeg.so.8",
+        "libavformat.so.60",
+        "libavcodec.so.60",
+        "libavutil.so.58",
+        "libswresample.so.4",
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6"
+      ],
+      "rpath": [
+        "$ORIGIN/lib"
+      ],
+      "elf": "ELF64 LE x86-64"
+    },
+    "lib/libdxvk_d3d11.so.0": {
+      "size": 4412832,
+      "mode": "0o644",
+      "sha256": "8d1c62deb8dc89f6e90dc92296d0e19e09c4e2568be18518a03fef94a5066394",
+      "needed": [
+        "libdxvk_dxgi.so.0",
+        "libdl.so.2",
+        "libm.so.6",
+        "libpthread.so.0",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ],
+      "rpath": [],
+      "elf": "ELF64 LE x86-64"
+    },
+    "lib/libdxvk_dxgi.so.0": {
+      "size": 2880864,
+      "mode": "0o644",
+      "sha256": "97da3af38f63261e824d98eefe351c92557ce49dea74d481361b85d99e128769",
+      "needed": [
+        "libdl.so.2",
+        "libm.so.6",
+        "libpthread.so.0",
+        "libc.so.6",
+        "ld-linux-x86-64.so.2"
+      ],
+      "rpath": [],
+      "elf": "ELF64 LE x86-64"
+    },
+    "licenses/DXVK-LICENSE.txt": {
+      "size": 7000,
+      "mode": "0o644",
+      "sha256": "91a8bd3ed6e44ed8d2c71d556b2b41497a7414958ccd4ee6f2ba4fbfef0a9806"
+    },
+    "licenses/DirectXMath-LICENSE.txt": {
+      "size": 1141,
+      "mode": "0o644",
+      "sha256": "c2cfccb812fe482101a8f04597dfc5a9991a6b2748266c47ac91b6a5aae15383"
+    },
+    "licenses/ProggyClean-LICENSE.txt": {
+      "size": 1104,
+      "mode": "0o644",
+      "sha256": "ef1009b3d2141118ea8183c45f429da839bf71c80ae71375fa007099f9eb6be3"
+    },
+    "licenses/cgltf-LICENSE.txt": {
+      "size": 1109,
+      "mode": "0o644",
+      "sha256": "d3b536caecda54a05067cc90044aaa311986d26547ce2d134d3df061c7da7153"
+    },
+    "licenses/imgui.txt": {
+      "size": 1083,
+      "mode": "0o644",
+      "sha256": "c80c5789748d955c4a650562baa0d750494e2c7128c2ca66aaebe2e3c4e198bf"
+    },
+    "licenses/json-LICENSE.txt": {
+      "size": 1243,
+      "mode": "0o644",
+      "sha256": "066963fcab4619a1909053dc2b5455daf380569a4a4a5b36a6a469805b0f23ea"
+    },
+    "meridian-cli": {
+      "size": 18912,
+      "mode": "0o755",
+      "sha256": "a91322e182470cd8516e6b16e2e16a6d6c7bec9b5d5bc6b7453133b881c690ef",
+      "needed": [
+        "libstdc++.so.6",
+        "libm.so.6",
+        "libgcc_s.so.1",
+        "libc.so.6"
+      ],
+      "rpath": [
+        "$ORIGIN/lib"
+      ],
+      "elf": "ELF64 LE x86-64"
+    }
+  },
+  "ubuntu": "24.04",
+  "sourceCommit": "677b3528705a0fe75c398afa584b4349630e165e",
+  "workflow": 52705134184,
+  "checks": [
+    {
+      "display": "private Xvfb",
+      "drivers": [
+        "x11",
+        "dummy"
+      ],
+      "reportedModes": [
+        "1600x1000      0.00*"
+      ],
+      "presentation": {
+        "editor": "SDL surface presentation, display 0 refresh 0 Hz",
+        "player": "SDL surface presentation, display 0 refresh 0 Hz"
+      },
+      "mapped": {
+        "editor": {
+          "libdxvk_d3d11.so.0": true,
+          "libdxvk_dxgi.so.0": true
+        },
+        "player": {
+          "libdxvk_d3d11.so.0": true,
+          "libdxvk_dxgi.so.0": true
+        }
+      },
+      "device": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "editor": {
+        "size": [
+          1560,
+          936
+        ],
+        "opened_pixels": 29845,
+        "residual_pixels": 0
+      },
+      "captures": {
+        "editor-scene": "direct frame readback",
+        "editor": "Pillow/XCB",
+        "editor-commands": "Pillow/XCB",
+        "editor-restored": "Pillow/XCB",
+        "player-window": "Pillow/XCB",
+        "player-stepped": "Pillow/XCB"
+      },
+      "simulation": {
+        "assets": 2,
+        "references": 2,
+        "bytes": 8426106,
+        "assetBytes": 9731,
+        "independent_runtime_files": 7,
+        "asset_sha256": [
+          "1206665a25c81a282544d09755dfa90b316a66d9e6f99ab873dfcb345fd75573",
+          "639dad0ac2923f5fe9e9ccfb99aa9b3084048e2e53317d1903e6e899a4f6296a"
+        ]
+      },
+      "sequence": {
+        "assets": 2,
+        "references": 2,
+        "bytes": 8426104,
+        "assetBytes": 9731,
+        "independent_runtime_files": 7,
+        "asset_sha256": [
+          "1206665a25c81a282544d09755dfa90b316a66d9e6f99ab873dfcb345fd75573",
+          "639dad0ac2923f5fe9e9ccfb99aa9b3084048e2e53317d1903e6e899a4f6296a"
+        ]
+      },
+      "playerTitles": [
+        "Simulation paused  |  Space resume    → one tick    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation  |  Space pause    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation  |  Space pause    M unmute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation  |  Space pause    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation paused  |  Space resume    → one tick    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation paused  |  Space resume    → one tick    M mute    R restart    F11 full screen    Esc close    |    Calibration"
+      ]
+    },
+    {
+      "display": "private Xvfb",
+      "drivers": [
+        "x11",
+        "dummy"
+      ],
+      "reportedModes": [
+        "Meridian60    60.00*"
+      ],
+      "presentation": {
+        "editor": "DXVK swap chain, primary display refresh 60 Hz",
+        "player": "DXVK swap chain, primary display refresh 60 Hz"
+      },
+      "mapped": {
+        "editor": {
+          "libdxvk_d3d11.so.0": true,
+          "libdxvk_dxgi.so.0": true
+        },
+        "player": {
+          "libdxvk_d3d11.so.0": true,
+          "libdxvk_dxgi.so.0": true
+        }
+      },
+      "device": "llvmpipe (LLVM 20.1.2, 256 bits)",
+      "editor": {
+        "size": [
+          1560,
+          936
+        ],
+        "opened_pixels": 29845,
+        "residual_pixels": 0
+      },
+      "captures": {
+        "editor-scene": "direct frame readback",
+        "editor": "Pillow/XCB",
+        "editor-commands": "Pillow/XCB",
+        "editor-restored": "Pillow/XCB",
+        "player-window": "Pillow/XCB",
+        "player-stepped": "Pillow/XCB"
+      },
+      "simulation": {
+        "assets": 2,
+        "references": 2,
+        "bytes": 8426106,
+        "assetBytes": 9731,
+        "independent_runtime_files": 7,
+        "asset_sha256": [
+          "1206665a25c81a282544d09755dfa90b316a66d9e6f99ab873dfcb345fd75573",
+          "639dad0ac2923f5fe9e9ccfb99aa9b3084048e2e53317d1903e6e899a4f6296a"
+        ]
+      },
+      "sequence": {
+        "assets": 2,
+        "references": 2,
+        "bytes": 8426104,
+        "assetBytes": 9731,
+        "independent_runtime_files": 7,
+        "asset_sha256": [
+          "1206665a25c81a282544d09755dfa90b316a66d9e6f99ab873dfcb345fd75573",
+          "639dad0ac2923f5fe9e9ccfb99aa9b3084048e2e53317d1903e6e899a4f6296a"
+        ]
+      },
+      "playerTitles": [
+        "Simulation paused  |  Space resume    → one tick    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation  |  Space pause    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation  |  Space pause    M unmute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation  |  Space pause    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation paused  |  Space resume    → one tick    M mute    R restart    F11 full screen    Esc close    |    Calibration",
+        "Simulation paused  |  Space resume    → one tick    M mute    R restart    F11 full screen    Esc close    |    Calibration"
+      ]
+    }
+  ],
+  "identicalPngsAcrossRefreshModes": [
+    "cli-initial.png",
+    "cli-keyed.png",
+    "cli-sphere.png",
+    "editor-commands.png",
+    "editor-restored.png",
+    "editor-scene.png",
+    "editor.png",
+    "player-input.png",
+    "player-sequence.png",
+    "player-start.png",
+    "player-stepped.png",
+    "player-window.png"
+  ],
+  "views": {
+    "windows": "Microsoft Basic Render Driver",
+    "linux": "llvmpipe (LLVM 20.1.2, 256 bits)",
+    "decodedRGB": [
+      {
+        "view": "2.5D-free",
+        "differentPixels": 58,
+        "maxChannelDelta": 2
+      },
+      {
+        "view": "2.5D-isometric",
+        "differentPixels": 2,
+        "maxChannelDelta": 1
+      },
+      {
+        "view": "2D-free",
+        "differentPixels": 1,
+        "maxChannelDelta": 1
+      },
+      {
+        "view": "3D-free",
+        "differentPixels": 58,
+        "maxChannelDelta": 2
+      },
+      {
+        "view": "3D-isometric",
+        "differentPixels": 1,
+        "maxChannelDelta": 1
+      },
+      {
+        "view": "3D-topDown",
+        "differentPixels": 6,
+        "maxChannelDelta": 1
+      }
+    ],
+    "linuxMaxErrorPx": 0.0782549887568464,
+    "windowsMaxErrorPx": 0.0782549887568464
+  }
+}

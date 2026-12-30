@@ -1,0 +1,8 @@
+Meridian 0.12.0 | Windows x64 Release | 2026-12-30 07:41 UTC
+Extracted ZIP in a Unicode folder, tests/color-animation.ps1
+
+SHA256 launcher, editor and player 88C817E7160C985B09D19A40D579572E102D2C5C9F80345F585594413B799663 B8873258A677A4E622265CB6E770652945E08561E67D78A1B4F9ECC064812D62 27757BA80A5ACDF626E7999CE937062C8C4658CAD6474FC26DA68E836C3025E6
+LINEAR, STEP and mixed translation matched linear RGBA, normalized bounds and zero-based part indices.
+Optional scalar channels were skipped. Required pointers, a VEC3 output and a dangling material were rejected.
+CLI, direct player and relocated project PNGs matched at 0.25 and 0.75 s. Expected RGB BCBC00 and 00BCBC.
+329 color animation checks passed across 24 launches
