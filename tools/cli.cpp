@@ -1,5 +1,6 @@
 #include "engine/files.hpp"
 #include "engine/camera.hpp"
+#include "engine/curve_detail.hpp"
 #include "engine/fields.hpp"
 #include "engine/renderer.hpp"
 #include "engine/shutter.hpp"
@@ -85,6 +86,11 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"curveDetail",
+         {{"minimumPixels", minDetailPixels},
+          {"maximumPixels", maxDetailPixels},
+          {"defaultPixels", Entity{}.detailPixels},
+          {"levels", curveLevels}}},
         {"boxTaper",
          {{"faces", {"negativeX", "positiveX", "negativeY", "positiveY", "negativeZ", "positiveZ"}},
           {"minimumScale", minimumBoxScale},
@@ -410,6 +416,12 @@ json exportImage(const std::vector<string>& args) {
                            {"accumulationBytes", stats.accumulationBytes},
                            {"shadowDraws", stats.shadowDraws},
                            {"triangles", stats.triangles},
+                           {"curves",
+                            {{"meshes", stats.curves.meshes},
+                             {"clipped", stats.curves.clipped},
+                             {"saturated", stats.curves.saturated},
+                             {"minSegments", stats.curves.minSegments},
+                             {"maxSegments", stats.curves.maxSegments}}},
                            {"visible", stats.visible},
                            {"culled", stats.culled},
                            {"assetBytes", stats.assetBytes},

@@ -17,6 +17,15 @@ struct Exposure;
 struct RenderStats {
     uint32_t draws = 0, shadowDraws = 0, visible = 0, culled = 0;
     uint64_t triangles = 0;
+    // One count per adaptive entity submitted to any pass. The selected
+    // fields describe the primary selection and are zero when it was absent.
+    struct CurveStats {
+        uint32_t meshes = 0, saturated = 0, clipped = 0;
+        int minSegments = 0, maxSegments = 0;
+        uint32_t selectedId = 0;
+        int selectedSegments = 0;
+        bool selectedClipped = false, selectedSaturated = false;
+    } curves;
     int width = 0, height = 0, shadowSize = 0;
     uint32_t instances = 0, shadowInstances = 0;
     uint64_t uploadBytes = 0;

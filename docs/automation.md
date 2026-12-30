@@ -88,6 +88,10 @@ New relative asset references resolve from the input scene's directory. Inspecti
 
 ## Rendering reports and simulation limits
 
+For a generated sphere or cylinder, set `detailPixels` to a value from 0.125 to 16 to enable [automatic detail](curve-detail.md). An omitted value or zero uses `segments` as before. A nonzero value on any other shape is rejected. `schema.curveDetail` lists the supported levels and limits.
+
+In `lastFrame.curves`, `meshes` counts the automatic objects submitted to at least one active camera or shadow pass. `minSegments` and `maxSegments` are zero if the count is zero. `clipped` counts cases where a depth or eye-plane intersection prevents certification. `saturated` counts finite bounds that still exceed the target at 128 segments. Each object contributes at most once, with clipping taking precedence. These figures describe one frame sample. They do not sum across a movie or exposure.
+
 The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, frame count, output dimensions and byte count. The `samples` and `shutter` fields report the requested settings. `frames` counts output images. `sampleFrames` counts actual scene evaluations across all output images. A zero-width interval at a cut can reduce that count. `lastFrame.exposureSamples` covers the final image. Its geometry and visibility counters describe the final time sample. See the [rendering reference](lighting.md) for memory and lighting counters.
 
 When `step` writes a file, the report separates counts of affected ticks under `limits` from the final solver state under `lastTick`. Check `angularSweepTicks`, `sweepTicks`, `spinTicks` and `substepTicks` before assuming a complete sweep. The final contact list identifies non-impulsive `sensor` events. The [CLI evidence](evidence/cli.txt) includes both successful and intentionally invalid commands.

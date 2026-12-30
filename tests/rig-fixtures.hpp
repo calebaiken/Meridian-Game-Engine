@@ -145,9 +145,16 @@ struct Temp {
     fs::path folder;
     int version = 0;
     Temp() {
-        folder = fs::temp_directory_path() / (L"meridian-rig-" + std::to_wstring(GetCurrentProcessId()));
-        if (!fs::create_directory(folder))
-            throw std::runtime_error("Temporary directory collision");
+        const auto root = fs::temp_directory_path();
+        const auto seed = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count());
+        // Keep the test root short on Windows. Exclusive creation separates
+        // simultaneous test processes even when they read the same clock.
+        for (unsigned attempt = 0; attempt < 32; ++attempt) {
+            folder = root / ("meridian-rig-" + std::to_string((seed + attempt) % 1'000'000));
+            if (fs::create_directory(folder))
+                return;
+        }
+        throw std::runtime_error("Temporary directory collision");
     }
     std::string write(Builder b) {
         auto file = folder / (std::to_wstring(++version) + L".glb");

@@ -102,8 +102,10 @@ struct Entity {
     uint32_t spriteClip = 0;
     bool flipX = false, flipY = false;
     std::vector<Response> responses;
-    BoxTaper taper; // Local visual geometry. Primitive colliders keep the object's full size.
+    BoxTaper taper;         // Local visual geometry. Primitive colliders keep the object's full size.
+    float detailPixels = 0; // Zero preserves the authored sphere or cylinder segment count.
 };
+inline constexpr float minDetailPixels = .125f, maxDetailPixels = 16.f;
 enum class CameraView { Free, Isometric, TopDown };
 struct Camera {
     Vec3 position{6, 4.5f, -9}, target{0, 0, 0};

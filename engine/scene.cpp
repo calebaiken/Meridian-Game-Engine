@@ -66,7 +66,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Entity, id, name, path, shape, p
                                                 collider, mass, friction, restitution, rotateBody,
                                                 angularVelocity, enabled, locked, segments, keys, animation,
                                                 light, material, castShadow, category, mask, sensor,
-                                                spriteClip, flipX, flipY, responses, taper)
+                                                spriteClip, flipX, flipY, responses, taper, detailPixels)
 static void to_json(json& j, CameraView v) {
     j = std::string(viewName(v));
 }
@@ -269,6 +269,10 @@ void validate(const Scene& s) {
                     valid(e.angularVelocity),
                 "body");
         require(e.segments >= 6 && e.segments <= 128, "mesh detail");
+        require(e.detailPixels == 0 || range(e.detailPixels, minDetailPixels, maxDetailPixels),
+                "detailPixels must be zero or between 0.125 and 16");
+        require(e.detailPixels == 0 || e.shape == Shape::Sphere || e.shape == Shape::Cylinder,
+                "automatic mesh detail requires a sphere or cylinder");
         require(validBoxTaper(e.taper), "box taper face or scale (0.05 to 1)");
         require(e.shape == Shape::Box || e.taper == BoxTaper{}, "taper on a non-box shape");
         require(e.category > 0 && e.category <= 0x7fffffffu && e.mask <= 0x7fffffffu, "collision filters");

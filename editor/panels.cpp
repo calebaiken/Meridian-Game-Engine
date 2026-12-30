@@ -680,8 +680,41 @@ void Studio::inspector() {
             changed(vec("Size   (m)", e->size, .01f, .001f, 100000));
             taperControls(*e);
             section("Surface");
-            if (e->shape == Shape::Cylinder || e->shape == Shape::Sphere)
-                changed(integer("Segments", e->segments, 6, 128));
+            if (e->shape == Shape::Cylinder || e->shape == Shape::Sphere) {
+                constexpr const char* modes[] = {"Fixed", "Automatic"};
+                int mode = e->detailPixels > 0 ? 1 : 0;
+                label("Detail");
+                if (choice("##curveDetail", mode, modes)) {
+                    e->detailPixels = mode ? 1.f : 0.f;
+                    commit(mode ? "Automatic detail enabled" : "Fixed detail restored");
+                }
+                hint("Automatic preserves your fixed segment count. Switch back to use it again.");
+                if (!mode) {
+                    changed(integer("Segments", e->segments, 6, 128));
+                } else {
+                    changed(number("Pixel error", e->detailPixels, .025f, .125f, 16.f, "%.3f px"));
+                    hint("Smaller values request a closer fit to the curved surface.\n"
+                         "Camera pixels and shadow map texels use the same target.\n"
+                         "The most demanding view sets the mesh, up to 128 segments.\n"
+                         "The estimate excludes shading, filtering and visibility.");
+                    // The inspector runs before this frame's viewport draw.
+                    const auto& curves = renderer.stats().curves;
+                    if (repaint || !viewportError.empty() || !e->enabled || simulating || playing || writer ||
+                        curves.selectedId != e->id || curves.selectedSegments <= 0) {
+                        note("Segment count unavailable");
+                    } else {
+                        I::PushTextWrapPos(0);
+                        I::TextColored(
+                            color(curves.selectedClipped || curves.selectedSaturated ? gold : muted),
+                            "%d segments  /  geometry only", curves.selectedSegments);
+                        I::PopTextWrapPos();
+                        if (curves.selectedClipped)
+                            note("Depth clipping prevents a reliable error estimate.");
+                        else if (curves.selectedSaturated)
+                            note("The error bound exceeds the target at 128 segments.");
+                    }
+                }
+            }
             changed(tint("Color", e->color));
             changed(number("Roughness", e->roughness, .005f, 0, 1));
             changed(number("Metallic", e->metallic, .005f, 0, 1));

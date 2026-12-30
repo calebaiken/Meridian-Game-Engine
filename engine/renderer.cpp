@@ -2,6 +2,7 @@
 #include "engine/assets.hpp"
 #include "engine/box.hpp"
 #include "engine/camera.hpp"
+#include "engine/curve_detail.hpp"
 #include "engine/d3d11/materials.hpp"
 #include "engine/d3d11/lights.hpp"
 #include "engine/d3d11/sky.hpp"
@@ -70,6 +71,9 @@ float linear(float c) {
 }
 int sunMapSize(Style style) {
     return style == Style::Cinematic ? 3072 : (style == Style::Realistic ? 2048 : 1024);
+}
+int localMapSize(Style style) {
+    return style == Style::Cinematic ? 768 : (style == Style::Realistic ? 512 : 256);
 }
 
 struct Target {
@@ -388,10 +392,10 @@ struct Renderer::State : d3d::DeviceContext {
         created.lastDraw = frameIndex;
         return created;
     }
-    Asset& geometry(const Entity& e, const BoxTaper* preview = nullptr) {
+    Asset& geometry(const Entity& e, const BoxTaper* preview = nullptr, int adaptive = 0) {
         bool curved = e.shape == Shape::Sphere || e.shape == Shape::Cylinder;
         bool file = e.shape == Shape::Model || e.shape == Shape::Sprite;
-        int detail = curved ? std::clamp(e.segments, 6, 128) : 0;
+        const int detail = adaptive ? adaptive : (curved ? std::clamp(e.segments, 6, 128) : 0);
         AssetKey key{e.shape, detail, file ? e.path : ""};
         if (e.shape == Shape::Box) {
             const auto taper = preview ? *preview : e.taper;
@@ -548,6 +552,45 @@ struct Renderer::State : d3d::DeviceContext {
             output[surfaces[item.surface].cursor++] = packets[item.packet].data;
         dc->Unmap(instanceBuffer.Get(), 0);
     }
+    int chooseSegments(const Entity& entity, FXMMATRIX world, const Frame& frame, bool visible, bool caster,
+                       uint32_t faces, uint32_t primary) {
+        // One mesh across all participating views keeps shading, IDs and
+        // shadow silhouettes on the same triangles. The ladder has a
+        // nonincreasing bound for both shapes, so its largest request wins.
+        const auto style = Style(frame.style);
+        int segments = 0;
+        bool clipped = false, saturated = false;
+        auto include = [&](const XMFLOAT4X4& vp, int width, int height) {
+            XMFLOAT4X4 matrix;
+            XMStoreFloat4x4(&matrix, world * XMLoadFloat4x4(&vp));
+            const auto choice = curveDetail(entity.shape, matrix, width, height, entity.detailPixels);
+            segments = std::max(segments, choice.segments);
+            clipped |= choice.clipped;
+            saturated |= choice.saturated;
+        };
+        if (visible)
+            include(frame.vp, int(frame.resolution.z), int(frame.resolution.w));
+        if (caster)
+            include(frame.lightVP, sunMapSize(style), sunMapSize(style));
+        while (faces) {
+            const unsigned face = std::countr_zero(faces);
+            include(lights.projection(face), localMapSize(style), localMapSize(style));
+            faces &= faces - 1;
+        }
+        auto& summary = stats.curves;
+        summary.minSegments = summary.meshes ? std::min(summary.minSegments, segments) : segments;
+        summary.maxSegments = std::max(summary.maxSegments, segments);
+        ++summary.meshes;
+        summary.clipped += clipped;
+        summary.saturated += saturated && !clipped;
+        if (primary && primary == entity.id) {
+            summary.selectedId = primary;
+            summary.selectedSegments = segments;
+            summary.selectedClipped = clipped;
+            summary.selectedSaturated = saturated && !clipped;
+        }
+        return segments;
+    }
     void prepare(const Scene& scene, Frame& frame, const std::unordered_set<uint32_t>* group,
                  const BoxTaper* selectedTaper) {
         packets.clear();
@@ -680,8 +723,10 @@ struct Renderer::State : d3d::DeviceContext {
                 continue;
             if (colorOnly && !e.material)
                 pose = sample();
-            auto& asset =
-                source ? *source : geometry(e, primary && e.id == primary ? selectedTaper : nullptr);
+            const int segments =
+                e.detailPixels > 0 ? chooseSegments(e, world, frame, visible, caster, faces, primary) : 0;
+            const auto* preview = primary && e.id == primary ? selectedTaper : nullptr;
+            auto& asset = source ? *source : geometry(e, preview, segments);
             if (pose)
                 updatePose(asset, *pose, e.animation, scene.sampleTime, fresh);
             if (warning.empty())
@@ -982,9 +1027,7 @@ struct Renderer::State : d3d::DeviceContext {
             localShadow = {};
             return;
         }
-        const float edge = frame.style == uint32_t(Style::Cinematic)   ? 768.f
-                           : frame.style == uint32_t(Style::Realistic) ? 512.f
-                                                                       : 256.f;
+        const float edge = float(localMapSize(Style(frame.style)));
         resize(localShadow, int(edge) * lights.columns(), int(edge) * lights.rows(), depthFormat);
         stats.shadowAtlasBytes = uint64_t(localShadow.width) * localShadow.height * 4;
         dc->RSSetState(shadowRaster.Get());

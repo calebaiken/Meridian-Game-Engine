@@ -512,6 +512,120 @@ struct StudioChecks {
         io.DisplayFramebufferScale = {1, 1};
         io.ConfigFlags = flags;
     }
+    void detailChecks() {
+        auto& io = ImGui::GetIO();
+        const auto flags = io.ConfigFlags;
+        const auto size = io.DisplaySize, scale = io.DisplayFramebufferScale;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        auto scrollInspector = [&](float steps) {
+            io.AddMousePosEvent(io.DisplaySize.x - 108, 311);
+            frame();
+            io.AddMouseWheelEvent(0, steps);
+            frame();
+            frame();
+            io.AddMousePosEvent(128, 330);
+            frame();
+        };
+        Scene source;
+        source.name = "Surface detail";
+        source.camera.view = CameraView::Isometric;
+        source.camera.target.y = 1;
+        source.camera.span = 4.8f;
+        source.entities.resize(2);
+        auto& sphere = source.entities.front();
+        sphere.id = 11;
+        sphere.name = "Reference sphere";
+        sphere.shape = Shape::Sphere;
+        sphere.position = {-1.05f, 1, -1.05f};
+        sphere.size = {2, 2, 2};
+        sphere.color = {.81f, .33f, .41f};
+        auto& cylinder = source.entities.back();
+        cylinder.id = 12;
+        cylinder.name = "Cylinder";
+        cylinder.shape = Shape::Cylinder;
+        cylinder.position = {1.05f, 1, 1.05f};
+        cylinder.size = {1.7f, 2, 1.7f};
+        cylinder.color = {.31f, .69f, .66f};
+        cylinder.segments = 37;
+        const auto fixed = serializeScene(source);
+        s.loaded(source, {});
+        s.select(cylinder.id);
+        frame();
+        frame();
+        scrollInspector(60);
+        auto mode = [&](ImGuiKey direction) {
+            click(1280, 499);
+            key(direction);
+            key(ImGuiKey_Enter);
+            io.AddMousePosEvent(128, 330);
+            frame();
+        };
+        mode(ImGuiKey_DownArrow);
+        const auto detail = s.renderer.stats().curves;
+        require(s.scene.entities.back().detailPixels == 1 && s.scene.entities.back().segments == 37 &&
+                    s.history.size() == 1 && detail.selectedId == cylinder.id &&
+                    detail.selectedSegments >= 6 && detail.selectedSegments <= 128 &&
+                    !detail.selectedClipped && !detail.selectedSaturated,
+                "Automatic detail preserves the fixed count and displays the selected cylinder level");
+        capture(L"detail.png");
+        mode(ImGuiKey_UpArrow);
+        require(serializeScene(s.scene) == fixed && s.history.size() == 2,
+                "Returning to Fixed restores the exact authored 37-segment cylinder");
+        s.undo(false);
+        frame();
+        frame();
+        auto setError = [&](const char* text) {
+            modifier(ImGuiMod_Ctrl, true);
+            click(1280, 536);
+            modifier(ImGuiMod_Ctrl, false);
+            io.AddInputCharactersUTF8(text);
+            frame();
+            key(ImGuiKey_Enter);
+            frame();
+        };
+        setError("0.01");
+        require(s.scene.entities.back().detailPixels == .125f && s.history.size() == 2,
+                "The pixel budget retains precision at the lower limit");
+        setError("20");
+        require(s.scene.entities.back().detailPixels == 16 && s.history.size() == 3 &&
+                    s.scene.entities.back().segments == 37,
+                "The upper limit edits only the pixel budget and adds one undo step");
+        chord(ImGuiKey_Z);
+        require(s.scene.entities.back().detailPixels == .125f && s.scene.entities.back().segments == 37,
+                "Undo restores the exact lower limit and the dormant fixed count");
+
+        // A 219-pixel radius needs 128 segments at both budgets. Only the tighter one exceeds the cap.
+        Scene compact;
+        compact.name = "Surface detail limit";
+        compact.camera.view = CameraView::Isometric;
+        compact.camera.target = {0, 1, 0};
+        compact.camera.span = 3;
+        compact.environment.shadows = false;
+        auto& sample = compact.entities.emplace_back(sphere);
+        sample.name = "Sphere";
+        sample.position = compact.camera.target;
+        io.DisplaySize = {904, 572};
+        io.DisplayFramebufferScale = {1.5f, 1.5f};
+        for (float target : {.2f, .125f}) {
+            sample.detailPixels = target;
+            s.loaded(compact, {});
+            s.select(sample.id);
+            frame();
+            frame();
+            const auto curves = s.renderer.stats().curves;
+            require(s.viewWidth == 683 && s.viewHeight == 657 && curves.selectedId == sample.id &&
+                        curves.selectedSegments == 128 && curves.selectedSaturated == (target == .125f) &&
+                        !curves.selectedClipped && !s.dirty && s.history.empty(),
+                    "The compact 150 percent viewport distinguishes a passing 128 from a saturated 128");
+        }
+        scrollInspector(60);
+        scrollInspector(-3.75f);
+        capture(L"detail-limit.png");
+        io.DisplaySize = size;
+        io.DisplayFramebufferScale = scale;
+        io.ConfigFlags = flags;
+        scrollInspector(60);
+    }
     void navigationChecks() {
         Scene scene;
         scene.dimension = Dimension::Flat;
@@ -2875,6 +2989,7 @@ struct StudioChecks {
         selectionChecks();
         pivotChecks();
         taperChecks();
+        detailChecks();
         navigationChecks();
         viewportRecoveryChecks();
         controlChecks();
