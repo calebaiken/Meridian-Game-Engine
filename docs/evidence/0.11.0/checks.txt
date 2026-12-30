@@ -1,0 +1,549 @@
+Meridian 0.11.0 | Windows x64 Release | 2026-12-30 07:08 UTC
+Selected native test output. Launch paths and CTest prefixes omitted.
+
+rig
+512 model animation checks passed
+
+rig-render
+19 GPU animation checks passed (hardware)
+
+editor
+507 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.
+
+qa-workbench
+WARP sky RGB at the viewport center  (197, 96, 197)  (213, 118, 213)  (152, 118, 230)  (35, 107, 42)
+1039 independent workbench checks passed.
+
+qa-rigging
+PASS Reflected parent
+PASS Rotating skin
+PASS Clip labels
+PASS Optional channel order and duration
+PASS Compressed skin track fallback
+PASS Strided sparse cubic
+  tick 3480 at 29 s, phase 0
+PASS Fixed tick wrap
+PASS Short loop
+PASS Signed byte keys
+PASS Sparse signed short keys
+PASS Culled and shared phases
+  green behind red, animated 123, static 123
+PASS Transparency
+PASS Missing link
+PASS Primed animated import and replacement
+PASS WARP device and renderer
+163 assertions passed, 0 cases failed
+
+package
+15 references, 6 files, 100957 asset bytes, 103309 package bytes after relocation
+Windows path limits, parents 181 and 230 units, 259 accepted, 260 refused before copy
+A directory lock released on verification 2 published intact
+Package with an open child published on verification 2
+Persistent lock, changed stage and racing destination refused
+380 package checks passed
+
+qa-package
+  15 references, 11 unique media, 50162 media bytes, 52979 total bytes
+  Three WARP frames, 46080 pixels identical, 12 picks, 24000 PCM samples and HDR decoded
+PASS Unicode relocation and independent WARP readback
+  0 references, 0 unique media, 0 media bytes, 1017 total bytes
+PASS Asset-free simulation layout
+  Eight preexisting or unavailable targets preserved
+PASS Destination and unrelated file preservation
+  10 missing sources rejected with owner and filename
+PASS Missing scene media
+  Three missing, three empty and two exclusively opened files left no partial package
+PASS Runtime sources and exclusive locks
+  Five malformed media and four invalid bindings rejected
+PASS Decode, animation and active map validation
+  Six invalid paths and incompatible file uses rejected
+PASS Path validation and file identity
+  15 references, 11 unique media, 50162 media bytes, 52979 total bytes
+  One late rejection and a successful retry preserved a staging-like neighbor
+PASS Late rejection, retry and staging isolation
+  15 references, 11 unique media, 50162 media bytes, 52979 total bytes
+  Parent 185 UTF-16 units, notice 259 published and read, 260 rejected without residue
+PASS Long Unicode output and exact Windows path limit
+43 rejected exports preserved the scratch inventory
+526 package assertions passed, 0 cases failed
+
+input-map
+176 fixed bytes. 512 full cycles across 1024 routes in 22.8532 ms, 0 ordinary new calls after warm-up
+9060 input map checks passed
+
+qa-input-map
+59 binding tokens independently isolated on press and release
+3200 ordered event pairs over 32 starting states matched before and after ticks
+48 recorded events matched all 39 ticks under manual, batched and split delivery
+Focus clear, callback snapshots, deferred edges and remap matched
+Five distinct UTF-8 names survived external edits to the source layout
+128 actions shared eight sources with one press and one final release each
+48 malformed layouts rejected by validation and configuration with live holds intact
+25643 independent input assertions passed
+
+qa-button-devices
+47 keyboard and 12 controller bindings isolated, repeats and reset checked
+44 side-order sequences and all eight paired controls held together matched
+Acquisition, per-button neutral, slot retention and 1000 ms retry matched
+Pending and consumed pad holds cancelled silently while keyboard and script survived
+32 replacement topologies probed other slots once and respected hotplug notices
+65536 face and D-pad transitions matched including 6050 complete handoffs
+Disconnected polling remained throttled at the uint64 clock boundary
+199032 independent device assertions passed
+
+responses
+240 response checks passed
+
+qa-responses
+8 Hz hold, final X velocity 10 m/s and X position 6.5 m
+32 Hz hold, final X velocity 10 m/s and X position 6.125 m
+128 Hz hold, final X velocity 10 m/s and X position 6.03125 m
+Post-field X velocity 4.16833 m/s
+Warmed allocations, 256 Runtime ticks 0, 512 direct calls 0
+236 response QA checks and 0 failures
+
+input-trace
+74 input trace checks passed
+
+qa-input-trace
+Replay rows 8, final XY 7 3.125 m
+Ordered same-tick histories 1022
+Scrambled exact lookups with adjacent misses 16384/16384
+Warmed ordinary allocations in 1024 changes 0
+2746 input trace QA checks and 0 failures
+
+camera
+435 camera checks passed
+
+qa-camera
+Reference projection offset 318.198 36.7423 px
+Layered foreground rise 73.4847 px, depth decrease 0.57735 m
+Reference projection offset 190.919 183.712 px
+Reference projection offset 180 -270 px
+Exact lookup triples 16384/16384
+Matched simulation ticks 96/96
+385 camera QA checks and 0 failures
+
+camera-render
+Camera rendering on Microsoft Basic Render Driver
+Layered ISO framing and culling across six styles
+Layered ISO depth limits 2 visible, 2 culled, 2 instances
+Layered ISO corner shadow contrast 181
+Space ISO framing and culling across six styles
+Space ISO depth limits 2 visible, 2 culled, 2 instances
+Space ISO corner shadow contrast 181
+Top down framing and culling across six styles
+Top down depth limits 2 visible, 2 culled, 2 instances
+Top down corner shadow contrast 148
+Top down axial fog 149, metal 216
+Contact shading 1907 receiver pixels, peak 20, max change after moving the eye 0
+Sun pan 1984 dark and 254 filtered samples, worst drift 0
+413 camera rendering checks passed
+
+qa-camera-render
+Camera QA on hardware vendor 0x1002 device 0x164c
+Space isometric / world axes and IDs
+  Marker 0 expected 248.569 160.66 measured 248.531 160.663
+  Marker 1 expected 192 62.6803 measured 192 62.6659
+  Marker 2 expected 248.569 95.3401 measured 248.531 95.3371
+  Marker 3 expected 192 128 measured 192 128
+  Axis radius 65.289 to 65.3341, expected 65.3197
+Space isometric / scale and span
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 16 px/unit, white pixels 512, mismatches 0
+Space isometric / depth and IDs
+Space isometric / near and far planes
+Space isometric / fog
+  384x256 RGB peak error 1 at 0 0 channel 0 expected 189 got 188
+  384x256 RGB peak error 2 at 0 0 channel 2 expected 150 got 148
+Space isometric / direct and analytic sky
+  384x256 RGB peak error 1 at 0 0 channel 2 expected 132 got 131
+  384x256 RGB peak error 0
+  384x256 RGB peak error 0
+Space isometric / edge light
+  267x169 RGB peak error 2 at 252 147 channel 2 expected 141 got 139
+  Lit partial tile pixels 576, tile references 25
+  267x169 RGB peak error 2 at 252 147 channel 2 expected 141 got 139
+  Lit partial tile pixels 576, tile references 25
+Space isometric / cast shadow
+  Minimum shadow contrast 120, exposed panel error 0
+  Minimum shadow contrast 120, exposed panel error 0
+Space top-down / world axes and IDs
+  Marker 0 expected 272 128 measured 272 128
+  Marker 2 expected 192 48 measured 192 48
+  Marker 3 expected 192 128 measured 192 128
+  Axis radius 80 to 80, expected 80
+Space top-down / scale and span
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 16 px/unit, white pixels 512, mismatches 0
+Space top-down / depth and IDs
+Space top-down / near and far planes
+Space top-down / fog
+  384x256 RGB peak error 1 at 0 0 channel 0 expected 189 got 188
+  384x256 RGB peak error 2 at 0 0 channel 2 expected 150 got 148
+Space top-down / direct and analytic sky
+  384x256 RGB peak error 1 at 0 0 channel 2 expected 132 got 131
+  384x256 RGB peak error 1 at 0 0 channel 1 expected 194 got 193
+  384x256 RGB peak error 1 at 0 0 channel 1 expected 194 got 193
+Space top-down / edge light
+  267x169 RGB peak error 2 at 252 147 channel 2 expected 141 got 139
+  Lit partial tile pixels 576, tile references 16
+  267x169 RGB peak error 2 at 252 147 channel 2 expected 141 got 139
+  Lit partial tile pixels 576, tile references 16
+Space top-down / cast shadow
+  Minimum shadow contrast 120, exposed panel error 0
+  Minimum shadow contrast 120, exposed panel error 0
+Layered isometric / world axes and IDs
+  Marker 0 expected 248.569 95.3401 measured 248.531 95.3371
+  Marker 1 expected 135.431 95.3401 measured 135.469 95.3371
+  Marker 2 expected 192 193.32 measured 192 193.334
+  Marker 3 expected 192 128 measured 192 128
+  Marker 4 expected 192 62.6803 measured 192 62.6659
+  Axis radius 65.289 to 65.3341, expected 65.3197
+Layered isometric / scale and span
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 16 px/unit, white pixels 512, mismatches 0
+Layered isometric / depth and IDs
+Layered isometric / near and far planes
+Layered isometric / fog
+  384x256 RGB peak error 1 at 0 0 channel 0 expected 189 got 188
+  384x256 RGB peak error 2 at 0 0 channel 2 expected 150 got 148
+Layered isometric / direct and analytic sky
+  384x256 RGB peak error 1 at 0 0 channel 2 expected 132 got 131
+  384x256 RGB peak error 1 at 0 0 channel 0 expected 96 got 95
+  384x256 RGB peak error 1 at 0 0 channel 0 expected 96 got 95
+Layered isometric / edge light
+  267x169 RGB peak error 2 at 252 147 channel 2 expected 141 got 139
+  Lit partial tile pixels 576, tile references 25
+  267x169 RGB peak error 2 at 252 147 channel 2 expected 141 got 139
+  Lit partial tile pixels 576, tile references 25
+Layered isometric / cast shadow
+  Minimum shadow contrast 120, exposed panel error 0
+  Minimum shadow contrast 120, exposed panel error 0
+Free perspective / legacy projections
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 8 px/unit, white pixels 128, mismatches 0
+  Scale 8 px/unit, white pixels 128, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+  Scale 32 px/unit, white pixels 2048, mismatches 0
+Free perspective / radial fog
+  384x256 RGB peak error 2 at 10 0 channel 2 expected 139 got 137
+  384x256 RGB peak error 2 at 82 0 channel 2 expected 105 got 103
+Camera render QA ran 221 checks in 62 draws with 117 ID probes. Failed groups 0
+
+qa-camera-editor
+135 independent camera editor checks passed.
+
+shutter
+366 shutter checks passed
+
+qa-shutter
+743 nominal instants, 2972 schedules, 54239 midpoint comparisons, maximum error 1 ULP
+16384/16384 exact lookup triples, 0 ordinary allocations, 14.2819 ms including verification
+4034 shutter QA checks and 0 failures
+
+exposure
+Temporal exposure on Microsoft Basic Render Driver
+Single tap matched ordinary output in 18 dimension and style combinations
+Two-cell shutter gray 188, peak code error across 32 sample counts 0
+Skinned silhouette codes at rest, posed, averaged 0 255 188
+Contact moving edge samples 762, peak linear-light prediction error 1
+Cartoon moving edge samples 600, peak linear-light prediction error 0
+Mean energy 1 at exposure 0.25, threshold 1.125 gave 137, threshold 0.5 gave 188
+1920x1080 internal 2880x1620 accumulation bytes 33177600, bounded 2048x1800 internal 2022x1778
+1818 exposure checks passed
+
+qa-exposure
+Shutter QA on hardware vendor 0x1002 device 0x164c
+Shot boundaries
+Cubic silhouette convergence
+  N 1 quadrature 0.333248 raster 0.333248 readback 0.333248 edge changes 0 peak code error 0 area 8
+  N 4 quadrature 0.0858684 raster 0.0858684 readback 0.08637 edge changes 0 peak code error 0 area 8.02048
+  N 8 quadrature 0.0414043 raster 0.0426916 readback 0.0432382 edge changes 4 peak code error 0 area 8.01757
+  N 16 quadrature 0.0208776 raster 0.0208776 readback 0.020794 edge changes 0 peak code error 0 area 8.02682
+  N 32 quadrature 0.0105129 raster 0.0105129 readback 0.00959884 edge changes 0 peak code error 1 area 7.98895
+Alpha and HDR integration
+  Target 99 240 0 observed 99 240 0 worst 0
+  Target 245 245 245 observed 245 245 245 worst 0
+  Target 245 245 245 observed 245 245 245 worst 0
+Bloom after exposure integration
+  Target 71 71 71 observed 71 71 71 worst 0
+  Target 165 165 165 observed 165 165 165 worst 0
+Post-integration palette
+  Target 119 119 119 observed 119 119 119 worst 0
+  Target 125 125 125 observed 125 125 125 worst 0
+Camera motion and object cut
+  Target 255 255 255 observed 255 255 255 worst 0
+  Target 0 0 0 observed 0 0 0 worst 0
+Moving cartoon borders
+  Moving ink peak code error 0
+Instant contact shading
+  Contact pixels with eight-code contrast 137 peak error 1
+Legacy path restoration
+Invalid final time
+Shutter QA ran 251 checks in 42 valid exposures. Failed groups 0
+
+qa-shutter-editor
+8 H.264 and 13 AAC timestamps agree at one and four taps.
+Last image before publication. Normal completion passed. Escape passed, Cancel held passed, release passed.
+Fast Cancel passed, wheel then Cancel passed, right then Escape passed, drag off then complete passed.
+259 independent shutter editor checks passed.
+
+qa-pivots
+698 independent pivot editor checks passed.
+
+qa-rig-intervals
+Mixed verified 242 query pairs, geometry 0xfc39c868df0cce9e
+9135 checks, 233772 analytic components, peak absolute error 2.43346e-07, aggregate GLB bytes 156032
+
+box
+4204 tapered box checks passed
+
+qa-box
+36864 exact integer rays, 30500 hits including 629 boundary starts, three magnitudes each, 0 ordinary allocations
+48 meshes, 115276 ray pairs, 117258 box QA checks and 0 failures
+
+qa-taper-render
+Taper QA on hardware vendor 0x1002 device 0x164c
+Flat silhouettes
+  Face 0 scale 0.05 inside 4763 removed 4283 edge ties 81 errors 0
+  Face 1 scale 0.25 inside 5680 removed 3372 edge ties 80 errors 0
+  Face 2 scale 0.625 inside 7393 removed 1666 edge ties 87 errors 0
+  Face 3 scale 0.05 inside 4765 removed 4287 edge ties 80 errors 0
+Layered isometric silhouettes
+  Face 0 scale 0.05 inside 6377 removed 5905 edge ties 88 errors 0
+  Face 1 scale 0.25 inside 7404 removed 4885 edge ties 82 errors 0
+  Face 2 scale 0.625 inside 9577 removed 2725 edge ties 70 errors 0
+  Face 3 scale 0.05 inside 6377 removed 5929 edge ties 69 errors 0
+  Face 4 scale 0.25 inside 7198 removed 5111 edge ties 84 errors 0
+  Face 5 scale 0.625 inside 9397 removed 2915 edge ties 78 errors 0
+Rotated perspective silhouettes
+  Face 0 scale 0.05 inside 3469 removed 5928 edge ties 68 errors 0
+  Face 1 scale 0.25 inside 6603 removed 2801 edge ties 75 errors 0
+  Face 2 scale 0.625 inside 7069 removed 2331 edge ties 63 errors 0
+  Face 3 scale 0.05 inside 5141 removed 4259 edge ties 75 errors 0
+  Face 4 scale 0.25 inside 4608 removed 4789 edge ties 71 errors 0
+  Face 5 scale 0.625 inside 7574 removed 1844 edge ties 80 errors 0
+Depth and painter order
+Unsaved primary selection
+Mesh sharing and edit lifetime
+  Pass 0 draws 5 loads 5 resident bytes 7240
+  Pass 1 draws 5 loads 0 resident bytes 7240
+  Pass 2 draws 5 loads 5 resident bytes 7240
+  122 distinct edits. Peak resident bytes 175208
+Sloped surface normals
+  Expected bright and dark RGB codes 194 and 0
+Projected shadows and preview
+  Shadow pass 0 minimum drop 120 exposed error 0
+  Shadow pass 1 minimum drop 120 exposed error 0
+  Shadow pass 2 minimum drop 120 exposed error 0
+Taper render QA ran 587 checks in 172 frames with 122 ID probes and 1145649 coverage samples. Failed groups 0
+
+qa-taper-editor
+136 independent face taper editor checks passed.
+
+rig-color
+406 material animation checks passed
+
+qa-color-tracks
+1981 color track QA checks over 119 pose samples, peak absolute RGBA error 3.40598e-08
+
+qa-color-render
+Color QA on hardware vendor 0x1002 device 0x164c
+Interpolation, shared materials and bind payload
+  Pure color asset bytes 1576 vertex uploads 0. Optional last-part byte comparisons 13 of 13
+Independent phases and local override
+  Three instances, fresh poses 2 bind payload 1576
+Mixed movement and color-only transitions
+Offscreen phases, overrides and motion storage
+  Evaluations for 1024 hidden phases 0, one visible 1, all overridden 0. Bind, mixed and pure bytes 1576 2440 1576
+Mask and picks
+Blend and picks
+Masked shadow
+  MASK time 1.5 exposed error 0 minimum shadow drop 120
+  MASK time 2 exposed error 0 minimum shadow drop 120
+  MASK time 0 exposed error 0
+Blended shadow
+  BLEND time 1 exposed error 0 minimum shadow drop 120
+  BLEND time 2 exposed error 0 minimum shadow drop 120
+  BLEND time 0 exposed error 0
+Color renderer QA ran 401 checks, 93 frames, 42 static comparisons, 119 ID probes. Maximum byte error 0. Failed groups 0
+
+qa-color-editor
+186 independent color clip editor checks passed.
+
+qa-color-import
+Color import QA accepted 9 controls and verified 86 API rejections. Failures 0
+
+curve-detail
+1072 curve detail checks passed, peak normalized grid displacement 6.77116e-07
+
+qa-curve-detail
+6599 curve detail QA checks, 246 native meshes, 7120930 projected point pairs, 20160 silhouette directions, largest measured error / bound 0.9999922435, 0 failures
+
+qa-detail-render
+Curve detail QA on hardware vendor 0x1002 device 0x164c
+Mixed adaptive and authored batches
+Output scale and visible coverage
+Perspective approach and reverse seek
+Clipping and finite limits
+Sun map and camera participants
+  Receiver red drop 139 at 176,112
+Offscreen point shadows and atlas budget
+  Receiver red drop 209 at 192,112
+Curve detail render QA ran 320 checks in 68 frames with 30 ID probes and 27 exact fixed-mesh frame matches. Failed groups 0
+
+qa-detail-editor
+242 independent curve detail editor checks passed.
+
+actions
+SHA256 player 17E69578F0BBC4AB570D937AE8F9CAB9FE1FA66B131F066E89049BB9C91F7523
+SHA256 editor 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0
+tap within 1e-6 m of (0.5,1.75), velocity (6,2) exact, frame matched CLI
+hold within 1e-6 m of (1,2), velocity (8,3) exact, frame matched CLI
+260 replay checks passed across 50 launches
+
+camera-cli
+SHA256 player 17E69578F0BBC4AB570D937AE8F9CAB9FE1FA66B131F066E89049BB9C91F7523
+SHA256 editor 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0
+Movie contains six H.264 samples and 1553 bytes. The final view culled one marker.
+360 camera checks passed across 106 launches and 21 WARP image pairs
+
+shutter-cli
+SHA256 launcher and editor BACBA204105F1B0F2F53C04CCE1D964B632A94D50375793FDE3E5A58B183607F 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0
+One sample and zero-degree exposure reproduced the legacy PNG byte for byte.
+Linear red measured 188 at half coverage and 137 at quarter coverage. Geometry describes the last tap.
+Timeline ends, explicit camera cuts, view changes and enabled actor cuts clipped the exposure.
+Three H.264/AAC exports preserved six video samples, both timing tables and AAC packet sizes.
+528 shutter checks passed across 60 launches
+
+inspect-model
+SHA256 launcher BACBA204105F1B0F2F53C04CCE1D964B632A94D50375793FDE3E5A58B183607F
+SHA256 editor 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0
+Static image sharing, metre extents, two clips and ten normalized poses matched.
+Supported declarations, ordered fallback names, skipped channels, retained poses and required failures matched.
+2507 model inspection checks passed across 54 launches with 34 JSON rejections
+
+box-cli
+SHA256 launcher, editor and player BACBA204105F1B0F2F53C04CCE1D964B632A94D50375793FDE3E5A58B183607F 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0 17E69578F0BBC4AB570D937AE8F9CAB9FE1FA66B131F066E89049BB9C91F7523
+Six taper faces survived compact saves in 2D, 2.5D and 3D. Guarded edit and merge undo passed.
+Corner support stopped both shapes at y=-0.25000008940696716 with identical poses and velocities.
+240 silhouette probes passed in three dimensions. Both player snapshots matched the CLI PNG byte for byte.
+474 box checks passed across 43 launches
+
+detail-cli
+SHA256 launcher, editor and player BACBA204105F1B0F2F53C04CCE1D964B632A94D50375793FDE3E5A58B183607F 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0 17E69578F0BBC4AB570D937AE8F9CAB9FE1FA66B131F066E89049BB9C91F7523
+Version 1 defaults, compact round trip, patch guards and validation passed.
+Height 64, cylinder 12, sphere 16, 284 triangles. Fixed, adaptive and packaged PNGs matched.
+Height 128, cylinder 16, sphere 20, 436 triangles. Fixed, adaptive and packaged PNGs matched.
+Height 256, cylinder 20, sphere 32, 1052 triangles. Fixed, adaptive and packaged PNGs matched.
+Separate clipped and saturated curves, six-segment floor and 128-segment cap verified.
+355 curve detail checks passed across 46 launches
+
+color-animation
+SHA256 launcher, editor and player BACBA204105F1B0F2F53C04CCE1D964B632A94D50375793FDE3E5A58B183607F 65D408B1202FE2CC2F26E1F03A347CDEBC26D58AAC08A892306E5AEF2A25AFC0 17E69578F0BBC4AB570D937AE8F9CAB9FE1FA66B131F066E89049BB9C91F7523
+LINEAR, STEP and mixed translation matched linear RGBA, normalized bounds and zero-based part indices.
+Optional scalar channels were skipped. Required pointers, a VEC3 output and a dangling material were rejected.
+CLI, direct player and relocated project PNGs matched at 0.25 and 0.75 s. Expected RGB BCBC00 and 00BCBC.
+329 color animation checks passed across 24 launches
+
+qa-player-window
+Hidden WARP player passed unbound simulation, sequence and bound keyboard checks
+
+compat-warp (separate run, 2026-12-30 07:12 UTC)
+Baseline 094bf1e1ebac6c40e20225b5b706f7da95b6675bbd4f0f757dadae8c257163a1
+Candidate 65d408b1202fe2cc2f26e1f03a347cdebc26d58aac08a892306e5aef2a25afc0
+2D free comparisons so far 6 adapter Microsoft Basic Render Driver
+2.5D isometric comparisons so far 12 adapter Microsoft Basic Render Driver
+3D topDown comparisons so far 18 adapter Microsoft Basic Render Driver
+3D isometric comparisons so far 24 adapter Microsoft Basic Render Driver
+2.5D free comparisons so far 30 adapter Microsoft Basic Render Driver
+3D free comparisons so far 36 adapter Microsoft Basic Render Driver
+36 identical PNG pairs across 72 process launches; 0 mismatches.
+
+compat-hardware (separate run, 2026-12-30 07:12 UTC)
+Baseline 094bf1e1ebac6c40e20225b5b706f7da95b6675bbd4f0f757dadae8c257163a1
+Candidate 65d408b1202fe2cc2f26e1f03a347cdebc26d58aac08a892306e5aef2a25afc0
+2D free comparisons so far 6 adapter AMD Radeon(TM) Graphics
+2.5D isometric comparisons so far 12 adapter AMD Radeon(TM) Graphics
+3D topDown comparisons so far 18 adapter AMD Radeon(TM) Graphics
+3D isometric comparisons so far 24 adapter AMD Radeon(TM) Graphics
+2.5D free comparisons so far 30 adapter AMD Radeon(TM) Graphics
+3D free comparisons so far 36 adapter AMD Radeon(TM) Graphics
+36 identical PNG pairs across 72 process launches; 0 mismatches.
+
+media-check (separate run, 2026-12-30 07:11 UTC)
+Samples per frame 1, 29 H.264 and 47 AAC packets, 48127 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [9, 9, 9, 9, 9]
+Samples per frame 3, 29 H.264 and 47 AAC packets, 48127 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [15, 15, 15, 15, 15]
+Samples per frame 8, 29 H.264 and 47 AAC packets, 48127 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [16, 17, 17, 17, 17]
+Decoded PCM SHA-256 87aa1afebf0a17e1eb9cf390512d533647f5f0ee56d2bd74a4d48ec26722a1d3
+Three distinct decoded videos. Identical stream clocks and decoded stereo audio.
+
+idle (separate run, 2026-12-30 07:12 UTC)
+{
+  "BinaryBytes": 2539008,
+  "Host": "Win32 hidden blank editor",
+  "IntervalSeconds": 6.0096499,
+  "CpuSeconds": 0.0,
+  "WorkingSetMiB": 41.7,
+  "PrivateBytesMiB": 36.07
+}
+
+interop-check (separate run, 2026-12-30 07:10 UTC)
+Eight motion and color samples matched, including the hold through 3 s.
+Microsoft Basic Render Driver matched 288 RGB probes on eight frames, tolerance two display codes.
+AnimatedColorsCube 995bb9db5bd011b64bc9fc2235c60e5455e2931e509db5e715b4d20afc5ba71e {"clipCount":1,"clips":[{"channels":3,"colorChannels":1,"duration":3.0,"index":0,"name":"Cube Animation","skippedChannels":0}],"geometryBytes":6336,"meshCount":4,"ok":true,"pose":{"baseColors":[{"baseColorFactor":[0.4099999964237213,0.4099999964237213,0.019999999552965164,1.0],"mesh":0}],"clip":0,"max":[0.5,0.5,0.7071067690849304],"min":[-0.5,-0.5,-0.7071067690849304],"time":0.25},"rigBytes":15898,"size":[8.0,5.0,2.0],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":48,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":96}
+AnisotropyDiscTest 649b47c896f078fa56070f0ddaf07c57d6a7d109324acdd7d9f2d6748d9842ec {"clipCount":0,"clips":[],"geometryBytes":230196,"meshCount":12,"ok":true,"rigBytes":0,"size":[6.300240516662598,2.5940747261047363,0.0010757131967693567],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":2788,"unlistedExtensions":0,"unsupportedExtensions":["KHR_materials_anisotropy"],"vertices":3279}
+NegativeScaleTest ea8c41fd0630f03adcf7a5c06bf86d7b850fa510b6f07cc51eb1fccc205a50f2 {"clipCount":0,"clips":[],"geometryBytes":330168,"meshCount":11,"ok":true,"rigBytes":0,"size":[10.323348045349121,8.907079696655273,0.9999999403953552],"skippedChannels":0,"textureBytes":2097152,"textureCount":2,"triangles":7724,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":3958}
+Verified three Khronos GLBs, import diagnostics and rotated pose bounds.
+
+color-probe (separate run, 2026-12-30 07:11 UTC)
+AMD Radeon(TM) Graphics 163238 bytes
+90 H.264 frames at 30 fps, 270 samples, 3240 RGB checks, peak linear channel share error 0.016582.
+
+color-interop (separate run, 2026-12-30 07:11 UTC)
+Eight motion and color samples matched, including the hold through 3 s.
+AMD Radeon(TM) Graphics matched 288 RGB probes on eight frames, tolerance two display codes.
+AnimatedColorsCube 995bb9db5bd011b64bc9fc2235c60e5455e2931e509db5e715b4d20afc5ba71e {"clipCount":1,"clips":[{"channels":3,"colorChannels":1,"duration":3.0,"index":0,"name":"Cube Animation","skippedChannels":0}],"geometryBytes":6336,"meshCount":4,"ok":true,"pose":{"baseColors":[{"baseColorFactor":[0.4099999964237213,0.4099999964237213,0.019999999552965164,1.0],"mesh":0}],"clip":0,"max":[0.5,0.5,0.7071067690849304],"min":[-0.5,-0.5,-0.7071067690849304],"time":0.25},"rigBytes":15898,"size":[8.0,5.0,2.0],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":48,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":96}
+AnisotropyDiscTest 649b47c896f078fa56070f0ddaf07c57d6a7d109324acdd7d9f2d6748d9842ec {"clipCount":0,"clips":[],"geometryBytes":230196,"meshCount":12,"ok":true,"rigBytes":0,"size":[6.300240516662598,2.5940747261047363,0.0010757131967693567],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":2788,"unlistedExtensions":0,"unsupportedExtensions":["KHR_materials_anisotropy"],"vertices":3279}
+NegativeScaleTest ea8c41fd0630f03adcf7a5c06bf86d7b850fa510b6f07cc51eb1fccc205a50f2 {"clipCount":0,"clips":[],"geometryBytes":330168,"meshCount":11,"ok":true,"rigBytes":0,"size":[10.323348045349121,8.907079696655273,0.9999999403953552],"skippedChannels":0,"textureBytes":2097152,"textureCount":2,"triangles":7724,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":3958}
+Verified three Khronos GLBs, import diagnostics and rotated pose bounds.
+
+detail-amd (separate run, 2026-12-30 07:08 UTC)
+Curve detail QA on hardware vendor 0x1002 device 0x164c
+Mixed adaptive and authored batches
+Output scale and visible coverage
+Perspective approach and reverse seek
+Clipping and finite limits
+Sun map and camera participants
+  Receiver red drop 139 at 176,112
+Offscreen point shadows and atlas budget
+  Receiver red drop 209 at 192,112
+Curve detail render QA ran 320 checks in 68 frames with 30 ID probes and 27 exact fixed-mesh frame matches. Failed groups 0
+
+detail-warp (separate run, 2026-12-30 07:08 UTC)
+Curve detail QA on WARP vendor 0x1414 device 0x8c
+Mixed adaptive and authored batches
+Output scale and visible coverage
+Perspective approach and reverse seek
+Clipping and finite limits
+Sun map and camera participants
+  Receiver red drop 139 at 176,112
+Offscreen point shadows and atlas budget
+  Receiver red drop 209 at 192,112
+Curve detail render QA ran 320 checks in 68 frames with 30 ID probes and 27 exact fixed-mesh frame matches. Failed groups 0
+
+views (separate run, 2026-12-30 06:53 UTC)
+2D   free       peak center error 0.0000 px, 16 to 16 segments
+2.5D free       peak center error 0.0716 px, 16 to 16 segments
+2.5D isometric  peak center error 0.0783 px, 16 to 16 segments
+3D   free       peak center error 0.0716 px, 16 to 16 segments
+3D   isometric  peak center error 0.0740 px, 16 to 16 segments
+3D   topDown    peak center error 0.0000 px, 16 to 16 segments

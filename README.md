@@ -31,7 +31,7 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-Version 0.11.0 adds [automatic curve detail](docs/curve-detail.md). Select a sphere or cylinder and choose **Surface → Detail → Automatic**. Set a screen-space tolerance in pixels. The editor shows the chosen segment count and flags cases where 128 segments cannot meet the bound. Switch back to **Fixed** to recover the original count.
+[Version 0.11.0](docs/release-0.11.0.md) adds [automatic curve detail](docs/curve-detail.md). Select a sphere or cylinder and choose **Surface → Detail → Automatic**. Set a screen-space tolerance in pixels. The editor shows the chosen segment count and flags cases where 128 segments cannot meet the bound. Switch back to **Fixed** to recover the original count.
 
 [Version 0.10.0](docs/release-0.10.0.md) added [GLB base color animation](docs/color-animation.md). The inspector shows the number of color tracks on the selected clip and explains how to restore them when a shared material takes precedence. Color-only clips reuse the existing GPU mesh.
 
