@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.9.0 LANGUAGES CXX)
+project(Meridian VERSION 0.10.0 LANGUAGES CXX)
 if(NOT WIN32 OR NOT MSVC)
   message(FATAL_ERROR "Meridian currently requires the Windows SDK and MSVC.")
 endif()
@@ -15,7 +15,7 @@ add_library(studio_ui STATIC ${IM}/imgui.cpp ${IM}/imgui_widgets.cpp ${IM}/imgui
   ${IM}/imgui_draw.cpp ${IM}/backends/imgui_impl_win32.cpp ${IM}/backends/imgui_impl_dx11.cpp)
 target_include_directories(studio_ui PUBLIC ${IM} ${IM}/backends)
 add_library(meridian STATIC engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
-  engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/image_io.cpp engine/rig.cpp engine/media.cpp
+  engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/image_io.cpp engine/rig.cpp engine/color_target.cpp engine/media.cpp
   engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
   engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
   engine/playback.cpp engine/package.cpp engine/input_map.cpp engine/button_devices.cpp
@@ -58,11 +58,15 @@ if(BUILD_TESTING)
                input-map qa-input-map qa-button-devices responses qa-responses input-trace qa-input-trace
                camera qa-camera camera-render qa-camera-render qa-camera-editor
                shutter qa-shutter exposure qa-exposure qa-shutter-editor qa-pivots qa-rig-intervals
-               box qa-box qa-taper-render qa-taper-editor)
+               box qa-box qa-taper-render qa-taper-editor
+               rig-color qa-color-tracks qa-color-render qa-color-editor qa-color-import)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
   endforeach()
+  # Explicit run only. Timing comparisons do not determine test success.
+  add_executable(bench-color EXCLUDE_FROM_ALL tests/bench-color.cpp)
+  target_link_libraries(bench-color PRIVATE meridian)
   add_test(NAME cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
@@ -84,6 +88,9 @@ if(BUILD_TESTING)
   add_test(NAME box-cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/box.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(box-cli PROPERTIES TIMEOUT 120)
+  add_test(NAME color-animation COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
+    -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/color-animation.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
+  set_tests_properties(color-animation PROPERTIES TIMEOUT 120)
   add_executable(test-qa-player-window tests/qa-player-window.cpp player/window.cpp)
   target_link_libraries(test-qa-player-window PRIVATE meridian shell32)
   add_test(NAME qa-player-window COMMAND test-qa-player-window)
@@ -99,8 +106,9 @@ if(BUILD_TESTING)
   add_dependencies(test-qa-shutter-editor MeridianPlayer)
   target_link_libraries(test-qa-pivots PRIVATE editor_core)
   target_link_libraries(test-qa-taper-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-color-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

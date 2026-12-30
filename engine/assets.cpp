@@ -1,4 +1,5 @@
 #include "engine/assets.hpp"
+#include "engine/color_target.hpp"
 #include "engine/files.hpp"
 #include "engine/rig.hpp"
 #include <wincodec.h>
@@ -316,7 +317,8 @@ struct ReleaseGLB {
 using ParsedGLB = std::unique_ptr<cgltf_data, ReleaseGLB>;
 // cgltf's decoded views borrow the bytes. Their owner lives in the calling
 // stack frame until all mesh, clip and image data have been copied.
-ParsedGLB parseGLB(const std::vector<uint8_t>& bytes, std::vector<uint8_t>* visible = nullptr) {
+ParsedGLB parseGLB(const std::vector<uint8_t>& bytes, std::vector<uint8_t>* visible = nullptr,
+                   ModelImportInfo* report = nullptr) {
     uint32_t declaredSize;
     verify(bytes.size() >= 20, "Incomplete GLB header");
     std::memcpy(&declaredSize, bytes.data() + 8, sizeof(declaredSize));
@@ -366,11 +368,32 @@ ParsedGLB parseGLB(const std::vector<uint8_t>& bytes, std::vector<uint8_t>* visi
     verify(cgltf_load_buffers(&opts, data, nullptr) == cgltf_result_success &&
                cgltf_validate(data) == cgltf_result_success,
            "Invalid GLB contents");
+    const auto colors = detail::resolveColorTargets(*data);
+    bool declared = false;
+    if (report)
+        *report = {};
+    for (size_t i = 0; i < data->extensions_used_count; ++i) {
+        auto extension = decodeDeclaration(data->extensions_used[i]);
+        if (extension == "KHR_animation_pointer") {
+            verify(!declared, "Repeated KHR_animation_pointer in GLB extensionsUsed");
+            declared = true;
+            if (colors == detail::ColorTargets::All)
+                continue;
+        }
+        if (!report || supportedExtension(extension))
+            continue;
+        if (report->unsupportedExtensions.size() < 256)
+            report->unsupportedExtensions.emplace_back(extensionLabel(extension));
+        else
+            ++report->unlistedExtensions;
+    }
+    verify(declared || colors == detail::ColorTargets::None, "Undeclared GLB KHR_animation_pointer");
     for (size_t i = 0; i < data->animations_count; ++i) {
         auto& clip = data->animations[i];
         auto end = clip.channels + clip.channels_count;
         auto kept = std::partition(clip.channels, end, [](const cgltf_animation_channel& channel) {
-            return channel.target_node || !channel.extensions_count;
+            return channel.target_node || !channel.extensions_count ||
+                   channel.target_path == cgltf_animation_path_type_pointer;
         });
         if (kept != end) {
             owner.get_deleter().fullCounts.emplace_back(&clip, clip.channels_count);
@@ -429,18 +452,8 @@ std::vector<ClipInfo> animationClips(const std::string& path) {
 Model loadModel(const std::string& name, ModelImportInfo* report) {
     auto bytes = readBytes(name, 256u << 20);
     std::vector<uint8_t> visible;
-    auto data = parseGLB(bytes, &visible);
+    auto data = parseGLB(bytes, &visible, report);
     if (report) {
-        *report = {};
-        for (size_t i = 0; i < data->extensions_used_count; ++i) {
-            auto extension = decodeDeclaration(data->extensions_used[i]);
-            if (supportedExtension(extension))
-                continue;
-            if (report->unsupportedExtensions.size() < 256)
-                report->unsupportedExtensions.emplace_back(extensionLabel(extension));
-            else
-                ++report->unlistedExtensions;
-        }
         report->clips.resize(data->animations_count);
         for (size_t i = 0; i < data->animations_count; ++i)
             report->clips[i].kept = data->animations[i].channels_count;

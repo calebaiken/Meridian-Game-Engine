@@ -4,9 +4,8 @@
 
 namespace meridian {
 using namespace controls;
-namespace {
-std::vector<std::string> clipLabels(std::span<const ClipInfo> clips) {
-    std::vector<std::string> labels;
+std::vector<Studio::RigLabel> Studio::clipLabels(std::span<const ClipInfo> clips) {
+    std::vector<RigLabel> labels;
     labels.reserve(clips.size());
     for (const auto& clip : clips) {
         auto name = clip.name;
@@ -15,11 +14,10 @@ std::vector<std::string> clipLabels(std::span<const ClipInfo> clips) {
                 c = ' ';
         char seconds[48]{};
         std::snprintf(seconds, sizeof(seconds), "  (%.2f s)", clip.duration);
-        labels.push_back(name + seconds);
+        labels.push_back({name + seconds, clip.colorChannels});
     }
     return labels;
 }
-} // namespace
 
 void Studio::cacheImportedModel(const std::string& file, const Model& decoded) {
     auto path = file;
@@ -35,7 +33,10 @@ void Studio::rigControls(Entity& e) {
     if (e.shape != Shape::Model)
         return;
     // Only inspect clip metadata on selection or a linked-asset refresh.
-    if (rigPath != e.path) {
+    if (e.path.empty()) {
+        rigPath.clear();
+        rigLabels.clear();
+    } else if (rigPath != e.path) {
         rigPath = e.path;
         try {
             rigLabels = clipLabels(animationClips(e.path));
@@ -54,7 +55,7 @@ void Studio::rigControls(Entity& e) {
             return "Rest pose";
         if (size_t(i) >= rigLabels.size())
             return "Missing clip";
-        return rigLabels[i].c_str();
+        return rigLabels[i].text.c_str();
     };
     label("Clip");
     if (I::BeginCombo("##model-clip", item(a.clip), ImGuiComboFlags_HeightLarge)) {
@@ -84,6 +85,17 @@ void Studio::rigControls(Entity& e) {
     hint("Local time at the start of the scene, in seconds.");
     if (I::Checkbox("Loop clip", &a.loop))
         commit("Animation loop changed");
+    const auto channels = rigLabels[a.clip].colorChannels;
+    if (channels) {
+        I::PushTextWrapPos(0);
+        I::TextColored(color(e.material ? gold : success), "Base color animation  /  %u track%s", channels,
+                       channels == 1 ? "" : "s");
+        I::PopTextWrapPos();
+        hint("Counts imported base color tracks, including materials outside the visible mesh.");
+        if (e.material)
+            note("A shared material overrides the clip color. Choose Original surface in Material library "
+                 "to restore it.");
+    }
     note("Scrub in Cinematic or press F5 to preview.");
 }
 } // namespace meridian

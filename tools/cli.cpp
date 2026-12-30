@@ -278,6 +278,7 @@ json inspectModel(const std::vector<string>& args) {
                                    {"name", clips[i].name},
                                    {"duration", clips[i].duration},
                                    {"channels", counts.kept},
+                                   {"colorChannels", clips[i].colorChannels},
                                    {"skippedChannels", counts.skipped}});
     }
     if (clip) {
@@ -285,7 +286,17 @@ json inspectModel(const std::vector<string>& args) {
         const double local = clipTime(model, playback, time.value_or(0));
         Pose pose;
         samplePose(model, playback, local, pose);
-        result["pose"] = {{"clip", *clip}, {"time", local}, {"min", xyz(pose.min)}, {"max", xyz(pose.max)}};
+        auto colors = json::array();
+        for (size_t i = 0; i < pose.baseColors.size(); ++i) {
+            const auto& rgba = pose.baseColors[i];
+            if (rgba[3] >= 0)
+                colors.push_back({{"mesh", i}, {"baseColorFactor", rgba}});
+        }
+        result["pose"] = {{"clip", *clip},
+                          {"time", local},
+                          {"min", xyz(pose.min)},
+                          {"max", xyz(pose.max)},
+                          {"baseColors", std::move(colors)}};
     }
     return result;
 }

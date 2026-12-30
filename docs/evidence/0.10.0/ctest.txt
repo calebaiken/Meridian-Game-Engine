@@ -1,0 +1,80 @@
+Meridian 0.10.0 | Windows x64 Release | 2026-12-30 06:15 UTC
+ctest --test-dir build -C Release --output-on-failure -V
+Summary lines only. No skips.
+
+ 1/73 Test  #1: scene ............................   Passed    1.94 sec
+ 2/73 Test  #2: physics ..........................   Passed    0.34 sec
+ 3/73 Test  #3: fields ...........................   Passed    0.07 sec
+ 4/73 Test  #4: qa-fields ........................   Passed    0.08 sec
+ 5/73 Test  #5: sprites ..........................   Passed    0.18 sec
+ 6/73 Test  #6: qa-sprites .......................   Passed    1.96 sec
+ 7/73 Test  #7: runtime ..........................   Passed    0.10 sec
+ 8/73 Test  #8: media ............................   Passed    0.38 sec
+ 9/73 Test  #9: render ...........................   Passed    0.84 sec
+10/73 Test #10: materials ........................   Passed    1.10 sec
+11/73 Test #11: rig ..............................   Passed    1.00 sec
+12/73 Test #12: rig-render .......................   Passed    0.71 sec
+13/73 Test #13: cinematic ........................   Passed    1.22 sec
+14/73 Test #14: editor ...........................   Passed    7.42 sec
+15/73 Test #15: layers ...........................   Passed    0.32 sec
+16/73 Test #16: qa-workbench .....................   Passed    6.38 sec
+17/73 Test #17: qa-dynamics ......................   Passed    0.07 sec
+18/73 Test #18: qa-sensors .......................   Passed    0.22 sec
+19/73 Test #19: qa-rigging .......................   Passed    1.26 sec
+20/73 Test #20: lighting .........................   Passed    0.47 sec
+21/73 Test #21: radiance .........................   Passed    0.41 sec
+22/73 Test #22: qa-radiance ......................   Passed    0.30 sec
+23/73 Test #23: prefilter ........................   Passed    1.80 sec
+24/73 Test #24: qa-prefilter .....................   Passed    1.19 sec
+25/73 Test #25: qa-rotation ......................   Passed    0.07 sec
+26/73 Test #26: qa-sky ...........................   Passed    4.41 sec
+27/73 Test #27: qa-lights ........................   Passed    2.40 sec
+28/73 Test #28: qa-bloom .........................   Passed    0.98 sec
+29/73 Test #29: shading ..........................   Passed    0.93 sec
+30/73 Test #30: qa-shading .......................   Passed    1.13 sec
+31/73 Test #31: playback .........................   Passed    0.12 sec
+32/73 Test #32: qa-playback ......................   Passed    0.18 sec
+33/73 Test #33: package ..........................   Passed    3.23 sec
+34/73 Test #34: qa-package .......................   Passed    7.22 sec
+35/73 Test #35: qa-transport .....................   Passed    0.09 sec
+36/73 Test #36: input-map ........................   Passed    0.13 sec
+37/73 Test #37: qa-input-map .....................   Passed    0.30 sec
+38/73 Test #38: qa-button-devices ................   Passed    0.33 sec
+39/73 Test #39: responses ........................   Passed    0.14 sec
+40/73 Test #40: qa-responses .....................   Passed    0.14 sec
+41/73 Test #41: input-trace ......................   Passed    0.30 sec
+42/73 Test #42: qa-input-trace ...................   Passed    0.17 sec
+43/73 Test #43: camera ...........................   Passed    0.24 sec
+44/73 Test #44: qa-camera ........................   Passed    0.07 sec
+45/73 Test #45: camera-render ....................   Passed    1.74 sec
+46/73 Test #46: qa-camera-render .................   Passed    1.52 sec
+47/73 Test #47: qa-camera-editor .................   Passed    5.97 sec
+48/73 Test #48: shutter ..........................   Passed    0.20 sec
+49/73 Test #49: qa-shutter .......................   Passed    0.54 sec
+50/73 Test #50: exposure .........................   Passed    2.38 sec
+51/73 Test #51: qa-exposure ......................   Passed    1.43 sec
+52/73 Test #52: qa-shutter-editor ................   Passed    6.68 sec
+53/73 Test #53: qa-pivots ........................   Passed    8.02 sec
+54/73 Test #54: qa-rig-intervals .................   Passed    0.82 sec
+55/73 Test #55: box ..............................   Passed    0.40 sec
+56/73 Test #56: qa-box ...........................   Passed    0.31 sec
+57/73 Test #57: qa-taper-render ..................   Passed    2.46 sec
+58/73 Test #58: qa-taper-editor ..................   Passed    3.37 sec
+59/73 Test #59: rig-color ........................   Passed    1.88 sec
+60/73 Test #60: qa-color-tracks ..................   Passed    5.89 sec
+61/73 Test #61: qa-color-render ..................   Passed    3.51 sec
+62/73 Test #62: qa-color-editor ..................   Passed    2.70 sec
+63/73 Test #63: qa-color-import ..................   Passed    1.30 sec
+64/73 Test #64: cli ..............................   Passed   18.99 sec
+65/73 Test #65: player ...........................   Passed   11.33 sec
+66/73 Test #66: actions ..........................   Passed    7.29 sec
+67/73 Test #67: camera-cli .......................   Passed   21.19 sec
+68/73 Test #68: shutter-cli ......................   Passed   15.05 sec
+69/73 Test #69: inspect-model ....................   Passed    7.45 sec
+70/73 Test #70: box-cli ..........................   Passed    8.22 sec
+71/73 Test #71: color-animation ..................   Passed    5.01 sec
+72/73 Test #72: qa-player-window .................   Passed    1.55 sec
+73/73 Test #73: qa-dynamics-accuracy .............   Passed    0.18 sec
+
+100% tests passed, 0 tests failed out of 73
+Total Test time (real) = 211.39 sec

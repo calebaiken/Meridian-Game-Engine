@@ -227,6 +227,7 @@ typedef enum cgltf_animation_path_type {
 	cgltf_animation_path_type_rotation,
 	cgltf_animation_path_type_scale,
 	cgltf_animation_path_type_weights,
+	cgltf_animation_path_type_pointer, /* Meridian: preserve the extension target kind. */
 	cgltf_animation_path_type_max_enum
 } cgltf_animation_path_type;
 
@@ -733,6 +734,7 @@ typedef struct cgltf_animation_channel {
 	cgltf_animation_sampler* sampler;
 	cgltf_node* target_node;
 	cgltf_animation_path_type target_path;
+	cgltf_uint target_material; /* Meridian: set by the importer for resolved pointer targets. */
 	cgltf_extras extras;
 	cgltf_size extensions_count;
 	cgltf_extension* extensions;
@@ -2705,7 +2707,28 @@ static int cgltf_json_strcmp(jsmntok_t const* tok, const uint8_t* json_chunk, co
 	CGLTF_CHECK_TOKTYPE(*tok, JSMN_STRING);
 	size_t const str_len = strlen(str);
 	size_t const name_length = (size_t)(tok->end - tok->start);
-	return (str_len == name_length) ? strncmp((const char*)json_chunk + tok->start, str, str_len) : 128;
+	const char* p = (const char*)json_chunk + tok->start;
+	if (str_len == name_length)
+		return memcmp(p, str, str_len);
+
+	/* Meridian: glTF keys and enum literals are ASCII. Match their JSON
+	 * Unicode escapes too, without allocating or changing the input. */
+	if (name_length < str_len + 5 || name_length > 6 * str_len || (name_length - str_len) % 5)
+		return 128;
+	const char* end = p + name_length;
+	for (; *str && p < end; ++str)
+	{
+		if (*p != '\\')
+		{
+			if (*p++ != *str) return 128;
+			continue;
+		}
+		if (end - p < 6 || p[1] != 'u' || p[2] != '0' || p[3] != '0' ||
+			16 * cgltf_unhex(p[4]) + cgltf_unhex(p[5]) != (unsigned char)*str)
+			return 128;
+		p += 6;
+	}
+	return *str || p != end ? 128 : 0;
 }
 
 static int cgltf_json_to_int(jsmntok_t const* tok, const uint8_t* json_chunk)
@@ -5943,11 +5966,66 @@ static int cgltf_parse_json_scenes(cgltf_options* options, jsmntok_t const* toke
 	return i;
 }
 
+/* Meridian: indices are integers even when encoded using decimal or
+ * exponent notation. Never round a fraction or convert null to index 0. */
+static int cgltf_parse_animation_index(const jsmntok_t* tok, const uint8_t* json)
+{
+	CGLTF_CHECK_TOKTYPE(*tok, JSMN_PRIMITIVE);
+	const uint8_t* p = json + tok->start;
+	const uint8_t* end = json + tok->end;
+	int negative = p < end && *p == '-';
+	p += negative;
+	if (p == end || *p < '0' || *p > '9' ||
+		(*p == '0' && p + 1 < end && p[1] >= '0' && p[1] <= '9'))
+		return -1;
+	int64_t value = 0, shift = 0;
+	for (int decimal = 0; decimal <= 1; ++decimal)
+	{
+		if (decimal)
+		{
+			if (p == end || *p != '.') break;
+			++p;
+			if (p == end || *p < '0' || *p > '9') return -1;
+		}
+		while (p < end && *p >= '0' && *p <= '9')
+		{
+			int digit = *p++ - '0';
+			shift -= decimal;
+			if (value * 10 + digit <= INT32_MAX)
+				value = value * 10 + digit;
+			else if (!digit)
+				++shift;
+			else
+				return -1;
+		}
+	}
+	if (p < end && (*p == 'e' || *p == 'E'))
+	{
+		++p;
+		int minus = p < end && *p == '-';
+		if (p < end && (*p == '+' || minus)) ++p;
+		if (p == end || *p < '0' || *p > '9') return -1;
+		int64_t exponent = 0;
+		while (p < end && *p >= '0' && *p <= '9')
+		{
+			if (exponent <= INT32_MAX) exponent = exponent * 10 + (*p - '0');
+			++p;
+		}
+		shift += minus ? -exponent : exponent;
+	}
+	if (p != end || (negative && value)) return -1;
+	if (!value) return 0;
+	while (shift < 0 && !(value % 10)) { value /= 10; ++shift; }
+	while (shift > 0 && value <= INT32_MAX / 10) { value *= 10; --shift; }
+	return shift == 0 ? (int)value : -1;
+}
+
 static int cgltf_parse_json_animation_sampler(cgltf_options* options, jsmntok_t const* tokens, int i, const uint8_t* json_chunk, cgltf_animation_sampler* out_sampler)
 {
 	(void)options;
 	CGLTF_CHECK_TOKTYPE(tokens[i], JSMN_OBJECT);
 
+	cgltf_bool has_interpolation = 0;
 	int size = tokens[i].size;
 	++i;
 
@@ -5958,17 +6036,23 @@ static int cgltf_parse_json_animation_sampler(cgltf_options* options, jsmntok_t 
 		if (cgltf_json_strcmp(tokens+i, json_chunk, "input") == 0)
 		{
 			++i;
-			out_sampler->input = CGLTF_PTRINDEX(cgltf_accessor, cgltf_json_to_int(tokens + i, json_chunk));
+			int index = cgltf_parse_animation_index(tokens + i, json_chunk);
+			if (index < 0 || out_sampler->input) return CGLTF_ERROR_JSON;
+			out_sampler->input = CGLTF_PTRINDEX(cgltf_accessor, index);
 			++i;
 		}
 		else if (cgltf_json_strcmp(tokens+i, json_chunk, "output") == 0)
 		{
 			++i;
-			out_sampler->output = CGLTF_PTRINDEX(cgltf_accessor, cgltf_json_to_int(tokens + i, json_chunk));
+			int index = cgltf_parse_animation_index(tokens + i, json_chunk);
+			if (index < 0 || out_sampler->output) return CGLTF_ERROR_JSON;
+			out_sampler->output = CGLTF_PTRINDEX(cgltf_accessor, index);
 			++i;
 		}
 		else if (cgltf_json_strcmp(tokens+i, json_chunk, "interpolation") == 0)
 		{
+			if (has_interpolation) return CGLTF_ERROR_JSON;
+			has_interpolation = 1;
 			++i;
 			if (cgltf_json_strcmp(tokens + i, json_chunk, "LINEAR") == 0)
 			{
@@ -5981,6 +6065,11 @@ static int cgltf_parse_json_animation_sampler(cgltf_options* options, jsmntok_t 
 			else if (cgltf_json_strcmp(tokens + i, json_chunk, "CUBICSPLINE") == 0)
 			{
 				out_sampler->interpolation = cgltf_interpolation_type_cubic_spline;
+			}
+			else
+			{
+				/* Meridian: an unknown interpolation must not become LINEAR. */
+				return CGLTF_ERROR_JSON;
 			}
 			++i;
 		}
@@ -6011,6 +6100,7 @@ static int cgltf_parse_json_animation_channel(cgltf_options* options, jsmntok_t 
 	(void)options;
 	CGLTF_CHECK_TOKTYPE(tokens[i], JSMN_OBJECT);
 
+	cgltf_bool has_target = 0, has_path = 0;
 	int size = tokens[i].size;
 	++i;
 
@@ -6021,11 +6111,15 @@ static int cgltf_parse_json_animation_channel(cgltf_options* options, jsmntok_t 
 		if (cgltf_json_strcmp(tokens+i, json_chunk, "sampler") == 0)
 		{
 			++i;
-			out_channel->sampler = CGLTF_PTRINDEX(cgltf_animation_sampler, cgltf_json_to_int(tokens + i, json_chunk));
+			int index = cgltf_parse_animation_index(tokens + i, json_chunk);
+			if (index < 0 || out_channel->sampler) return CGLTF_ERROR_JSON;
+			out_channel->sampler = CGLTF_PTRINDEX(cgltf_animation_sampler, index);
 			++i;
 		}
 		else if (cgltf_json_strcmp(tokens+i, json_chunk, "target") == 0)
 		{
+			if (has_target) return CGLTF_ERROR_JSON;
+			has_target = 1;
 			++i;
 
 			CGLTF_CHECK_TOKTYPE(tokens[i], JSMN_OBJECT);
@@ -6040,11 +6134,15 @@ static int cgltf_parse_json_animation_channel(cgltf_options* options, jsmntok_t 
 				if (cgltf_json_strcmp(tokens+i, json_chunk, "node") == 0)
 				{
 					++i;
-					out_channel->target_node = CGLTF_PTRINDEX(cgltf_node, cgltf_json_to_int(tokens + i, json_chunk));
+					int index = cgltf_parse_animation_index(tokens + i, json_chunk);
+					if (index < 0 || out_channel->target_node) return CGLTF_ERROR_JSON;
+					out_channel->target_node = CGLTF_PTRINDEX(cgltf_node, index);
 					++i;
 				}
 				else if (cgltf_json_strcmp(tokens+i, json_chunk, "path") == 0)
 				{
+					if (has_path) return CGLTF_ERROR_JSON;
+					has_path = 1;
 					++i;
 					if (cgltf_json_strcmp(tokens+i, json_chunk, "translation") == 0)
 					{
@@ -6061,6 +6159,10 @@ static int cgltf_parse_json_animation_channel(cgltf_options* options, jsmntok_t 
 					else if (cgltf_json_strcmp(tokens+i, json_chunk, "weights") == 0)
 					{
 						out_channel->target_path = cgltf_animation_path_type_weights;
+					}
+					else if (cgltf_json_strcmp(tokens+i, json_chunk, "pointer") == 0)
+					{
+						out_channel->target_path = cgltf_animation_path_type_pointer;
 					}
 					++i;
 				}

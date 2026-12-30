@@ -1,5 +1,6 @@
 #include "engine/rig.hpp"
 #include "vendor/cgltf.h"
+#include "engine/color_target.hpp"
 #include "vendor/json.hpp"
 #include <DirectXMath.h>
 #include <algorithm>
@@ -144,7 +145,7 @@ struct Morph {
     Deltas position, normal, tangent;
 };
 struct Part {
-    uint32_t node = 0;
+    uint32_t node = 0, nextMaterialPart = UINT32_MAX;
     std::vector<Vertex> local;
     std::vector<uint32_t> starts; // one range per vertex, then a sentinel
     std::vector<Influence> weights;
@@ -152,7 +153,7 @@ struct Part {
     std::vector<uint32_t> normalIndices;
 };
 struct Track {
-    uint32_t node, width;
+    uint32_t target, width; // Node index or first visible part using an animated material.
     cgltf_animation_path_type path;
     cgltf_interpolation_type interpolation;
     std::shared_ptr<const std::vector<float>> times;
@@ -160,6 +161,9 @@ struct Track {
 };
 struct Clip {
     std::vector<Track> tracks;
+};
+struct BindBounds {
+    Vec3 min, max;
 };
 struct PoseState {
     std::vector<TRS> trs;
@@ -181,6 +185,7 @@ struct Rig {
     std::vector<Part> parts;
     std::vector<Clip> clips;
     std::vector<ClipInfo> info;
+    std::unique_ptr<BindBounds> colorBind;
     XMFLOAT4X4 toModel{};
     Budget budget;
 };
@@ -379,6 +384,7 @@ void readParts(Rig& rig, Model& model, const cgltf_data& data, std::span<const d
     require(sources.size() == model.meshes.size(), "GLB rig part mismatch");
     rig.parts.reserve(sources.size());
     rig.budget.reserve(sources.size(), sizeof(Part));
+    std::map<uint32_t, uint32_t> materialHeads;
     for (size_t i = 0; i < sources.size(); ++i) {
         auto& src = sources[i];
         auto& n = data.nodes[src.node];
@@ -386,6 +392,13 @@ void readParts(Rig& rig, Model& model, const cgltf_data& data, std::span<const d
         auto& mesh = model.meshes[i];
         auto& part = rig.parts.emplace_back();
         part.node = src.node;
+        // Link every visible use of a material once, even when several nodes
+        // instance the same mesh. Implicit materials have no glTF index.
+        if (rig.colorBind && prim.material) {
+            auto id = uint32_t(cgltf_material_index(&data, prim.material));
+            auto& head = materialHeads.try_emplace(id, UINT32_MAX).first->second;
+            part.nextMaterialPart = std::exchange(head, uint32_t(i));
+        }
         rig.budget.reserve(mesh.vertices.size(), sizeof(Vertex));
         part.local = std::move(mesh.vertices);
         if (n.skin)
@@ -397,9 +410,22 @@ void readParts(Rig& rig, Model& model, const cgltf_data& data, std::span<const d
             part.normalIndices = mesh.indices;
         }
     }
+    if (rig.colorBind) {
+        // Resolve before releasing cgltf. An off-scene target still contributes
+        // its keys to clip duration but has no visible parts to update.
+        for (auto& clip : rig.clips) {
+            for (auto& track : clip.tracks) {
+                if (track.path != cgltf_animation_path_type_pointer)
+                    continue;
+                auto it = materialHeads.find(track.target);
+                track.target = it != materialHeads.end() ? it->second : UINT32_MAX;
+            }
+        }
+    }
 }
 
-ClipInfo clipInfo(const cgltf_animation& clip, size_t index) {
+ClipInfo clipInfo(const cgltf_data& data, size_t index) {
+    const auto& clip = data.animations[index];
     std::string name = clip.name ? clip.name : "";
     // cgltf retains the original JSON escapes. Reuse the scene parser for
     // escaped strings, including UTF-16 surrogate pairs, in both metadata APIs.
@@ -407,14 +433,20 @@ ClipInfo clipInfo(const cgltf_animation& clip, size_t index) {
         name = nlohmann::json::parse('"' + name + '"').get<std::string>();
     if (name.empty())
         name = "Clip " + std::to_string(index + 1);
-    return {std::move(name), 0};
+    size_t colors = 0;
+    for (size_t i = 0; i < clip.channels_count; ++i)
+        if (clip.channels[i].target_path == cgltf_animation_path_type_pointer)
+            ++colors;
+    require(colors <= 4096 && colors <= data.materials_count, "Too many GLB material color channels");
+    require(clip.channels_count - colors <= 4 * data.nodes_count, "Too many GLB node animation channels");
+    return {std::move(name), 0, uint32_t(colors)};
 }
 void verifyTime(const cgltf_accessor& t) {
     require(t.type == cgltf_type_scalar && t.component_type == cgltf_component_type_r_32f && t.count > 0 &&
                 t.count <= 8'000'000,
             "Invalid GLB animation key times");
 }
-// Every accepted channel writes a distinct node property. Group them once
+// Every accepted channel writes a distinct property. Group them once
 // in file accessor order so interleaved clocks form contiguous runs. Leave
 // cgltf's arrays untouched and allocate nothing for already ordered inputs.
 std::vector<uint32_t> channelOrder(const cgltf_animation& clip) {
@@ -444,50 +476,61 @@ void readAnimations(Rig& rig, const cgltf_data& data) {
     std::vector<unsigned char> seen(data.nodes_count);
     for (size_t i = 0; i < data.animations_count; ++i) {
         auto& source = data.animations[i];
-        auto& info = rig.info.emplace_back(clipInfo(source, i));
+        auto& info = rig.info.emplace_back(clipInfo(data, i));
         auto& clip = rig.clips.emplace_back();
         rig.budget.reserve(info.name.size(), 1);
-        // Three transform properties and one weight vector per node bound
-        // the temporary reorder list to 2 MiB at the 131072-node limit.
-        require(source.channels_count <= 4 * data.nodes_count, "Too many GLB animation channels");
+        if (info.colorChannels && !rig.colorBind) {
+            rig.budget.reserve(1, sizeof(BindBounds));
+            rig.colorBind = std::make_unique<BindBounds>();
+        }
+        // At most four properties per node plus 4096 color channels bound
+        // the temporary reorder list to 2 MiB plus 16 KiB.
         const auto order = channelOrder(source);
         rig.budget.reserve(source.channels_count, sizeof(Track));
         clip.tracks.reserve(source.channels_count);
         std::fill(seen.begin(), seen.end(), 0);
         for (size_t k = 0; k < source.channels_count; ++k) {
             const auto& ch = source.channels[order.empty() ? k : order[k]];
-            require(ch.target_node && ch.target_path >= cgltf_animation_path_type_translation &&
-                        ch.target_path <= cgltf_animation_path_type_weights,
-                    "Only GLB transform and morph animation is supported");
             auto& t = clip.tracks.emplace_back();
             const auto& sampler = *ch.sampler;
-            t.node = indexOf(data, ch.target_node);
             t.path = ch.target_path;
             t.interpolation = sampler.interpolation;
-            auto flag = uint8_t(1u << unsigned(t.path));
-            require(!(seen[t.node] & flag), "Multiple GLB channels target one property");
-            seen[t.node] |= flag;
-            const auto& node = rig.nodes[t.node];
+            const bool color = t.path == cgltf_animation_path_type_pointer;
             const bool morph = t.path == cgltf_animation_path_type_weights;
             const bool rotation = t.path == cgltf_animation_path_type_rotation;
             const bool cubic = t.interpolation == cgltf_interpolation_type_cubic_spline;
-            require(!node.matrix || morph, "Animation targets a matrix node");
-            t.width = morph ? node.weightCount : rotation ? 4u : 3u;
+            if (color) {
+                t.target = detail::baseColorTarget(ch);
+                require(!ch.target_node && t.target < data.materials_count,
+                        "Invalid GLB material color target");
+                t.width = 4;
+            } else {
+                require(ch.target_node && t.path >= cgltf_animation_path_type_translation &&
+                            t.path <= cgltf_animation_path_type_weights,
+                        "Unsupported GLB animation target");
+                t.target = indexOf(data, ch.target_node);
+                auto flag = uint8_t(1u << unsigned(t.path));
+                require(!(seen[t.target] & flag), "Multiple GLB channels target one property");
+                seen[t.target] |= flag;
+                const auto& node = rig.nodes[t.target];
+                require(!node.matrix || morph, "Animation targets a matrix node");
+                t.width = morph ? node.weightCount : rotation ? 4u : 3u;
+            }
             auto& times = *sampler.input;
             auto& values = *sampler.output;
             verifyTime(times);
             require(!cubic || times.count >= 2, "Cubic animation needs at least two keys");
             require(t.width &&
-                        values.type == (morph      ? cgltf_type_scalar
-                                        : rotation ? cgltf_type_vec4
-                                                   : cgltf_type_vec3) &&
+                        values.type == (morph                 ? cgltf_type_scalar
+                                        : (rotation || color) ? cgltf_type_vec4
+                                                              : cgltf_type_vec3) &&
                         values.count == (morph ? t.width : 1u) * times.count * (cubic ? 3 : 1),
                     "Incorrect GLB animation output dimensions");
+            const bool integer = unsignedJointType(values.component_type) ||
+                                 values.component_type == cgltf_component_type_r_8 ||
+                                 values.component_type == cgltf_component_type_r_16;
             require(values.component_type == cgltf_component_type_r_32f ||
-                        ((morph || rotation) && values.normalized &&
-                         (unsignedJointType(values.component_type) ||
-                          values.component_type == cgltf_component_type_r_8 ||
-                          values.component_type == cgltf_component_type_r_16)),
+                        (integer && (color || ((morph || rotation) && values.normalized))),
                     "Invalid animated property encoding");
             // Exporters commonly share a single input accessor across every
             // joint channel. Decode and validate that timeline exactly once.
@@ -505,7 +548,13 @@ void readAnimations(Rig& rig, const cgltf_data& data) {
             }
             t.times = shared;
             Reader(values).unpack(t.values, rig.budget);
-            if (rotation) {
+            if (color) {
+                // Reader checks every component for finiteness. Only value
+                // tuples are unit-range factors. Cubic derivatives can be signed.
+                for (size_t key = cubic ? 4 : 0; key < t.values.size(); key += cubic ? 12 : 4)
+                    for (size_t j = key; j < key + 4; ++j)
+                        require(t.values[j] >= 0 && t.values[j] <= 1, "GLB base color key outside [0,1]");
+            } else if (rotation) {
                 for (size_t j = 0; j < t.times->size(); ++j) {
                     float* q = t.values.data() + (cubic ? 3 * j + 1 : j) * 4;
                     auto value = quaternion(XMVectorSet(q[0], q[1], q[2], q[3]));
@@ -538,6 +587,19 @@ KeyInterval locate(const std::vector<float>& times, float time) {
     const float dt = times[i + 1] - times[i];
     return {i, dt, (time - times[i]) / dt};
 }
+// The importer keeps tracks with the same input adjacent, even when a
+// single time array drives both node transforms and material factors.
+struct IntervalCursor {
+    const std::vector<float>* previous = nullptr;
+    KeyInterval keys{};
+    const KeyInterval& get(const Track& track, float time) {
+        if (previous != track.times.get()) {
+            previous = track.times.get();
+            keys = locate(*previous, time);
+        }
+        return keys;
+    }
+};
 void evaluate(const Track& track, const KeyInterval& keys, float* dst) {
     const bool cubic = track.interpolation == cgltf_interpolation_type_cubic_spline;
     const bool step = track.interpolation == cgltf_interpolation_type_step;
@@ -578,21 +640,63 @@ void evaluate(const Track& track, const KeyInterval& keys, float* dst) {
             dst[j] = std::lerp(a[j], b[j], u);
     }
 }
-void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state) {
+using BaseColor = std::array<float, 4>;
+// Float times and derivatives multiply exactly in double. Since the times
+// are ordered and nonnegative, FastTwoDiff recovers each product difference's
+// low part. It can matter when very large opposing slopes nearly cancel.
+double colorSlopes(double start, double time, double end, double outgoing, double incoming) {
+    const double a = end * outgoing, b = time * outgoing;
+    const double c = time * incoming, d = start * incoming;
+    const double out = a - b, in = c - d;
+    const double outLow = (a - out) - b, inLow = (c - in) - d;
+    return (out - in) + (outLow - inLow);
+}
+void applyColor(const Rig& rig, const Track& track, const KeyInterval& keys, float time,
+                std::span<BaseColor> colors) {
+    if (track.target == UINT32_MAX)
+        return;
+    BaseColor rgba;
+    if (track.interpolation == cgltf_interpolation_type_cubic_spline && keys.dt > 0) {
+        // Use the same float playback clock, but form the two Hermite
+        // contributions separately in double. Large finite derivatives can
+        // cancel exactly, even when either term would overflow a float.
+        const auto& times = *track.times;
+        const double start = times[keys.index], end = times[keys.index + 1];
+        const double left = time - start, right = end - time;
+        const double dt = left + right, u = left / dt, v = right / dt;
+        const double h0 = (1 + 2 * u) * v * v, h1 = (1 + 2 * v) * u * u;
+        const float* a = track.values.data() + 12 * keys.index + 4;
+        const float* b = a + 12;
+        const float* outgoing = a + 4;
+        const float* incoming = b - 4;
+        for (size_t i = 0; i < rgba.size(); ++i) {
+            const double endpoints = h0 * a[i] + h1 * b[i];
+            const double slopes = u * v * colorSlopes(start, time, end, outgoing[i], incoming[i]);
+            const double value = endpoints + slopes;
+            require(std::isfinite(value), "Nonfinite GLB color interpolation");
+            rgba[i] = float(std::clamp(value, 0., 1.));
+        }
+    } else {
+        evaluate(track, keys, rgba.data());
+    }
+    for (uint32_t part = track.target; part != UINT32_MAX; part = rig.parts[part].nextMaterialPart)
+        colors[part] = rgba;
+}
+void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state, std::span<BaseColor> colors) {
     state.trs = rig.rest;
     state.weights = rig.defaultWeights;
     state.changed.assign(rig.nodes.size(), false);
     if (clip) {
-        const std::vector<float>* previous = nullptr;
-        KeyInterval keys{};
+        IntervalCursor cursor;
         for (const auto& track : clip->tracks) {
-            if (previous != track.times.get()) {
-                previous = track.times.get();
-                keys = locate(*previous, time);
+            const auto& keys = cursor.get(track, time);
+            if (track.path == cgltf_animation_path_type_pointer) {
+                applyColor(rig, track, keys, time, colors);
+                continue;
             }
-            auto& t = state.trs[track.node];
+            auto& t = state.trs[track.target];
             if (track.path == cgltf_animation_path_type_weights) {
-                evaluate(track, keys, state.weights.data() + rig.nodes[track.node].weightOffset);
+                evaluate(track, keys, state.weights.data() + rig.nodes[track.target].weightOffset);
                 continue;
             }
             float v[4]{};
@@ -603,7 +707,7 @@ void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state) {
                 t.rotation = {v[0], v[1], v[2], v[3]};
             if (track.path == cgltf_animation_path_type_scale)
                 t.scale = {v[0], v[1], v[2]};
-            state.changed[track.node] = true;
+            state.changed[track.target] = true;
         }
     }
     state.world.resize(rig.nodes.size());
@@ -711,7 +815,7 @@ void geometryNormals(const Part& part, std::vector<Vertex>& dst, float sign) {
 }
 void deform(const Rig& rig, const Clip* clip, float t, Pose& out, Model* imported = nullptr) {
     PoseState state;
-    worldPose(rig, clip, t, state);
+    worldPose(rig, clip, t, state, out.baseColors);
     out.vertices.resize(rig.parts.size());
     XMVECTOR minimum = XMVectorReplicate(std::numeric_limits<float>::max());
     XMVECTOR maximum = -minimum;
@@ -754,15 +858,53 @@ void deform(const Rig& rig, const Clip* clip, float t, Pose& out, Model* importe
     out.min = vec(minimum);
     out.max = vec(maximum);
 }
+bool sample(const Model& model, const Animation& a, double seconds, Pose& out, bool render) {
+    if (a.clip == -1)
+        return false;
+    const float t = float(clipTime(model, a, seconds));
+    const auto& rig = *model.rig;
+    const auto& clip = rig.clips[a.clip];
+    const auto count = rig.info[a.clip].colorChannels;
+    if (count) {
+        out.baseColors.assign(rig.parts.size(), BaseColor{0, 0, 0, -1});
+        if (render && count == clip.tracks.size()) {
+            // The renderer already owns the static vertex and index buffers.
+            // Neither local geometry nor joint matrices need to be touched.
+            out.vertices.clear();
+            out.min = rig.colorBind->min;
+            out.max = rig.colorBind->max;
+            IntervalCursor cursor;
+            for (const auto& track : clip.tracks)
+                applyColor(rig, track, cursor.get(track, t), t, out.baseColors);
+            return true;
+        }
+    } else {
+        out.baseColors.clear();
+    }
+    deform(rig, &clip, t, out);
+    return true;
+}
 } // namespace animation_detail
 
 namespace detail {
+bool colorClipBounds(const Model& model, int clip, Vec3& minimum, Vec3& maximum) noexcept {
+    const auto* rig = model.rig.get();
+    if (!rig || !rig->colorBind || size_t(clip) >= rig->clips.size() || !rig->info[clip].colorChannels ||
+        rig->info[clip].colorChannels != rig->clips[clip].tracks.size())
+        return false;
+    minimum = rig->colorBind->min;
+    maximum = rig->colorBind->max;
+    return true;
+}
+bool sampleRenderPose(const Model& model, const Animation& a, double seconds, Pose& out) {
+    return animation_detail::sample(model, a, seconds, out, true);
+}
 std::vector<ClipInfo> readClipInfo(const cgltf_data& data) {
     std::vector<ClipInfo> info;
     info.reserve(data.animations_count);
     for (size_t i = 0; i < data.animations_count; ++i) {
         auto& source = data.animations[i];
-        auto& clip = info.emplace_back(clipInfo(source, i));
+        auto& clip = info.emplace_back(clipInfo(data, i));
         for (size_t j = 0; j < source.channels_count; ++j) {
             auto& times = *source.channels[j].sampler->input;
             verifyTime(times);
@@ -787,6 +929,11 @@ void buildRig(Model& model, const cgltf_data& data, std::span<const RigSource> s
         model.size[k] = std::max(.001f, rest.max[k] - rest.min[k]);
         midpoint[k] = rest.min[k] * .5f + rest.max[k] * .5f;
         require(std::isfinite(model.size[k]), "GLB rest bounds overflow");
+        if (rig->colorBind) {
+            // Match the imported rest vertices on thin and flat axes too.
+            rig->colorBind->min[k] = (rest.min[k] - midpoint[k]) / model.size[k];
+            rig->colorBind->max[k] = (rest.max[k] - midpoint[k]) / model.size[k];
+        }
     }
     auto scale = XMMatrixScaling(1 / model.size.x, 1 / model.size.y, 1 / model.size.z);
     auto center = XMMatrixTranslation(-midpoint.x, -midpoint.y, -midpoint.z) * scale;
@@ -834,11 +981,7 @@ double clipTime(const Model& model, const Animation& a, double seconds) {
     return local;
 }
 bool samplePose(const Model& model, const Animation& a, double seconds, Pose& out) {
-    if (a.clip == -1)
-        return false;
-    float t = float(clipTime(model, a, seconds));
-    deform(*model.rig, &model.rig->clips[a.clip], t, out);
-    return true;
+    return animation_detail::sample(model, a, seconds, out, false);
 }
 uint64_t rigBytes(const Model& model) noexcept {
     return model.rig ? model.rig->budget.bytes : 0;

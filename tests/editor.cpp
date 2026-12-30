@@ -1108,7 +1108,8 @@ struct StudioChecks {
                     s.scene.camera.span != world.camera.span && s.history.size() == 1 &&
                     s.status == "Asset imported",
                 "Adding and framing a GLB creates one undo step");
-        require(s.rigPath == source && s.rigLabels.size() == 4 && s.rigLabels.front().starts_with("Child"),
+        require(s.rigPath == source && s.rigLabels.size() == 4 &&
+                    s.rigLabels.front().text.starts_with("Child"),
                 "The first inspector selection already has the decoded clip labels");
         const auto accepted = serializeScene(s.scene);
         const auto selected = s.selection;
@@ -1142,7 +1143,7 @@ struct StudioChecks {
         require(fs::remove(file), "Remove the malformed test file");
         rigchecks::hierarchy().save(file);
         s.import(source);
-        require(s.error.empty() && s.rigLabels.size() == 8 && s.rigLabels.front().starts_with("Slide") &&
+        require(s.error.empty() && s.rigLabels.size() == 8 && s.rigLabels.front().text.starts_with("Slide") &&
                     s.history.size() == 2,
                 "A valid same-path reimport replaces the clip labels");
         frame();
@@ -1167,6 +1168,134 @@ struct StudioChecks {
                 s.status.find("KHR_animation_pointer and 1 more") != std::string::npos &&
                 s.rigLabels.size() == 8 && s.history.size() == 3,
             "An optional material channel warns without suppressing usable motion or adding an undo step");
+        s.loaded({}, {});
+    }
+    void colorClipChecks() {
+        struct Fixture {
+            rigchecks::Temp tmp;
+            fs::path file = tmp.folder / L"Octahedron.glb";
+            ~Fixture() {
+                std::error_code ec;
+                fs::remove(file, ec);
+            }
+        } fixture;
+        // Eight independent triangles give flat normals and a clean color reference.
+        rigchecks::Builder mesh(false);
+        constexpr Vec3 ring[] = {{1, 0, 0}, {0, 0, -1}, {-1, 0, 0}, {0, 0, 1}};
+        rigchecks::Floats vertices;
+        for (int i = 0; i < 4; ++i) {
+            const auto a = ring[i], b = ring[(i + 1) % 4];
+            vertices.insert(vertices.end(),
+                            {0, 1, 0, a.x, 0, a.z, b.x, 0, b.z, 0, -1, 0, b.x, 0, b.z, a.x, 0, a.z});
+        }
+        const auto pos = mesh.floats(vertices, 3);
+        mesh.doc["accessors"][pos]["min"] = {-1, -1, -1};
+        mesh.doc["accessors"][pos]["max"] = {1, 1, 1};
+        mesh.prim()["attributes"]["POSITION"] = pos;
+        mesh.prim()["material"] = 0;
+        mesh.doc["materials"][0]["pbrMetallicRoughness"] = {
+            {"baseColorFactor", {1, 1, 1, 1}}, {"metallicFactor", 0}, {"roughnessFactor", .65}};
+        mesh.doc["extensionsUsed"] = {"KHR_animation_pointer"};
+        const auto ticks = mesh.floats({0, 1, 2}, 1);
+        mesh.doc["accessors"][ticks]["min"] = {0};
+        mesh.doc["accessors"][ticks]["max"] = {2};
+        const auto colors = mesh.floats({.03f, .58f, .52f, 1, .78f, .055f, .16f, 1, .03f, .58f, .52f, 1}, 4);
+        auto& clip = mesh.doc["animations"][0];
+        clip["name"] = "Tint";
+        clip["samplers"][0] = {{"input", ticks}, {"output", colors}, {"interpolation", "LINEAR"}};
+        auto& channel = clip["channels"][0];
+        channel["sampler"] = 0;
+        channel["target"]["path"] = "pointer";
+        channel["target"]["extensions"]["KHR_animation_pointer"]["pointer"] =
+            "/materials/0/pbrMetallicRoughness/baseColorFactor";
+        mesh.track("Turn", 0, "rotation", {0, 1}, {0, 0, 0, 1, 0, .70710678f, 0, .70710678f});
+        mesh.save(fixture.file);
+        const auto file = utf8(fixture.file.wstring());
+        auto& io = ImGui::GetIO();
+        const auto previousSize = io.DisplaySize;
+        const auto previousDensity = io.DisplayFramebufferScale;
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        Scene source;
+        source.name = "Animated surface";
+        source.camera.view = CameraView::Isometric;
+        source.camera.target = {0, 1, 0};
+        source.camera.span = 3.6f;
+        source.materials.emplace_back().id = 17;
+        source.materials.front().name = "Porcelain";
+        s.loaded(source, {});
+        s.import(file);
+        require(s.error.empty() && s.rigPath == file && s.rigLabels.size() == 2 &&
+                    s.rigLabels[0].text == "Tint  (2.00 s)" && s.rigLabels[0].colorChannels == 1 &&
+                    s.rigLabels[1].colorChannels == 0,
+                "Import associates base color tracks only with their own clip");
+        const auto labels = s.rigLabels;
+        auto& probe = s.scene.entities.front();
+        probe.rotation.y = 20;
+        probe.animation.clip = 0;
+        s.scene.camera = source.camera;
+        s.commit("Animation clip changed");
+        require(fs::remove(fixture.file), "Release the color fixture before the first draw");
+        frame();
+        const auto start = s.renderer.pixels();
+        require(s.rigLabels == labels && !s.renderer.stats().assetLoads && s.renderer.warning().empty(),
+                "The first color inspector uses the imported metadata and resident model");
+        probe.animation.offset = 1;
+        s.commit("Clip offset changed");
+        auto inspect = [&](float steps) {
+            frame();
+            io.AddMousePosEvent(io.DisplaySize.x - 100, 320);
+            frame();
+            io.AddMouseWheelEvent(0, 60);
+            frame();
+            frame();
+            io.AddMouseWheelEvent(0, -steps);
+            frame();
+            frame();
+            io.AddMousePosEvent(140, 385);
+            frame();
+        };
+        inspect(5);
+        const auto animated = s.renderer.pixels();
+        require(animated != start && s.rigLabels == labels && s.viewportError.empty(),
+                "The active color clip changes the visible octahedron");
+        capture(L"color-clip.png");
+        probe.material = 17;
+        s.commit("Shared material assigned");
+        frame();
+        const auto replacement = s.renderer.pixels();
+        require(replacement != animated, "Assigning a shared material replaces the animated base color");
+        probe.animation.offset = 0;
+        s.commit("Clip offset changed");
+        frame();
+        require(s.renderer.pixels() == replacement && s.rigLabels == labels,
+                "A shared surface masks changing color keys without dropping clip metadata");
+        io.DisplaySize = {904, 572};
+        io.DisplayFramebufferScale = {1.5f, 1.5f};
+        inspect(7.5f);
+        capture(L"color-override.png");
+        io.DisplaySize = previousSize;
+        io.DisplayFramebufferScale = previousDensity;
+        constexpr char broken[] = "Invalid replacement";
+        publish(fixture.file, broken, sizeof(broken) - 1);
+        s.import(file);
+        require(!s.error.empty() && s.rigLabels == labels, "A rejected replacement retains color metadata");
+        s.error.clear();
+        palette("reload linked visuals");
+        require(s.rigLabels.empty() && s.scene.entities.front().animation.clip == 0,
+                "A failed explicit reload removes stale color labels and keeps the missing clip removable");
+        require(fs::remove(fixture.file), "Release the rejected replacement");
+        mesh.save(fixture.file);
+        palette("reload linked visuals");
+        require(s.rigLabels == labels && s.renderer.warning().empty(),
+                "Reload restores clip names and color counts together");
+        require(fs::remove(fixture.file), "Replace the same path with a motion-only fixture");
+        rigchecks::hierarchy().save(fixture.file);
+        s.import(file);
+        require(s.error.empty() && s.rigLabels.size() == 8 &&
+                    std::all_of(s.rigLabels.begin(), s.rigLabels.end(),
+                                [](const auto& item) { return item.colorChannels == 0; }),
+                "A same-path reimport drops all previous color indicators");
         s.loaded({}, {});
     }
     void animatedPreviewChecks() {
@@ -2771,6 +2900,7 @@ struct StudioChecks {
         displayChecks();
         environmentChecks();
         modelImportChecks();
+        colorClipChecks();
         animatedPreviewChecks();
         spriteChecks();
         projectChecks();

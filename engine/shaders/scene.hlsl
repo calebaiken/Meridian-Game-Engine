@@ -71,7 +71,7 @@ Surface meshVS(Vertex v, Instance data) {
     o.color=v.color;
     o.normal=float3(dot(n,data.a.xyz),dot(n,data.b.xyz),dot(n,data.c.xyz));
     o.uv=v.uv;
-    // The packed sprite flags are zero for every mesh and untouched sprite.
+    // Only sprites set the flip bits, even when a model has animated alpha.
     if (data.options.x&1) o.uv.x=1-o.uv.x;
     if (data.options.x&2) o.uv.y=1-o.uv.y;
     o.tint=data.tint;
@@ -110,7 +110,10 @@ float4 readMap(Texture2D<float4> image, Surface i, int idx) {
     return value;
 }
 float4 baseColor(Surface i) {
-    float4 b=colorOpacity*i.color;
+    // Animated RGB is in the linear instance tint. MASK, BLEND, ID and
+    // shadow passes all consume the same alpha, vertex color and texture.
+    float4 factor=(i.options.x&8u)?float4(1,1,1,asfloat(i.options.y)):colorOpacity;
+    float4 b=factor*i.color;
     if (maps&1) b*=readMap(mapBase,i,0);
     return b;
 }

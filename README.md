@@ -11,7 +11,7 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 ### Author a scene
 
 1. Choose **File > New scene** to set the name, dimension and style. Use the camera menu next to the maximize button for [Perspective, Isometric or Top-down](docs/cameras.md). Changing dimensions keeps entities and keys. It resets the free camera and retains named views for compatible dimensions.
-2. Add a primitive or use **Import asset**. You can also drop files into the window. Use self-contained `.glb` files with triangle meshes and embedded textures. [Skeletal, node and morph animation](docs/rigging.md) share the native preview and export path. For sprite cards use PNG with transparency, JPEG or BMP. Choose **New clip** in the sprite inspector to [animate cells from a sheet](docs/sprites.md), adjust frame durations and preview playback. In 2D, **Layer order** moves one or more sprites through the hierarchy. Locked rows stay in place.
+2. Add a primitive or use **Import asset**. You can also drop files into the window. Use self-contained `.glb` files with triangle meshes and embedded textures. [Skeletal, node and morph animation](docs/rigging.md) and [material color tracks](docs/color-animation.md) share the native preview and export path. For sprite cards use PNG with transparency, JPEG or BMP. Choose **New clip** in the sprite inspector to [animate cells from a sheet](docs/sprites.md), adjust frame durations and preview playback. In 2D, **Layer order** moves one or more sprites through the hierarchy. Locked rows stay in place.
 3. Select an object by clicking it or its hierarchy entry. Select additional objects with Ctrl or Shift. The [workbench guide](docs/workbench.md) covers group transforms, visibility, locking, search and the command palette. The inspector controls the transform, surface and body. Drag numeric fields, or Ctrl + click a number to type. XYZ triples use metres for positions and full dimensions, degrees for rotation and seconds for time. Sphere and cylinder segments range from 6 to 128. Imported meshes retain their supplied topology.
 4. Select **Scene camera** to edit the lens, background, render scale and sun. In **Physics**, adjust the world and the selected body's collider. **Simulate** advances a disposable copy. Stop to return to the authored state.
 5. Use **File > Portable project…** to [run a scene outside the editor](docs/player.md). Choose **Simulation** for fixed-step physics or **Sequence** for recorded camera and object tracks. Open the player in the new folder. Keep its scene, settings, media and license files together.
@@ -29,7 +29,9 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 
 ## Dimensions and image quality
 
-[Version 0.9.0](docs/release-0.9.0.md) adds [box face editing](docs/modeling.md). Choose a local face in the inspector or pick one in the 3D viewport, preview the shape and apply it as a single undoable edit. Primitive physics colliders keep their original dimensions.
+[Version 0.10.0](docs/release-0.10.0.md) plays [GLB base color animation](docs/color-animation.md). The inspector shows the number of color tracks on the selected clip and explains how to restore them when a shared material takes precedence. Color-only clips reuse the existing GPU mesh.
+
+[Version 0.9.0](docs/release-0.9.0.md) added [box face editing](docs/modeling.md). Choose a local face in the inspector or pick one in the 3D viewport, preview the shape and apply it as a single undoable edit. Primitive physics colliders keep their original dimensions.
 
 [Version 0.8.0](docs/release-0.8.0.md) added [individual pivots](docs/workbench.md), [GLB inspection](docs/rigging.md#inspect-a-glb-before-linking-it) and shared keyframe searches. [Version 0.7.0](docs/release-0.7.0.md) added [motion blur](docs/shutter.md) for recorded stills and movies. All [camera views introduced in 0.6](docs/release-0.6.0.md) work in the editor, player and export tools. Switch cameras without changing the scene dimension, art style, resolution or physics. Open **File > Input actions…** for [input bindings](docs/actions.md), [body responses](docs/responses.md) and [scripted replay](docs/input-trace.md).
 
@@ -78,7 +80,7 @@ Use a recent Visual Studio installation with Desktop development with C++, a Win
 
 For a native application, link the CMake target `meridian`. It owns scene serialization, runtime, physics, model and image decoding, D3D11 rendering and sound. The editor links `editor_core`, which additionally brings in the Windows and Dear ImGui interface. A host can initialize `Renderer` with its own D3D11 device and immediate context, call `draw` after advancing `Runtime`, and composite `view()`. GPU readback through `pixels()` is intended for export and testing.
 
-Third-party source is vendored for reproducible offline builds. [Dear ImGui v1.92.5](https://github.com/ocornut/imgui/tree/v1.92.5), [cgltf v1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) and [nlohmann JSON v3.12.0](https://github.com/nlohmann/json/tree/v3.12.0) have licenses in `vendor` and in the portable folder.
+Third-party source is vendored for reproducible offline builds. [Dear ImGui v1.92.5](https://github.com/ocornut/imgui/tree/v1.92.5), [cgltf v1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) with [local parser changes](docs/color-animation.md#what-changes-at-runtime) and [nlohmann JSON v3.12.0](https://github.com/nlohmann/json/tree/v3.12.0) have licenses in `vendor` and in the portable folder.
 
 ## Scope
 

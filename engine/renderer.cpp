@@ -14,6 +14,8 @@
 #include <DirectXPackedVector.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <array>
+#include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -42,7 +44,7 @@ struct Instance {
     uint32_t id;
     XMFLOAT4 tintRoughness;
     XMFLOAT2 metalEmission;
-    uint32_t flags, tile; // Address one atlas cell without expanding the instance stride.
+    uint32_t flags, tile; // Sprite cell (bit 2) or animated model alpha (bit 3).
 };
 struct GpuVertex {
     Vec3 position;
@@ -86,14 +88,15 @@ struct Part {
     uint32_t opaque = UINT32_MAX, shadow = UINT32_MAX;
 };
 // Topology, textures and material buffers are shared with the bind pose.
-// Different phases in a single draw must have different vertex streams.
+// Only phases that deform geometry need their own vertex streams.
 struct Animated {
     std::vector<Part> parts;
+    std::vector<std::array<float, 4>> baseColors;
     uint64_t bytes = 0;
     Vec3 min{}, max{};
     int clip = -1;
     double time = 0;
-    bool uploaded = false;
+    bool uploaded = false, usesBindGeometry = false;
 };
 struct Asset {
     Model model;
@@ -185,7 +188,8 @@ struct Renderer::State : d3d::DeviceContext {
     std::map<AssetKey, Asset> assets;
     std::vector<Packet> packets;
     std::vector<uint32_t> groupIds;
-    Pose scratchPose;
+    // Alternating pure color and deformed models should keep vertex capacity.
+    Pose scratchPose, scratchColors;
     std::vector<GpuVertex> packed;
     std::vector<Batch> surfaces, casters, localCasters;
     std::vector<Ordered> transparent;
@@ -432,7 +436,7 @@ struct Renderer::State : d3d::DeviceContext {
         }
         return it->second;
     }
-    Animated& evaluate(Asset& asset, const Animation& a, double seconds, bool& fresh) {
+    Animated& evaluate(Asset& asset, const Animation& a, double seconds, bool colorOnly, bool& fresh) {
         auto phase = Asset::Phase{a.clip, clipTime(asset.model, a, seconds)};
         auto [it, added] = asset.phases.try_emplace(phase, asset.phases.size());
         size_t i = it->second;
@@ -443,9 +447,12 @@ struct Renderer::State : d3d::DeviceContext {
             for (auto& part : slot.parts)
                 part.opaque = part.shadow = UINT32_MAX;
             if (slot.clip != phase.first || slot.time != phase.second) {
+                auto& sampled = colorOnly ? scratchColors : scratchPose;
                 try {
-                    if (!samplePose(asset.model, a, seconds, scratchPose))
+                    if (!detail::sampleRenderPose(asset.model, a, seconds, sampled))
                         throw std::runtime_error("Missing animation");
+                    if (!sampled.baseColors.empty() && sampled.baseColors.size() != asset.parts.size())
+                        throw std::runtime_error("Pose materials differ from bind pose");
                 } catch (...) {
                     asset.phases.erase(it);
                     throw;
@@ -454,9 +461,19 @@ struct Renderer::State : d3d::DeviceContext {
                 fresh = true;
                 slot.clip = phase.first;
                 slot.time = phase.second;
-                slot.min = scratchPose.min;
-                slot.max = scratchPose.max;
-                slot.uploaded = false;
+                slot.min = sampled.min;
+                slot.max = sampled.max;
+                slot.usesBindGeometry = colorOnly;
+                slot.uploaded = colorOnly;
+                if (colorOnly) {
+                    // Retire a previous deforming clip's GPU stream and its
+                    // material references when switching to the bind mesh.
+                    if (!slot.parts.empty()) {
+                        std::vector<Part>().swap(slot.parts);
+                        slot.bytes = 0;
+                    }
+                    slot.baseColors.swap(sampled.baseColors);
+                }
             }
         }
         return slot;
@@ -466,11 +483,14 @@ struct Renderer::State : d3d::DeviceContext {
             return;
         if (!fresh) {
             // The same phase may have first been requested outside the frustum.
-            samplePose(asset.model, a, seconds, scratchPose);
+            detail::sampleRenderPose(asset.model, a, seconds, scratchPose);
             ++stats.posesEvaluated;
         }
         if (scratchPose.vertices.size() != asset.parts.size())
             throw std::runtime_error("Pose topology differs from bind pose");
+        // A hidden mixed-motion phase only needs its bounds. Retain the
+        // per-part factors when an actual draw first consumes that phase.
+        slot.baseColors.swap(scratchPose.baseColors);
         if (slot.parts.empty()) {
             slot.parts = asset.parts;
             for (auto& part : slot.parts) {
@@ -614,21 +634,31 @@ struct Renderer::State : d3d::DeviceContext {
             XMMATRIX bounds = world;
             Asset* source = nullptr;
             Animated* pose = nullptr;
-            bool fresh = false;
+            bool fresh = false, colorOnly = false;
+            auto sample = [&]() -> Animated* {
+                try {
+                    return &evaluate(*source, e.animation, scene.sampleTime, colorOnly, fresh);
+                } catch (const std::exception& err) {
+                    if (warning.empty())
+                        warning = e.name + " - " + err.what();
+                    return nullptr;
+                }
+            };
             if (e.shape == Shape::Model && e.animation.clip >= 0) {
                 source = &geometry(e);
                 if (!source->error.empty()) {
                     if (warning.empty())
                         warning = source->error;
                 } else {
-                    try {
-                        pose = &evaluate(*source, e.animation, scene.sampleTime, fresh);
-                        auto lo = point3(pose->min), hi = point3(pose->max);
+                    Vec3 minimum, maximum;
+                    colorOnly = detail::colorClipBounds(source->model, e.animation.clip, minimum, maximum);
+                    if (!colorOnly)
+                        pose = sample();
+                    if (pose || colorOnly) {
+                        auto lo = point3(pose ? pose->min : minimum);
+                        auto hi = point3(pose ? pose->max : maximum);
                         bounds = XMMatrixScalingFromVector(hi - lo) *
                                  XMMatrixTranslationFromVector((lo + hi) * .5f) * world;
-                    } catch (const std::exception& err) {
-                        if (warning.empty())
-                            warning = e.name + " - " + err.what();
                     }
                 }
             }
@@ -645,10 +675,11 @@ struct Renderer::State : d3d::DeviceContext {
                 ++stats.visible;
             else
                 ++stats.culled;
-            // Static meshes are culled before import. Animated geometry can
-            // leave its bind bounds, so cull it after evaluation and before upload.
+            // Animated opacity may affect a shadow even outside the camera.
             if (!visible && !caster && !faces)
                 continue;
+            if (colorOnly && !e.material)
+                pose = sample();
             auto& asset =
                 source ? *source : geometry(e, primary && e.id == primary ? selectedTaper : nullptr);
             if (pose)
@@ -699,7 +730,11 @@ struct Renderer::State : d3d::DeviceContext {
                 else if (e.shape == Shape::Box || e.shape == Shape::Sphere || e.shape == Shape::Cylinder)
                     coverage = Coverage::Convex;
             }
-            for (auto& part : pose ? pose->parts : asset.parts) {
+            auto& parts = pose && !pose->usesBindGeometry ? pose->parts : asset.parts;
+            const auto* colors =
+                pose && !e.material && !pose->baseColors.empty() ? pose->baseColors.data() : nullptr;
+            for (size_t i = 0; i < parts.size(); ++i) {
+                auto& part = parts[i];
                 auto* slots = shared ? &sharedSlots[{&part, e.material}] : nullptr;
                 const auto* material = shared ? shared : &part.material;
                 object.tintRoughness = {linear(e.color.x), linear(e.color.y), linear(e.color.z), e.roughness};
@@ -710,6 +745,16 @@ struct Renderer::State : d3d::DeviceContext {
                     throw std::runtime_error("More than one million mesh instances in one frame");
                 auto& packet = packets.emplace_back();
                 packet.data = object;
+                if (colors && colors[i][3] >= 0) {
+                    // Replace the original factor, including when it was zero.
+                    // Keep the mesh, texture and 96-byte instance format shared.
+                    auto& tint = packet.data.tintRoughness;
+                    tint.x *= colors[i][0];
+                    tint.y *= colors[i][1];
+                    tint.z *= colors[i][2];
+                    packet.data.flags |= 8u;
+                    packet.data.tile = std::bit_cast<uint32_t>(colors[i][3]);
+                }
                 if (caster) {
                     ++stats.shadowInstances;
                     packet.caster = grouped(casters, part, material, slots ? slots->shadow : part.shadow);

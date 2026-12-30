@@ -2,6 +2,7 @@
 #include "engine/scene.hpp"
 #include "engine/box_types.hpp"
 #include "engine/renderer.hpp"
+#include "engine/rig.hpp"
 #include "engine/runtime.hpp"
 #include "engine/button_devices.hpp"
 #include "engine/shutter.hpp"
@@ -20,6 +21,7 @@
 #include <filesystem>
 #include <future>
 #include <optional>
+#include <span>
 
 namespace meridian {
 // Window input and swap-chain buffers use physical pixels. Layout, hit areas and
@@ -58,8 +60,14 @@ class Studio {
     HWND window{};
     ImFont *ui = nullptr, *serif = nullptr, *bold = nullptr, *symbols = nullptr;
     Renderer renderer;
+    struct RigLabel {
+        std::string text;
+        uint32_t colorChannels = 0;
+        bool operator==(const RigLabel&) const = default;
+    };
+    static std::vector<RigLabel> clipLabels(std::span<const ClipInfo> clips);
     std::string rigPath;
-    std::vector<std::string> rigLabels;
+    std::vector<RigLabel> rigLabels;
     Runtime runtime;
     ButtonDevices devices;
     std::unique_ptr<Media> media;

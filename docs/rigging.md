@@ -27,9 +27,9 @@ if ($model.clipCount -gt 0) {
 }
 ```
 
-The JSON report includes `meshCount`, `vertices`, `triangles`, `size`, `geometryBytes`, `textureCount`, `textureBytes`, `rigBytes`, `clipCount` and `clips`. Each clip has a zero-based `index`, `name`, `duration` in seconds, a count of retained `channels` and a count of `skippedChannels`. A static model returns an empty clip list. Geometry bytes cover imported vertices and 32-bit indices. Texture counts and bytes count each shared decoded RGBA image once. Rig bytes measure retained animation data. These figures describe CPU data and exclude temporary buffers and GPU resources.
+The JSON report includes `meshCount`, `vertices`, `triangles`, `size`, `geometryBytes`, `textureCount`, `textureBytes`, `rigBytes`, `clipCount` and `clips`. Each clip has a zero-based `index`, `name`, `duration` in seconds, a count of retained `channels`, the subset `colorChannels` and a count of `skippedChannels`. A static model returns an empty clip list. Geometry bytes cover imported vertices and 32-bit indices. Texture counts and bytes count each shared decoded RGBA image once. Rig bytes measure retained animation data. These figures describe CPU data and exclude temporary buffers and GPU resources.
 
-Choose an existing clip from 0 through 4095 to add `pose` to the report. Its `time` defaults to zero. The command accepts finite times from 0 through 86400 seconds and holds the final key when the request exceeds the clip's duration. It reports the clamped time and clip index. A missing clip, `--time` without `--clip`, duplicate options or an import failure returns exit code 1 with `ok` set to false and an `error` message on standard error.
+Choose an existing clip from 0 through 4095 to add `pose` to the report. Its `time` defaults to zero. The command accepts finite times from 0 through 86400 seconds and holds the final key when the request exceeds the clip's duration. It reports the clamped time, clip index and [`pose.baseColors`](color-animation.md#check-a-file-before-import). A missing clip, `--time` without `--clip`, duplicate options or an import failure returns exit code 1 with `ok` set to false and an `error` message on standard error.
 
 **Read the two coordinate systems separately.** The model's `size` is its rest extent in imported units, with a minimum of 0.001 per axis. The sampled `pose.min` and `pose.max` are bounds in normalized model space, centered on the original rest bounds. Motion can carry them beyond ±0.5. Multiply each coordinate by the corresponding `size` component for its displacement from the rest center in imported units.
 
@@ -67,9 +67,9 @@ Initialize COM on the importing thread for embedded images. `Model::rig` owns im
 
 ### Shared key times
 
-The importer groups each clip's tracks by the GLB input accessor that holds their key times. It can reorder interleaved channels because each writes a different node property. Clip indices stay in file order. Each fresh pose performs one interval search per distinct input accessor. Two different accessors containing equal times still get separate searches.
+The importer groups each clip's tracks by the GLB input accessor that holds their key times. It can reorder interleaved channels because each writes a different property on a node or material. Clip indices stay in file order. Each fresh pose performs one interval search per distinct input accessor. Two different accessors containing equal times still get separate searches.
 
-For example, 64 joints referencing a single time array need one search per pose. Each channel still applies its own interpolation, tangents and value width. The current interval lives on the sampler's stack, so independent instances, reverse playback and out-of-order seeks share no mutable cursor. Grouping adds no retained index table or per-pose allocations. Sorting interleaved input uses up to 2 MiB of temporary indices at the node limit. Skinning and morph deformation still process the affected vertices.
+For example, 64 joints referencing a single time array need one search per pose. Each channel still applies its own interpolation, tangents and value width. The current interval lives on the sampler's stack, so independent instances, reverse playback and out-of-order seeks share no mutable cursor. Grouping adds no retained index table or per-pose allocations. Sorting interleaved input uses up to 2 MiB of temporary indices at the node limit plus 16 KiB for color tracks. Skinning and morph deformation still process the affected vertices.
 
 ### Scene clock
 
@@ -91,6 +91,7 @@ The engine mirrors Z into its left-handed space and keeps the rest bounds as a f
 **Supported data**
 
 - Hierarchical translation, quaternion rotation, scale and morph-weight tracks. Each channel can use step, linear or cubic spline interpolation. Linear rotations use shortest-arc spherical interpolation. Cubic tangents are multiplied by their key interval in seconds. Quaternion output is normalized.
+- [Base color tracks](color-animation.md) support STEP, LINEAR and CUBICSPLINE for the complete linear RGBA vector. Color-only clips use the bind mesh in the renderer.
 - Rotation and morph-weight tracks accept normalized integer keys. Signed byte and short minima both decode to exactly `-1` for dense data and sparse overrides. Floating-point morph weights can exceed the unit interval.
 - Linear blend skinning with up to four joint and weight sets per vertex, giving up to 16 influences. Weight streams support floating-point or normalized unsigned 8-bit and 16-bit components. Joint indices support unsigned 8-bit and 16-bit streams.
 - Position, normal and tangent morph deltas. Node defaults override mesh weights. Multiple targets can contribute at once. A skinned mesh applies its morphs before the joint transforms.
@@ -103,7 +104,7 @@ Both model import and clip discovery check `extensionsRequired`. Meridian accept
 
 Read `unsupportedExtensions` for the first 256 unsupported declarations in `extensionsUsed`, in file order. `unlistedExtensions` counts additional entries. Diagnostic labels show up to 128 printable ASCII bytes, replacing other bytes with a question mark. `skippedChannels` at the top level totals the optional animation channels dropped across all clips. The editor's import message identifies the first unsupported extension and any dropped channels. See [the three Blender exports](blender.md#three-export-checks) for verified examples.
 
-An optional extension can accompany usable core data. Meridian uses the underlying metallic-roughness material, embedded PNG or JPEG, uncompressed geometry and supported animation channels. A Draco or meshopt alternative needs actual core mesh data in the GLB. Meridian skips optional extension channels with no core target node, preserving the order of clips. A clip made entirely of such channels retains its index and samples the rest pose.
+An optional extension can accompany usable core data. Meridian uses the underlying metallic-roughness material, embedded PNG or JPEG, uncompressed geometry and supported animation channels. A Draco or meshopt alternative needs actual core mesh data in the GLB. The optional `KHR_animation_pointer` path for a material's whole base color factor is supported. Meridian skips other optional extension channels with no core target node, preserving the order of clips. A clip made entirely of such channels retains its index and samples the rest pose.
 
 Use a single embedded binary buffer. Choose dense float positions, normals and tangents. Use float or normalized unsigned byte or short values for UVs and vertex colors. Texture maps can select UV set 0 or 1. Morph positions, normals and tangents require matching base attributes and float deltas. Keep the joints of every active skin in the selected scene. A declared skeleton node must contain all its joints in its subtree.
 
@@ -112,7 +113,7 @@ Use a single embedded binary buffer. Choose dense float positions, normals and t
 | Encoded file | 256 MiB |
 | Visible mesh data | 4,096 primitives, 4,000,000 vertices, 12,000,000 indices |
 | Embedded textures | 8,192 pixels per side and 384 MiB of decoded RGBA8 data |
-| Animation data | 384 MiB logical budget, 4,096 clips, 8,000,000 keys per input accessor |
+| Animation data | 384 MiB logical budget, 4,096 clips, 4,096 color targets per clip, 8,000,000 keys per input accessor |
 | Hierarchy and skinning | 131,072 nodes, 65,536 joints per skin, 262,144 joint entries in total |
 | Morph targets | 1,024 per primitive |
 
@@ -120,12 +121,12 @@ These budgets apply separately. Temporary decoding buffers, allocated capacity a
 
 **Current limits**
 
-The sampler runs on the CPU. One model plays a single clip at a time. There is no retargeting, inverse-kinematics solver, blend graph, bone key editor or root-motion extraction. Animated reflections through zero scale can reverse face winding while the index buffer stays fixed. Use two-sided materials for those cases. Keep base mesh attributes and triangle index streams dense. Morph and animation streams may use sparse accessors. Compressed meshes and animation-pointer extensions are outside this loader.
+The sampler runs on the CPU. One model plays a single clip at a time. There is no retargeting, inverse-kinematics solver, blend graph, bone key editor or root-motion extraction. Animated reflections through zero scale can reverse face winding while the index buffer stays fixed. Use two-sided materials for those cases. Keep base mesh attributes and triangle index streams dense. Morph and animation streams may use sparse accessors. Compressed meshes and animation pointers to other properties remain unsupported.
 
 ## Reproduce the checks
 
 ```powershell
-ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic|inspect-model' --output-on-failure
+ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic|inspect-model|color' --output-on-failure
 .\build\out\Release\test-rig-render.exe --warp
 .\build\out\Release\test-rig.exe --benchmark
 .\build\out\Release\test-qa-rig-intervals.exe --benchmark

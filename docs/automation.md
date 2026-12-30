@@ -8,14 +8,14 @@
 | `new [2D\|2.5D\|3D] [--view VIEW]` | Empty version 1 scene with the selected camera. Defaults to 3D. |
 | `validate FILE` | Validation status and counts |
 | `inspect FILE` | Counts and the fully populated scene under `scene` |
-| `inspect-model FILE.glb [--clip INDEX [--time SECONDS]]` | Imported geometry, textures, storage, warnings and animation clips, with optional sampled bounds |
+| `inspect-model FILE.glb [--clip INDEX [--time SECONDS]]` | Imported geometry, textures, storage, warnings and animation clips, with optional sampled bounds and linear RGBA factors |
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
 | `render FILE --out IMAGE.png [--view VIEW]` | PNG frame and JSON renderer statistics |
 | `movie FILE --out MOVIE.mp4 [--view VIEW]` | H.264 cinematic, with AAC when the scene has audio |
 
-Use [`inspect-model`](rigging.md#inspect-a-glb-before-linking-it) directly on a local GLB before linking it. A successful import may use fallbacks. Read `unsupportedExtensions`, `unlistedExtensions` and `skippedChannels`, then check each clip’s `channels` and `skippedChannels`. Required features that cannot be loaded fail the command. The zero-based clip must exist. Time defaults to zero and accepts 0 through 86,400 seconds with a clip. Sampling holds at the last key. The file remains unchanged.
+Use [`inspect-model`](rigging.md#inspect-a-glb-before-linking-it) directly on a local GLB before linking it. A successful import may use fallbacks. Read `unsupportedExtensions`, `unlistedExtensions` and `skippedChannels`, then check each clip’s `channels`, `colorChannels` and `skippedChannels`. For a sampled clip, [`pose.baseColors`](color-animation.md#check-a-file-before-import) pairs each affected mesh index with its linear RGBA factor. Required features that cannot be loaded fail the command. The zero-based clip must exist. Time defaults to zero and accepts 0 through 86,400 seconds with a clip. Sampling holds at the last key. The file remains unchanged.
 
 Use [`schema.boxTaper`](modeling.md#scene-data-and-automation) to list the six local faces and scale limits. The optional entity property `taper` defaults to `{"face":"positiveY","scale":1}`. A nondefault taper is valid only on a box. The mesh and the physics collider are independent. `inspect` puts the expanded scene under `scene`. A successful `patch` without `--out` prints the new scene directly.
 
