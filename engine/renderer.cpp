@@ -21,6 +21,8 @@
 #include <cstdio>
 #include <cstring>
 #include <map>
+#include <optional>
+#include <span>
 #include <stdexcept>
 #include <tuple>
 
@@ -33,7 +35,7 @@ using namespace d3d;
 struct Frame {
     XMFLOAT4X4 vp, invVP, lightVP;
     XMFLOAT4 eyeExposure, sunIntensity, backgroundAmbient, resolution, projection;
-    XMFLOAT4 sunlight, fog, post, cameraAxis;
+    XMFLOAT4 sunlight, fog, post, cameraAxis, pupil, eyeOffset;
     uint32_t dimension, style, selected, flags;
 };
 // Per-instance stream. The last column of an affine row-vector transform is
@@ -52,7 +54,7 @@ struct GpuVertex {
     PackedVector::XMSHORTN4 normal, tangent;
     float u, v, u1, v1;
 };
-static_assert(sizeof(Frame) == 352 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
+static_assert(sizeof(Frame) == 384 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
 
 static_assert(offsetof(Instance, id) == 60 && offsetof(Instance, flags) == 88);
 
@@ -552,28 +554,36 @@ struct Renderer::State : d3d::DeviceContext {
         dc->Unmap(instanceBuffer.Get(), 0);
     }
     int chooseSegments(const Entity& entity, FXMMATRIX world, const Frame& frame, bool visible, bool caster,
-                       uint32_t faces, uint32_t primary) {
+                       uint32_t faces, uint32_t primary, const LensProjection& lens) {
         // One mesh across all participating views keeps shading, IDs and
         // shadow silhouettes on the same triangles. The ladder has a
         // nonincreasing bound for both shapes, so its largest request wins.
         const auto style = Style(frame.style);
         int segments = 0;
         bool clipped = false, saturated = false;
-        auto include = [&](const XMFLOAT4X4& vp, int width, int height) {
+        auto include = [&](FXMMATRIX localClip, int width, int height) {
             XMFLOAT4X4 matrix;
-            XMStoreFloat4x4(&matrix, world * XMLoadFloat4x4(&vp));
+            XMStoreFloat4x4(&matrix, localClip);
             const auto choice = curveDetail(entity.shape, matrix, width, height, entity.detailPixels);
             segments = std::max(segments, choice.segments);
             clipped |= choice.clipped;
             saturated |= choice.saturated;
         };
-        if (visible)
-            include(frame.vp, int(frame.resolution.z), int(frame.resolution.w));
+        if (visible) {
+            const auto clip = world * XMLoadFloat4x4(&frame.vp);
+            const int width = int(frame.resolution.z), height = int(frame.resolution.w);
+            if (lens.samples.empty())
+                include(clip, width, height);
+            else
+                for (const auto& sample : lens.samples)
+                    include(lens.project(clip, sample), width, height);
+        }
         if (caster)
-            include(frame.lightVP, sunMapSize(style), sunMapSize(style));
+            include(world * XMLoadFloat4x4(&frame.lightVP), sunMapSize(style), sunMapSize(style));
         while (faces) {
             const unsigned face = std::countr_zero(faces);
-            include(lights.projection(face), localMapSize(style), localMapSize(style));
+            include(world * XMLoadFloat4x4(&lights.projection(face)), localMapSize(style),
+                    localMapSize(style));
             faces &= faces - 1;
         }
         auto& summary = stats.curves;
@@ -591,7 +601,7 @@ struct Renderer::State : d3d::DeviceContext {
         return segments;
     }
     void prepare(const Scene& scene, Frame& frame, const std::unordered_set<uint32_t>* group,
-                 const BoxTaper* selectedTaper) {
+                 const BoxTaper* selectedTaper, const LensProjection& lens) {
         packets.clear();
         groupIds.clear();
         const uint32_t primary = frame.selected;
@@ -611,7 +621,7 @@ struct Renderer::State : d3d::DeviceContext {
         ++frameIndex;
         stats.width = color.width;
         stats.height = color.height;
-        lights.prepare(*this, scene, frame.vp, stats);
+        lights.prepare(*this, scene, frame.vp, stats, lens);
         if (stats.localLights)
             frame.flags |= 8u;
         if (scene.dimension != Dimension::Flat && scene.style >= Style::Realistic) {
@@ -704,7 +714,13 @@ struct Renderer::State : d3d::DeviceContext {
                     }
                 }
             }
-            const bool visible = intersects(bounds * cameraVP, depthTolerance);
+            const auto clip = bounds * cameraVP;
+            const bool visible =
+                lens.samples.empty()
+                    ? intersects(clip, depthTolerance)
+                    : std::any_of(lens.samples.begin(), lens.samples.end(), [&](const LensSample& sample) {
+                          return intersects(lens.project(clip, sample), depthTolerance);
+                      });
             const bool caster = e.castShadow && (frame.flags & 2) && intersects(bounds * lightVP);
             uint32_t faces = 0;
             if (e.castShadow) {
@@ -722,8 +738,9 @@ struct Renderer::State : d3d::DeviceContext {
                 continue;
             if (colorOnly && !e.material)
                 pose = sample();
-            const int segments =
-                e.detailPixels > 0 ? chooseSegments(e, world, frame, visible, caster, faces, primary) : 0;
+            const int segments = e.detailPixels > 0
+                                     ? chooseSegments(e, world, frame, visible, caster, faces, primary, lens)
+                                     : 0;
             const auto* preview = primary && e.id == primary ? selectedTaper : nullptr;
             auto& asset = source ? *source : geometry(e, preview, segments);
             if (pose)
@@ -874,7 +891,7 @@ struct Renderer::State : d3d::DeviceContext {
         // would round the components of target - eye unequally.
         const auto forward =
             fixed ? XMVectorSetW(point3(fixedForward(scene.dimension, view)), 0) : direction(target - eye);
-        const auto up = fixed ? XMVectorSetW(point3(fixedUp(scene.dimension, view)), 0) : upFor(forward);
+        const auto up = XMVectorSetW(point3(cameraUp(scene.dimension, scene.camera)), 0);
         const auto sun = direction(XMVectorSetW(point3(env.sun), 0));
         XMStoreFloat4(&f.cameraAxis, XMVectorSetW(forward, fixed ? 1.f : 0.f));
         const float fov = XMConvertToRadians(std::clamp(cam.fov, 1.f, 175.f));
@@ -1135,12 +1152,23 @@ struct Renderer::State : d3d::DeviceContext {
     }
     Frame drawSample(const Scene& scene, bool grid, uint32_t selected,
                      const std::unordered_set<uint32_t>* group, bool exporting, float weight,
-                     const BoxTaper* selectedTaper = nullptr) {
+                     const BoxTaper* selectedTaper = nullptr, int lenses = 1, int timeIndex = 0,
+                     int timeCount = 1) {
         const bool flat = scene.dimension == Dimension::Flat;
         const bool wantShadows = scene.environment.shadows && !flat && !scene.entities.empty();
         Frame frame = constants(scene, grid, selected, wantShadows);
         frame.post.z = weight;
-        prepare(scene, frame, group, selectedTaper);
+        std::optional<LensPattern> pattern;
+        LensProjection lens{};
+        if (lenses > 1) {
+            const auto& c = scene.camera;
+            pattern = sampleLens({lenses, c.apertureMm, c.focusMeters}, frame.projection.x,
+                                 frame.projection.y, timeIndex, timeCount);
+            lens.samples = std::span{pattern->taps}.first(pattern->count);
+            lens.focus = c.focusMeters;
+        }
+        // All pupils share one pose, instance stream, tessellation and shadow set.
+        prepare(scene, frame, group, selectedTaper, lens);
         if (exporting && !warning.empty())
             return frame;
         const bool shadows = stats.shadowDraws != 0;
@@ -1171,6 +1199,27 @@ struct Renderer::State : d3d::DeviceContext {
             drawMeshes(true);
         }
         drawLocalShadows(frame);
+        if (lens.samples.empty()) {
+            drawView(frame, shadows, flat);
+            if (weight > 0)
+                accumulate(true);
+        } else {
+            // The first two VP columns encode the orthonormal right and up
+            // axes scaled by perspective. Avoid re-deriving the near-pole basis.
+            const auto& vp = frame.vp;
+            const auto right = XMVectorSet(vp._11, vp._21, vp._31, 0) / frame.projection.x;
+            const auto up = XMVectorSet(vp._12, vp._22, vp._32, 0) / frame.projection.y;
+            for (const auto& tap : lens.samples) {
+                frame.pupil = {float(tap.shiftX), float(tap.shiftY), lens.focus, 0};
+                XMStoreFloat4(&frame.eyeOffset, right * float(tap.x) + up * float(tap.y));
+                upload(frameBuffer.Get(), frame);
+                drawView(frame, shadows, flat);
+                accumulate(&tap == &lens.samples.back());
+            }
+        }
+        return frame;
+    }
+    void drawView(const Frame& frame, bool shadows, bool flat) {
         viewport(color);
         dc->RSSetState(doubleSided.Get());
         dc->OMSetRenderTargets(1, color.rtv.GetAddressOf(), nullptr);
@@ -1191,9 +1240,8 @@ struct Renderer::State : d3d::DeviceContext {
         dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
         drawMeshes(false, 0, flat ? targets : nullptr);
         dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-        return frame;
     }
-    void accumulate() {
+    void accumulate(bool lastView) {
         viewport(accumulation);
         dc->OMSetRenderTargets(1, accumulation.rtv.GetAddressOf(), nullptr);
         ID3D11ShaderResourceView* inputs[] = {color.srv.Get(), ids.srv.Get(), depth.srv.Get()};
@@ -1201,7 +1249,14 @@ struct Renderer::State : d3d::DeviceContext {
         dc->OMSetBlendState(additive.Get(), nullptr, 0xffffffff);
         fullscreen(accumulatePS.Get());
         dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
-        unbindTargets();
+        if (lastView)
+            unbindTargets();
+        else {
+            // Release targets for reuse without unbinding the resident sky and IBL.
+            ID3D11ShaderResourceView* empty[3]{};
+            dc->OMSetRenderTargets(0, nullptr, nullptr);
+            dc->PSSetShaderResources(2, 3, empty);
+        }
     }
     void finish(const Frame& frame, const Target& source, uint64_t baseBytes) {
         drawBloom(frame.post.x, source);
@@ -1222,6 +1277,8 @@ struct Renderer::State : d3d::DeviceContext {
         checkViewport(width, height);
         const auto bytes = prepareTargets(scene, width, height, false);
         const auto frame = drawSample(scene, grid, selected, group, false, 0, selectedTaper);
+        stats.exposurePoses = stats.posesEvaluated;
+        stats.exposureAnimatedBytes = stats.animatedBytes;
         finish(frame, color, bytes);
     }
     void abandonExposure() {
@@ -1230,36 +1287,62 @@ struct Renderer::State : d3d::DeviceContext {
         accumulation = {};
         ready = false;
         stats = {};
-        stats.exposureSamples = 0;
+        stats.exposureSamples = stats.lensSamples = stats.exposureViews = 0;
     }
-    void expose(Scene& scene, int width, int height, const Exposure& exposure) {
+    // For a recorded exposure scratch aliases scene. A still uses the current
+    // immutable scene, including edits which have not been keyed.
+    void expose(const Scene& scene, Scene* scratch, int width, int height, const Exposure& exposure) {
         checkViewport(width, height);
         if (exposure.count < 1 || exposure.count > int(exposure.times.size()))
             throw std::runtime_error("Shutter sample count must be between 1 and 32.");
+        if (exposure.lensSamples < minLensSamples || exposure.lensSamples > maxLensSamples)
+            throw std::invalid_argument("Lens samples must be between 2 and 64.");
+        // Check every time before changing any transforms or discarding a good image.
+        constexpr auto capacity = Exposure{}.times.size();
+        std::array<Camera, capacity> cameras;
+        std::array<int, capacity> counts;
+        int totalViews = 0, peak = 1;
         for (int i = 0; i < exposure.count; ++i) {
             const auto t = exposure.times[i];
-            if (!(std::isfinite(t) && t >= 0 && t <= scene.duration))
+            if (scratch && !(std::isfinite(t) && t >= 0 && t <= scene.duration))
                 throw std::runtime_error("Shutter sample time must be inside the sequence.");
+            const auto& c = cameras[i] = scratch ? sampleCamera(scene, t) : scene.camera;
+            if (!(c.apertureMm >= minApertureMm && c.apertureMm <= maxApertureMm &&
+                  c.focusMeters >= minFocusMeters && c.focusMeters <= maxFocusMeters))
+                throw std::invalid_argument("Invalid aperture or focus distance.");
+            counts[i] = usesAperture(scene.dimension, c) ? exposure.lensSamples : 1;
+            peak = std::max(peak, counts[i]);
+            totalViews += counts[i];
         }
-        const bool multiple = exposure.count > 1;
-        const float weight = multiple ? 1.f / exposure.count : 0.f;
+        if (totalViews > maxExposureViews)
+            throw std::invalid_argument("Exposure exceeds the 256-view limit.");
+        const bool multiple = totalViews > 1;
         try {
             const auto bytes = prepareTargets(scene, width, height, multiple);
             Frame frame{};
+            uint64_t poses = 0, animatedBytes = 0;
             for (int i = 0; i < exposure.count; ++i) {
-                const auto t = exposure.times[i];
-                scene.camera = sampleCamera(scene, t);
-                sampleTransforms(scene, t);
-                frame = drawSample(scene, false, 0, nullptr, true, weight);
+                if (scratch) {
+                    scratch->camera = cameras[i];
+                    sampleTransforms(*scratch, exposure.times[i]);
+                }
+                // Equal time weights even when the iris closes during a shot.
+                const float weight = multiple ? 1.f / (exposure.count * counts[i]) : 0.f;
+                frame =
+                    drawSample(scene, false, 0, nullptr, true, weight, nullptr, counts[i], i, exposure.count);
                 if (!warning.empty()) {
                     abandonExposure();
                     return;
                 }
-                if (multiple)
-                    accumulate();
+                poses += stats.posesEvaluated;
+                animatedBytes += stats.animatedBytes;
             }
+            stats.exposureSamples = uint32_t(exposure.count);
+            stats.lensSamples = uint32_t(peak);
+            stats.exposureViews = uint32_t(totalViews);
+            stats.exposurePoses = poses;
+            stats.exposureAnimatedBytes = animatedBytes;
             if (multiple) {
-                stats.exposureSamples = uint32_t(exposure.count);
                 stats.accumulationBytes =
                     uint64_t(accumulation.width) * accumulation.height * accumulationStride;
                 frame.resolution.x = float(accumulation.width);
@@ -1318,7 +1401,14 @@ void Renderer::draw(const Scene& scene, int width, int height, bool grid, uint32
 void Renderer::drawExposure(Scene& scratch, int width, int height, const Exposure& exposure) {
     if (!state)
         throw std::runtime_error("Renderer::init must be called before drawing");
-    state->expose(scratch, width, height, exposure);
+    state->expose(scratch, &scratch, width, height, exposure);
+}
+void Renderer::drawStill(const Scene& scene, int width, int height, int lensSamples) {
+    if (!state)
+        throw std::runtime_error("Renderer::init must be called before drawing");
+    Exposure exposure;
+    exposure.lensSamples = lensSamples;
+    state->expose(scene, nullptr, width, height, exposure);
 }
 ID3D11ShaderResourceView* Renderer::view() const {
     return state && state->ready ? state->output.srv.Get() : nullptr;
@@ -1355,7 +1445,7 @@ RenderStats Renderer::stats() const {
     return state ? state->stats : RenderStats{};
 }
 uint32_t Renderer::pick(const Scene& scene, float nx, float ny) const {
-    if (!view() || state->stats.exposureSamples != 1 || !(nx >= 0 && nx < 1 && ny >= 0 && ny < 1))
+    if (!view() || state->stats.exposureViews != 1 || !(nx >= 0 && nx < 1 && ny >= 0 && ny < 1))
         return 0;
     auto& r = *state;
     UINT x = UINT(nx * r.ids.width), y = UINT(ny * r.ids.height);

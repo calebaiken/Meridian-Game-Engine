@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/scene.hpp"
+#include "engine/lens.hpp"
 #include <memory>
 #include <unordered_set>
 
@@ -41,9 +42,12 @@ struct RenderStats {
     uint32_t bloomPasses = 0;
     uint32_t posesEvaluated = 0;
     uint64_t animatedBytes = 0, rigBytes = 0;
-    // Geometry counters describe the last tap. The accumulation surface
-    // contributes to targetBytes once, regardless of the number of taps.
+    // Geometry and visibility describe the union at the final time. The
+    // exposure totals count time samples, maximum views at one time, actual
+    // color passes, pose evaluations and animated bytes for the entire image.
     uint32_t exposureSamples = 1;
+    uint32_t lensSamples = 1, exposureViews = 1;
+    uint64_t exposurePoses = 0, exposureAnimatedBytes = 0;
     uint64_t accumulationBytes = 0;
 };
 
@@ -70,6 +74,8 @@ class Renderer {
     // camera, transforms and clock in place. The first warning stops export
     // and invalidates the unfinished image. Multi-tap images have no pick ID.
     void drawExposure(Scene& scratch, int width, int height, const Exposure&);
+    // Current pose, including unkeyed edits. No sampling of recorded tracks.
+    void drawStill(const Scene&, int width, int height, int lensSamples = defaultLensSamples);
     ID3D11ShaderResourceView* view() const;
     // Explicitly load a sheet outside the viewport, reusing a resident asset.
     // Throws on failure. Leaves the latest draw and its statistics untouched.

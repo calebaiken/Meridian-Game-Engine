@@ -79,13 +79,20 @@ include(CTest)
 if(BUILD_TESTING)
   foreach(test scene physics fields qa-fields sprites runtime rig layers qa-dynamics qa-sensors
                prefilter qa-prefilter qa-rotation playback qa-playback qa-transport input-map qa-input-map
-               responses qa-responses input-trace qa-input-trace qa-camera shutter qa-shutter
+               responses qa-responses input-trace qa-input-trace qa-camera shutter qa-shutter lens qa-lens qa-lens-camera
                qa-rig-intervals box qa-box rig-color qa-color-tracks qa-color-import curve-detail qa-curve-detail
                linux-files linux-images linux-input linux-launch linux-media)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
     set_tests_properties(${test} PROPERTIES TIMEOUT 45)
+  endforeach()
+  foreach(test qa-lens-poses qa-lens-render)
+    add_executable(test-${test} tests/${test}.cpp)
+    target_link_libraries(test-${test} PRIVATE meridian SDL2::SDL2)
+    add_test(NAME ${test} COMMAND xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp"
+      $<TARGET_FILE:test-${test}> --warp)
+    set_tests_properties(${test} PROPERTIES TIMEOUT 75)
   endforeach()
   target_link_libraries(test-layers PRIVATE editor_core)
   target_link_libraries(test-linux-images PRIVATE JPEG::JPEG)

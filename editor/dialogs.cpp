@@ -12,8 +12,25 @@ namespace {
 constexpr const char* movieRates[] = {"24 fps", "30 fps", "60 fps"};
 constexpr const char* movieSizes[] = {"852 × 480", "1280 × 720", "1920 × 1080", "2560 × 1440", "3840 × 2160"};
 
-void exposureCost(int draws, float angle, int fps, bool movie) {
-    if (draws == 1)
+bool lensControl(int& samples) {
+    integer("Lens samples", samples, minLensSamples, maxLensSamples);
+    hint("Views across the aperture at each instant. More samples smooth defocus and take longer.");
+    return I::IsItemActive();
+}
+
+void viewWarning(int times, int lens) {
+    I::TextColored(color(rose), "%d × %d = %d views    /    Limit %d", times, lens, times * lens,
+                   maxExposureViews);
+    note("Reduce motion or lens samples to continue.");
+}
+
+void exposureCost(int draws, float angle, int fps, bool movie, int lens = 1) {
+    if (lens > 1 && draws > 1)
+        I::TextColored(color(gold), "Up to %d views%s   /   %.2f ms exposure", draws * lens,
+                       movie ? " per frame" : "", 1000. * angle / (360. * fps));
+    else if (lens > 1)
+        I::TextColored(color(gold), "Up to %d lens views%s", lens, movie ? " per frame" : "");
+    else if (draws == 1)
         txt(gold, movie ? "Sharp frames    /    1 render per frame" : "Sharp frame    /    1 render");
     else
         I::TextColored(color(gold), "%d renders%s    /    up to %.2f ms exposure", draws,
@@ -55,6 +72,7 @@ bool Studio::startMovie(const std::string& file) {
             throw std::runtime_error("Choose a supported resolution and frame rate.");
         const int h = movieHeights[output], fps = movieHz[fpsIndex];
         moviePlan = ShutterPlan(scene, fps, movieShutter.settings());
+        movieUsesLens = hasAperture(scene);
         audio();
         preview = scene;
         writer = std::make_unique<MovieWriter>(file, h * 16 / 9 & ~1, h, fps, scene.audio);
@@ -89,13 +107,13 @@ bool Studio::shutterControls(ShutterControls& shutter, bool available) {
     I::BeginDisabled(!on);
     integer("Samples", shutter.samples, 1, 32);
     const bool editingSamples = I::IsItemActive();
-    hint("More samples smooth moving edges and take more work. One sample gives a sharp frame.");
+    hint("More samples smooth moving edges and take more work. One sample stops motion blur.");
     const auto previous = shutter.angle;
     number("Shutter angle", shutter.angle, 1, 0, 360, "%.1f°");
     const bool editingAngle = I::IsItemActive();
     if (!std::isfinite(shutter.angle))
         shutter.angle = previous;
-    hint("180° exposes half a frame interval. 360° uses the full interval. 0° gives a sharp frame.");
+    hint("180° exposes half a frame interval. 360° uses the full interval. 0° stops motion blur.");
     I::EndDisabled();
     return editingSamples || editingAngle;
 }
@@ -295,7 +313,10 @@ void Studio::palette() {
         I::PopStyleVar();
     }
     I::EndChild();
-    I::TextDisabled("Up/down to choose    •    Enter to run    •    Esc to close");
+    constexpr auto keys = "Up/down to choose    •    Enter to run    •    Esc to close";
+    I::TextDisabled("%s", I::CalcTextSize(keys).x <= width()
+                              ? keys
+                              : "Up/down to choose  •  Enter to run  •  Esc to close");
     if (activate < 0)
         return;
     I::CloseCurrentPopup();
@@ -461,7 +482,8 @@ void Studio::renderShotPreview(bool lighting) {
         } else if (tile.sampling.recorded && workspace == 2 && recordedFrame) {
             drawRecordedFrame(tile.width, tile.height);
         } else
-            renderer.draw(workspace == 2 ? motion : scene, tile.width, tile.height, false);
+            renderer.drawStill(workspace == 2 ? motion : scene, tile.width, tile.height,
+                               frameShutter.lensSamples);
         if (renderer.warning().empty()) {
             tile.texture = renderer.view();
             tile.stats = renderer.stats();
@@ -472,7 +494,8 @@ void Studio::renderShotPreview(bool lighting) {
     }
 }
 
-void Studio::showShotPreview(ShotPreview& tile, int targetWidth, int targetHeight, float h, bool changing) {
+void Studio::showShotPreview(ShotPreview& tile, int targetWidth, int targetHeight, float h, bool changing,
+                             int lensSamples) {
     const float density = I::GetIO().DisplayFramebufferScale.x;
     const float w = width();
     // Reuse the thumbnail across presets with the same aspect. Use exact integer
@@ -488,11 +511,17 @@ void Studio::showShotPreview(ShotPreview& tile, int targetWidth, int targetHeigh
     const int pixelsX = (pixelsY * x + y - 1) / y;
     const bool narrow = pixelsX < 2 || pixelsY < 2;
     ShotSampling sampling;
-    if (&tile == &shot && workspace == 2) {
-        sampling.time = time;
-        sampling.recorded = recordedFrame;
+    if (&tile == &shot) {
+        sampling.time = workspace == 2 ? time : 0;
+        sampling.recorded = workspace == 2 && recordedFrame;
+        sampling.lensSamples = lensSamples;
+        if (!sampling.recorded && lensSamples > 1) {
+            const auto& camera = workspace == 2 ? motion.camera : scene.camera;
+            sampling.apertureMm = camera.apertureMm;
+            sampling.focusMeters = camera.focusMeters;
+        }
         // Disabled blur, one sample and a zero angle all render the playhead once.
-        if (recordedFrame && frameShutter.draws() > 1) {
+        if (sampling.recorded && frameShutter.draws() > 1) {
             sampling.samples = frameShutter.draws();
             sampling.angle = frameShutter.angle;
             sampling.fps = movieHz[fpsIndex];
@@ -593,7 +622,11 @@ void Studio::modals() {
     } else if (lightingShot.width)
         lightingShot = {};
     const bool cinematic = workspace == 2;
-    if (modal("Export frame", cinematic ? 688.f : 440.f, cinematic ? 432.f : 0.f)) {
+    const bool poseLens = usesAperture(scene.dimension, cinematic ? motion.camera : scene.camera);
+    const bool recordedLens = cinematic && I::IsPopupOpen("Export frame") && hasAperture(scene);
+    // Keep the source radio buttons and footer stationary when the two cameras differ.
+    const float extra = poseLens || recordedLens ? 40.f : 0.f;
+    if (modal("Export frame", cinematic ? 688.f : 440.f, cinematic ? 432.f + extra : 0.f)) {
         static const char* presets[] = {"640 × 360",   "1280 × 720",  "1920 × 1080",
                                         "2560 × 1440", "3840 × 2160", "1080 × 1920",
                                         "1080 × 1080", "Viewport",    "Custom"};
@@ -618,7 +651,7 @@ void Studio::modals() {
                      ? "Uses timeline keys. Unkeyed changes stay in the editor."
                      : "Includes changes you have not keyed. Choose Recorded sequence for motion blur.");
             I::SetCursorPos({14, 110});
-            I::BeginChild("Frame settings", {282, 270});
+            I::BeginChild("Frame settings", {282, 270 + extra});
         }
         label("Resolution");
         if (choice("##preset", stillPreset, presets)) {
@@ -637,6 +670,7 @@ void Studio::modals() {
         if (integer("Height", stillHeight, 1, 8192))
             stillPreset = 8;
         bool changing = editingWidth || I::IsItemActive();
+        const bool optics = recordedFrame ? recordedLens : poseLens;
         if (cinematic) {
             I::Separator();
             I::SetCursorPosY(117);
@@ -646,23 +680,44 @@ void Studio::modals() {
             choice("##frameRate", fpsIndex, movieRates);
             I::EndDisabled();
             hint("Shared with Export movie. The frame rate sets the exposure interval.");
-            I::EndChild();
-            I::SameLine(0, 14);
-            I::BeginChild("Frame preview", {0, 270});
         } else
             I::TextUnformatted("Scene camera");
-        const bool allowed = stillWidth > 0 && stillHeight > 0 && stillWidth <= 8192 && stillHeight <= 8192 &&
-                             uint64_t(stillWidth) * stillHeight <= 16777216;
+        if (optics)
+            changing |= lensControl(frameShutter.lensSamples);
+        if (cinematic) {
+            I::EndChild();
+            I::SameLine(0, 14);
+            I::BeginChild("Frame preview", {0, 270 + extra});
+        }
+        const int requested = recordedFrame ? frameShutter.draws() : 1;
+        const int lens = optics ? frameShutter.lensSamples : 1;
+        const bool overBudget = requested * lens > maxExposureViews;
+        const bool allowed = !overBudget && stillWidth > 0 && stillHeight > 0 && stillWidth <= 8192 &&
+                             stillHeight <= 8192 && uint64_t(stillWidth) * stillHeight <= 16777216;
         if (allowed) {
-            showShotPreview(shot, stillWidth, stillHeight, 180, changing);
-            if (cinematic) {
-                const int requested = recordedFrame ? frameShutter.draws() : 1;
-                const int draws =
-                    !changing && shot.texture && !shot.pending ? int(shot.stats.exposureSamples) : requested;
-                exposureCost(draws, frameShutter.angle, movieHz[fpsIndex], false);
+            showShotPreview(shot, stillWidth, stillHeight, 180, changing, lens);
+            if (cinematic || optics) {
+                const bool rendered = !changing && shot.texture && !shot.pending;
+                const int draws = rendered ? int(shot.stats.exposureSamples) : requested;
+                if (optics && rendered)
+                    I::TextColored(color(gold), "%u %s    /    %d %s", shot.stats.exposureViews,
+                                   shot.stats.exposureViews == 1 ? "view" : "views", draws,
+                                   draws == 1 ? "instant" : "instants");
+                else
+                    exposureCost(draws, frameShutter.angle, movieHz[fpsIndex], false, lens);
                 if (!shot.error.empty()) {
                     txt(rose, "Preview unavailable. Hover for details.");
                     hint(shot.error.c_str());
+                } else if (optics) {
+                    if (rendered && shot.stats.lensSamples == 1)
+                        note("This pose is sharp. Only perspective poses with an open aperture use lens "
+                             "samples.");
+                    else
+                        note("The preview and PNG use the same lens sampling. More samples smooth blurred "
+                             "edges.");
+                    if (draws > 1)
+                        I::TextColored(color(muted), "Up to %.2f ms exposure before cuts.",
+                                       1000. * frameShutter.angle / (360. * movieHz[fpsIndex]));
                 } else if (draws > 1) {
                     note("The preview uses the same exposure as the PNG. Cuts and sequence ends limit "
                          "exposure.");
@@ -674,6 +729,10 @@ void Studio::modals() {
                     note("The full-size PNG omits grids and editor overlays.");
             } else
                 note("Framing preview. The full-size PNG omits grids and editor overlays.");
+        } else if (overBudget) {
+            shot = {};
+            I::Spacing();
+            viewWarning(requested, lens);
         } else {
             shot = {};
             I::Dummy({width(), 180});
@@ -681,7 +740,7 @@ void Studio::modals() {
         }
         if (cinematic) {
             I::EndChild();
-            I::SetCursorPos({14, 390});
+            I::SetCursorPos({14, 390 + extra});
             I::AlignTextToFramePadding();
             I::TextColored(color(muted), "PNG    /    %d × %d", stillWidth, stillHeight);
             I::SameLine(366);
@@ -775,7 +834,9 @@ void Studio::modals() {
             close();
         I::EndPopup();
     }
-    if (modal("Export movie", 484, 456)) {
+    const bool movieOptics = I::IsPopupOpen("Export movie") && hasAperture(scene);
+    const float movieExtra = movieOptics ? 40.f : 0.f;
+    if (modal("Export movie", 484, 456 + movieExtra)) {
         I::SetCursorPos({14, 42});
         label("Resolution");
         choice("##resolution", output, movieSizes);
@@ -795,26 +856,37 @@ void Studio::modals() {
                     scene.keys.size(), scene.audio.size());
             hint(summary);
         }
-        note("Uses the recorded sequence. Unkeyed changes stay in the editor.");
+        note("Recorded sequence only. Unkeyed edits stay here.");
         I::SetCursorPosY(165);
-        const bool changing = shutterControls(movieShutter, true);
+        bool changing = shutterControls(movieShutter, true);
+        if (movieOptics)
+            changing |= lensControl(movieShutter.lensSamples);
         const int draws = movieShutter.draws();
-        exposureCost(draws, movieShutter.angle, fps, true);
-        if (draws > 1)
-            I::Text("Up to %d renders. Exposure stops at cuts.", frames * draws);
-        else if (movieShutter.enabled)
-            note("Motion blur needs at least two samples and an angle above 0°.");
-        else
-            note("Motion blur combines multiple renders of each frame.");
-        I::SetCursorPosY(335);
+        const int lens = movieOptics ? movieShutter.lensSamples : 1;
+        const bool overBudget = draws * lens > maxExposureViews;
+        if (overBudget)
+            viewWarning(draws, lens);
+        else {
+            exposureCost(draws, movieShutter.angle, fps, true, lens);
+            if (movieOptics)
+                I::Text("Up to %d views total. Sharp poses use fewer.", frames * draws * lens);
+            else if (draws > 1)
+                I::Text("Up to %d renders. Exposure stops at cuts.", frames * draws);
+            else if (movieShutter.enabled)
+                note("Motion blur needs at least two samples and an angle above 0°.");
+            else
+                note("Motion blur combines multiple renders of each frame.");
+        }
+        I::SetCursorPosY(335 + movieExtra);
         I::Separator();
         note("H.264 MP4 with AAC for imported audio. Excludes physics and editor overlays. "
              "Encoder availability depends on the device.");
-        I::SetCursorPosY(414);
+        I::SetCursorPosY(414 + movieExtra);
         const bool cancel = button("Cancel", 96, 3) || (esc && !changing && !I::GetIO().WantTextInput);
         if (cancel)
             close();
         I::SameLine();
+        I::BeginDisabled(overBudget);
         if (button("Choose destination…", -1, 2) && !cancel) {
             auto file = choose(true, movieFilter);
             if (!file.empty()) {
@@ -822,6 +894,7 @@ void Studio::modals() {
                 startMovie(file);
             }
         }
+        I::EndDisabled();
         I::EndPopup();
     }
     if (writer && !I::IsPopupOpen("Rendering"))
@@ -832,7 +905,8 @@ void Studio::modals() {
         else {
             I::ProgressBar(float(exportIndex) / frameCount, {-1, 12}, "");
             I::Text("%d of %d frames complete", exportIndex, frameCount);
-            exposureCost(movieShutter.draws(), movieShutter.angle, movieHz[fpsIndex], true);
+            exposureCost(movieShutter.draws(), movieShutter.angle, movieHz[fpsIndex], true,
+                         movieUsesLens ? movieShutter.lensSamples : 1);
             if (savingMovie)
                 note("Saving movie…");
             else if (button("Cancel render", -1, 1) || esc) {

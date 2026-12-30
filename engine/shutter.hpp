@@ -1,22 +1,26 @@
 #pragma once
+#include "engine/lens.hpp"
 #include <array>
 #include <vector>
 
 namespace meridian {
 struct Scene;
+inline constexpr int maxExposureViews = 256;
 
 struct Shutter {
     int samples = 1;
     double degrees = 180;
+    int lensSamples = defaultLensSamples;
 };
 
 struct Exposure {
     std::array<double, 32> times{}; // Absolute seconds. Use the first count entries with equal weight.
     int count = 1;
+    int lensSamples = defaultLensSamples; // Per perspective instant with a nonzero pupil.
 };
 
 // Construct once per validated shot, after applying camera overrides. The
-// plan owns its cut times. Rebuild when the timeline or visible tracks change.
+// plan owns its cut times. Rebuild after editing the timeline, camera or visible tracks.
 class ShutterPlan {
   public:
     ShutterPlan() = default; // The single instant at zero.
@@ -26,6 +30,6 @@ class ShutterPlan {
   private:
     std::vector<float> cuts_; // Preserve authored timestamps exactly. Look up with a double clock.
     double duration_ = 0, halfWidth_ = 0;
-    int samples_ = 1;
+    int samples_ = 1, lensSamples_ = defaultLensSamples;
 };
 } // namespace meridian

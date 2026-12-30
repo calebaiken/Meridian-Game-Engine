@@ -453,9 +453,7 @@ void Studio::screen() {
         auto offset = as(c.position) - as(c.target);
         const float distance = std::max(.0001f, length(offset));
         const auto forward = fixed ? as(fixedForward(scene.dimension, view)) : -offset / distance;
-        auto vertical = fixed                                     ? as(fixedUp(scene.dimension, view))
-                        : std::abs(XMVectorGetY(forward)) > .999f ? XMVectorSet(0, 0, 1, 0)
-                                                                  : XMVectorSet(0, 1, 0, 0);
+        const auto vertical = as(cameraUp(scene.dimension, c));
         auto side = XMVector3Normalize(XMVector3Cross(vertical, forward));
         auto up = XMVector3Cross(forward, side);
         const float span = ortho ? c.span : distance * 2 * std::tan(c.fov * rad * .5f);

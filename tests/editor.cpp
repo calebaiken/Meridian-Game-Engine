@@ -2331,6 +2331,115 @@ struct StudioChecks {
         s.loaded({}, {});
     }
 
+    void lensChecks() {
+        auto& io = ImGui::GetIO();
+        const auto previousGrid = s.grid;
+        Scene source;
+        source.name = "Focus calibration";
+        source.camera.position = {0, 0, -3};
+        source.camera.apertureMm = 180;
+        source.environment.shadows = false;
+        source.duration = 1;
+        setKey(source, 0, source.camera);
+        auto probe = [&](const char* name, Shape shape, Vec3 p, float size, Vec3 color) {
+            auto& e = source.entities.emplace_back();
+            e.id = uint32_t(source.entities.size());
+            e.name = name;
+            e.shape = shape;
+            e.position = p;
+            e.size = {size, size, size};
+            e.color = color;
+            e.segments = 48;
+        };
+        probe("Near", Shape::Sphere, {-.42f, 0, -1.65f}, .34f, {.87f, .38f, .47f});
+        probe("Target", Shape::Box, {}, .75f, {.98f, .72f, .32f});
+        source.entities.back().rotation = {16, -25, 0};
+        probe("Far", Shape::Sphere, {2.35f, 0, 4}, 1.75f, {.28f, .73f, .69f});
+        auto settle = [&] {
+            io.AddMousePosEvent(160, 335);
+            frame();
+            frame();
+            frame();
+        };
+        s.loaded(source, {});
+        s.grid = false;
+        settle();
+        io.AddMousePosEvent(1280, 300);
+        frame();
+        io.AddMouseWheelEvent(0, 60);
+        settle();
+        const auto sharp = s.renderer.pixels();
+        click(1340, 173);
+        require(s.lensExpanded && !s.dirty, "Opening lens settings leaves the document untouched");
+        click(1280, 475);
+        settle();
+        require(s.scene.camera.focusMeters == 3 && s.scene.camera.apertureMm == 180 &&
+                    s.history.size() == 1 && s.renderer.pixels() == sharp &&
+                    s.renderer.stats().exposureViews == 1,
+                "Target focus commits once and leaves the editing viewport sharp");
+        capture(L"lens.png");
+        click(1280, 475);
+        require(s.history.size() == 1, "Refocusing at the current distance avoids a duplicate history entry");
+        s.undo(false);
+        require(!s.dirty && s.scene.camera.focusMeters == 5, "Focus undo restores the original plane");
+        s.changeDimension(Dimension::Flat);
+        require(!usesAperture(s.scene.dimension, s.scene.camera) && s.scene.camera.apertureMm == 180,
+                "2D retains dormant lens settings");
+        s.changeDimension(Dimension::Space);
+        require(usesAperture(s.scene.dimension, s.scene.camera) && s.scene.camera.apertureMm == 180,
+                "Perspective recovers the physical pupil diameter after a dimension change");
+        s.loaded(source, {});
+        s.switchWorkspace(2);
+        s.seek(.5);
+        s.motion.camera.focusMeters = 3;
+        s.motion.entities[1].rotation.y = 30;
+        const auto draft = serializeScene(s.motion);
+        const auto revision = s.revision;
+        s.stillPreset = 2;
+        s.stillWidth = 1920;
+        s.stillHeight = 1080;
+        s.frameShutter = {true, 16, 180, 24};
+        settle();
+        chord(ImGuiKey_E);
+        settle();
+        require(!s.recordedFrame && s.shot.texture && s.shot.sampling.lensSamples == 24 &&
+                    s.shot.stats.exposureSamples == 1 && s.shot.stats.exposureViews == 24,
+                "An unkeyed pose uses only its lens samples despite a pending temporal preset");
+        capture(L"lens-frame.png");
+        const auto lensTile = s.shot.texture;
+        settle();
+        require(s.shot.texture.Get() == lensTile.Get() && !s.shot.pending,
+                "A stationary lens preview holds its texture across idle frames");
+        click(562, 247);
+        settle();
+        require(s.recordedFrame && !s.shot.texture && !s.shot.pending && s.pendingPNG.empty(),
+                "An over-budget recorded exposure clears its predecessor and cannot queue a draw");
+        s.frameShutter.angle = 0;
+        settle();
+        require(s.shot.texture && s.shot.stats.exposureSamples == 1 && s.shot.stats.exposureViews == 24,
+                "Closing the shutter keeps lens sampling at the exact recorded instant");
+        key(ImGuiKey_Escape);
+        io.DisplaySize = {1356, 858};
+        DisplayScale::fit(144, 1356, 858).apply(io);
+        s.movieShutter = {true, 16, 180, 24};
+        s.showExport = true;
+        settle();
+        require(ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+                    s.movieShutter.settings().lensSamples == 24 && !s.writer,
+                "The movie dialog exposes the requested budget before any writer opens");
+        capture(L"lens-budget.png");
+        click(256, 506);
+        require(!ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) &&
+                    !s.writer && !s.dirty && s.revision == revision && serializeScene(s.motion) == draft,
+                "Compact cancellation preserves the unkeyed lens and transform");
+        io.DisplaySize = {1422, 853};
+        DisplayScale{}.apply(io);
+        s.grid = previousGrid;
+        s.frameShutter = {};
+        s.movieShutter = {};
+        s.loaded({}, {});
+    }
+
     void inputChecks() {
         auto& io = ImGui::GetIO();
         const auto flags = io.ConfigFlags;
@@ -3022,6 +3131,7 @@ struct StudioChecks {
         inputChecks();
         cameraChecks();
         shutterChecks();
+        lensChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

@@ -292,6 +292,64 @@ void recovery(Device& t, const Files& files) {
     t.draw(s);
     expect(t.r.pixels() == failedPixels, "Missing sky differs from no-sky fallback");
 }
+void translatedSky(Device& t, const Files& files) {
+    constexpr int size = 257, center = size / 2;
+    constexpr RGB sun{224.5 / 256, 128.5 / 256, 64.5 / 256};
+    files.write(files.sky, false);
+    t.r.reloadAsset(files.sky);
+    // Put a two-texel strip astride longitude zero (+Z). For a 90 degree
+    // square view, longitude is atan((x-128)/128.5 - pupilShiftX). The two
+    // pupil offsets have |x| = 0.02918 m, so at 1 m focus the bright lobes
+    // center on 128 +/- 3.75 pixels. At columns 124 and 132 one of the two
+    // rays hits the flat top of the strip. The pinhole sees neither there.
+    std::ofstream out(localFile(files.other), std::ios::binary);
+    out.exceptions(std::ios::badbit | std::ios::failbit);
+    out << "#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 16 +X 1024\n";
+    for (int y = 0; y < 16; ++y)
+        for (int x = 0; x < 1024; ++x) {
+            std::array<uint8_t, 4> pixel{};
+            if (x == 511 || x == 512)
+                pixel = {224, 128, 64, 128};
+            out.write(reinterpret_cast<const char*>(pixel.data()), pixel.size());
+        }
+    out.close();
+    t.r.reloadAsset(files.other);
+    for (bool strip : {false, true}) {
+        auto s = scene(strip ? files.other : files.sky);
+        s.camera.fov = 90;
+        s.camera.focusMeters = 1;
+        for (float aperture : {0.f, 100.f}) {
+            s.camera.apertureMm = aperture;
+            std::vector<uint8_t> reference;
+            int peak = 0;
+            for (float origin : {0.f, 524288.f}) {
+                s.camera.position = {origin, 0, 0};
+                s.camera.target = {origin, 0, 1};
+                t.r.drawStill(s, size, size, 2);
+                if (!t.r.warning().empty())
+                    throw std::runtime_error(t.r.warning());
+                const auto pixels = t.r.pixels();
+                expect(pixels.size() == 4 * size * size, "Incomplete translated sky");
+                expect(t.r.stats().exposureViews == (aperture ? 2u : 1u), "Wrong sky pupil count");
+                for (int x : {0, 120, 124, 128, 132, 136, 256}) {
+                    const int k = 4 * (size * center + x);
+                    const double weight = aperture ? (std::abs(x - center) == 4 ? .5 : 0.)
+                                                   : (x == center ? 1. : 0.);
+                    compare({pixels[k], pixels[k + 1], pixels[k + 2]}, strip ? sun : uniform,
+                            strip ? weight : 1., "Wrong sky ray or lost pupil binding");
+                }
+                if (reference.empty())
+                    reference = pixels;
+                else
+                    for (size_t i = 0; i < pixels.size(); ++i)
+                        peak = std::max(peak, std::abs(int(reference[i]) - pixels[i]));
+            }
+            std::cout << "  " << (strip ? "Sun strip" : "Constant sky") << ", " << aperture
+                      << " mm, peak code shift at 524288 m " << peak << '\n';
+            expect(peak <= 2, "Camera translation changed the sky image");
+        }
+    }
+}
 void packedSky(Device& t, const Files& files) {
     // Each destination row spans 1.5 source rows. The first polar cap
     // contributes (sin(pi/6144)/sin(pi/4096))^2 of the first row's solid
@@ -379,6 +437,7 @@ int main(int argc, char** argv) {
         run("Surface energy and isolation", shading);
         run("Orientation and targeted reload", direction);
         run("Fallback and recovery", recovery);
+        run("Translated pinhole and finite aperture sky", translatedSky);
         run("Packed polar readback", packedSky);
     } catch (const std::exception& e) {
         ++failed;

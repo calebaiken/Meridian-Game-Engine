@@ -223,6 +223,7 @@ void Studio::rememberFile() {
 }
 void Studio::loaded(Scene s, const std::string& name) {
     cancelTaper();
+    lensExpanded = false;
     renderer.clearAssets();
     rigPath.clear();
     spriteLibrary.clear();
@@ -315,8 +316,12 @@ void Studio::changeDimension(Dimension d) {
     scene.dimension = d;
     // Preserve an authored fixed framing across a round trip through a
     // dimension that cannot display it. The renderer chooses its fallback.
-    if (scene.camera.view == CameraView::Free)
-        scene.camera = defaultCamera(d);
+    if (scene.camera.view == CameraView::Free) {
+        auto next = defaultCamera(d);
+        next.apertureMm = scene.camera.apertureMm;
+        next.focusMeters = scene.camera.focusMeters;
+        scene.camera = next;
+    }
     commit("Dimension changed");
 }
 void Studio::switchWorkspace(int next) {
@@ -892,7 +897,7 @@ void Studio::exportPNG() {
         if (recorded)
             drawRecordedFrame(stillWidth, stillHeight);
         else
-            renderer.draw(source, stillWidth, stillHeight, false, 0);
+            renderer.drawStill(source, stillWidth, stillHeight, frameShutter.lensSamples);
         if (!renderer.warning().empty())
             throw std::runtime_error(renderer.warning());
         savePNG({stillWidth, stillHeight, renderer.pixels()}, dest, true);

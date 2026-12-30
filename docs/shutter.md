@@ -1,12 +1,13 @@
 # Exposure timing for stills and movies
 
-`meridian::ShutterPlan` converts a frame timestamp into a bounded list of absolute sequence times. The same schedule works for a single still or every frame of a movie. The default shutter takes one sample at the exact input time, preserving instantaneous output.
+`meridian::ShutterPlan` converts a frame timestamp into a bounded list of absolute sequence times. The same schedule works for a single still or every frame of a movie. The default shutter takes one sample at the exact input time. A perspective [aperture](lens.md) can still yield multiple views at that instant.
 
 | Input | Limits | Meaning |
 | --- | --- | --- |
 | `fps` | Integer 1 to 240 | Defines the frame period, including for a still |
 | `Shutter::samples` | Integer 1 to 32, default 1 | Number of equal-weight temporal samples |
 | `Shutter::degrees` | Finite 0 to 360, default 180 | Divide by 360 to obtain the open fraction of a frame period |
+| `Shutter::lensSamples` | Integer 2 to 64, default 8 | Views per instant for an open perspective lens. The whole shot must fit 256 views per frame. |
 | `at(seconds)` | Finite 0 through scene duration, inclusive | Nominal frame time in seconds, in double precision |
 
 ## Exporting a frame or movie

@@ -98,6 +98,20 @@ void geometry() {
         {{Space, Isometric, {0, 1, 0}, {a, 0, a}, {-b, 2 * b, b}, spaceIso, 450 * a, 90 * b},
          {Layered, Isometric, {0, 0, -1}, {a, -a, 0}, {b, b, -2 * b}, layeredIso, 270 * a, 450 * b},
          {Space, TopDown, {0, 0, 1}, {1, 0, 0}, {0, 0, 1}, overhead, 180, -270}}};
+    // The same threshold must guard a dormant named orbit and Free validity.
+    // Only the horizontal offset changes. Elevation alone never switches axes.
+    for (float dy : {-2.f, 2.f}) {
+        for (float dx : {0.f, .000003f, .0001f, std::nextafter(.0001f, 1.f), .044f, .045f}) {
+            Camera orbit{{dx, dy, 0}, {}, 60, 10, TopDown};
+            const auto up = cameraUp(Layered, orbit);
+            check(cameraUp(Space, orbit) == Vec3{0, 0, 1}, "top-down reference changed");
+            orbit.view = Free;
+            check(up == (validCameraDirection(orbit) ? Vec3{0, 1, 0} : Vec3{0, 0, 1}),
+                  "dormant reference disagrees with the Free orbit boundary");
+            if (validCameraDirection(orbit))
+                check(cameraUp(Space, orbit) == Vec3{0, 1, 0}, "steep camera rolls");
+        }
+    }
     for (auto dim : dimensions)
         check(fixedForward(dim, Free) == Vec3{}, "free camera uses stored look direction");
     for (auto dim : dimensions)

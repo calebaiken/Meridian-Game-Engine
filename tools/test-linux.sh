@@ -50,6 +50,10 @@ timeout 75s "${display[@]}" /usr/bin/python3 -B tools/check-views.py "$package/m
     "$results/views" 2>&1 | tee "$results/views.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tools/check-exposure.py "$package/meridian-cli" \
     2>&1 | tee "$results/exposure.log" || failed=1
+timeout 90s "${display[@]}" /usr/bin/python3 -B tests/lens-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/lens-cli.log" || failed=1
+timeout 90s "${display[@]}" /usr/bin/python3 -B tools/check-lens.py "$package/meridian-cli" \
+    "$results/optics" 2>&1 | tee "$results/optics.log" || failed=1
 if ((failed)); then echo 'Native validation failed. No release published.' >&2; exit 1; fi
 mkdir "$release"
 cp -- "$archive" "$release/$name.tar.gz"

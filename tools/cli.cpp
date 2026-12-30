@@ -1,5 +1,6 @@
 #include "engine/files.hpp"
 #include "engine/camera.hpp"
+#include "engine/lens.hpp"
 #include "engine/curve_detail.hpp"
 #include "engine/fields.hpp"
 #include "engine/renderer.hpp"
@@ -42,10 +43,11 @@ json usage() {
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
             "meridian-cli render scene-file [--view free|isometric|topDown] "
-            "[--width W --height H --time seconds --warp] [--samples N --shutter degrees --fps rate] --out "
-            "new.png",
+            "[--width W --height H --time seconds --warp] [--samples N --shutter degrees --fps rate] "
+            "[--lens-samples N] --out new.png",
             "meridian-cli movie scene-file [--view free|isometric|topDown] "
-            "[--width W --height H --fps rate --warp] [--samples N --shutter degrees] --out new.mp4"};
+            "[--width W --height H --fps rate --warp] [--samples N --shutter degrees] "
+            "[--lens-samples N] --out new.mp4"};
 }
 
 json schema() {
@@ -109,6 +111,17 @@ json schema() {
           {"minFps", 1},
           {"maxFps", 240},
           {"defaultFps", 24}}},
+        {"lens",
+         {{"minSamples", minLensSamples},
+          {"maxSamples", maxLensSamples},
+          {"defaultSamples", Shutter{}.lensSamples},
+          {"maxExposureViews", maxExposureViews},
+          {"minApertureMm", minApertureMm},
+          {"maxApertureMm", maxApertureMm},
+          {"defaultApertureMm", Camera{}.apertureMm},
+          {"minFocusMeters", minFocusMeters},
+          {"maxFocusMeters", maxFocusMeters},
+          {"defaultFocusMeters", Camera{}.focusMeters}}},
         {"input",
          {{"bindings", bindings},
           {"responses", {"accelerate", "onPress", "onRelease"}},
@@ -131,7 +144,7 @@ json schema() {
          {{"modes", {"simulation", "sequence"}},
           {"defaultMode", "simulation"},
           {"startOptions", {{"simulation", "--ticks"}, {"sequence", "--time"}}},
-          {"player", "MeridianPlayer.exe"},
+          {"player", utf8(nativePath(installedPlayerPath()).filename().native())},
           {"snapshot", "--snapshot"}}},
         {"styles", {"pixel16", "pixel32", "clean", "cartoon", "realistic", "cinematic"}},
         {"shapes", {"box", "sphere", "cylinder", "plane", "sprite", "model"}},
@@ -316,7 +329,7 @@ json exportImage(const std::vector<string>& args) {
     if (args.size() < 4 || args[1].empty() || args[1].starts_with("--"))
         throw std::runtime_error("An input scene and a new --out file are required");
     auto s = loadScene(args[1]);
-    std::optional<int> width, height, rate, samples;
+    std::optional<int> width, height, rate, samples, lensSamples;
     std::optional<double> timestamp, degrees;
     std::optional<CameraView> view;
     bool warp = false;
@@ -338,6 +351,8 @@ json exportImage(const std::vector<string>& args) {
             rate = number(value, 1, 240);
         else if (option == "--samples" && !samples)
             samples = number(value, 1, 32);
+        else if (option == "--lens-samples" && !lensSamples)
+            lensSamples = number(value, minLensSamples, maxLensSamples);
         else if (option == "--shutter" && !degrees)
             degrees = number(value, 0., 360.);
         else if (!movie && option == "--time" && !timestamp) {
@@ -361,7 +376,8 @@ json exportImage(const std::vector<string>& args) {
     if (view)
         overrideView(s, *view);
     const int w = width.value_or(1280), h = height.value_or(720), fps = rate.value_or(24);
-    const Shutter shutter{samples.value_or(Shutter{}.samples), degrees.value_or(Shutter{}.degrees)};
+    const Shutter shutter{samples.value_or(Shutter{}.samples), degrees.value_or(Shutter{}.degrees),
+                          lensSamples.value_or(Shutter{}.lensSamples)};
     const ShutterPlan plan(s, fps, shutter);
     double time = timestamp.value_or(0.);
     if (w * h > 16777216)
@@ -389,7 +405,8 @@ json exportImage(const std::vector<string>& args) {
         media = std::make_unique<Media>();
         writer = std::make_unique<MovieWriter>(output, w, h, fps, s.audio);
     }
-    uint64_t sampleFrames = 0;
+    uint64_t sampleFrames = 0, renderedViews = 0;
+    RenderStats stats{};
     for (int i = 0; i < frames; ++i) {
         if (movie)
             time = double(i) / fps;
@@ -397,7 +414,9 @@ json exportImage(const std::vector<string>& args) {
         r.drawExposure(s, w, h, exposure);
         if (!r.warning().empty())
             throw std::runtime_error(r.warning());
+        stats = r.stats();
         sampleFrames += exposure.count;
+        renderedViews += stats.exposureViews;
         if (movie)
             writer->add(r.pixels());
         else
@@ -406,7 +425,6 @@ json exportImage(const std::vector<string>& args) {
     if (writer)
         writer->finish(false);
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    auto stats = r.stats();
     auto result = report(s);
     result["output"] = utf8(dest.native());
     result["bytes"] = fs::file_size(dest);
@@ -414,8 +432,10 @@ json exportImage(const std::vector<string>& args) {
     result["height"] = h;
     result["frames"] = frames;
     result["samples"] = shutter.samples;
+    result["lensSamples"] = shutter.lensSamples;
     result["shutter"] = shutter.degrees;
     result["sampleFrames"] = sampleFrames;
+    result["renderedViews"] = renderedViews;
     result["elapsedSeconds"] = elapsed;
     result["adapter"] = gpu.adapter;
     result["software"] = gpu.software;
@@ -430,6 +450,10 @@ json exportImage(const std::vector<string>& args) {
         result["time"] = time;
     result["lastFrame"] = {{"draws", stats.draws},
                            {"exposureSamples", stats.exposureSamples},
+                           {"lensSamples", stats.lensSamples},
+                           {"exposureViews", stats.exposureViews},
+                           {"exposurePoses", stats.exposurePoses},
+                           {"exposureAnimatedBytes", stats.exposureAnimatedBytes},
                            {"accumulationBytes", stats.accumulationBytes},
                            {"shadowDraws", stats.shadowDraws},
                            {"triangles", stats.triangles},

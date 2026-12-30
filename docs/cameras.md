@@ -19,7 +19,11 @@ In **Perspective**, distant objects appear smaller. **Isometric** uses an orthog
 
 Changing dimensions resets a free base camera. A named camera or key remains stored if you temporarily choose an incompatible dimension. That pose uses the dimension's free projection until you return to a supported dimension. For a hand-authored pose that looks edge-on at the work plane, use **Reset camera** or adjust the stored position.
 
+For steep perspective shots, the renderer and editor use world +Y as the up reference through the entire valid orbit. A named view stored in an incompatible dimension can retain a vertically aligned eye. When necessary, its fallback uses +Z to construct a valid basis. Use Top-down for a precisely vertical view in 3D.
+
 ## Cinematics
+
+See [aperture and focus](lens.md) for depth of field, focus pulls and the relationship between shutter times and lens views.
 
 Choose **Cinematic**, select **Scene camera**, set the playhead and choose the view. Press **K** to store the pose before scrubbing. Use **Shift + K** for an explicit cut. A change of view between keys is always a cut. The earlier framing holds until the incoming key's time. Keys in the same view can interpolate the target, lens and stored position. The rose diamond marks an incoming cut.
 

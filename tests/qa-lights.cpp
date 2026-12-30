@@ -204,6 +204,118 @@ void spot(Device& t) {
     field(s, t.draw(s, 177, 127));
 }
 
+constexpr int side = 256, tileCount = (side / 16) * (side / 16);
+Frame twoViews(Device& t, const Scene& s) {
+    validate(s);
+    t.renderer.drawStill(s, side, side, 2);
+    if (!t.renderer.warning().empty())
+        throw std::runtime_error(t.renderer.warning());
+    const auto stats = t.renderer.stats();
+    expect(stats.exposureSamples == 1 && stats.lensSamples == 2 && stats.exposureViews == 2,
+           "Two pupil samples must share one time");
+    return {side, side, t.renderer.pixels()};
+}
+
+void nearEyeLight(Device& t) {
+    auto s = panel(Style::Clean);
+    s.camera.position = {};
+    s.camera.target = {0, 0, 129};
+    s.camera.fov = 5;
+    s.camera.focusMeters = 129;
+    s.entities[0].position.z = 129;
+    // The light's enclosing box starts at w=2^-13, just ahead of the
+    // eye-plane fallback. At 5 degrees the unclipped corner projects to
+    // over 3 billion pixels. Conversion to int must follow viewport clipping.
+    s.entities.push_back(lamp(2, {0, 0, 128 + 0x1p-13f}, {1, 1, 1}, 1, 128));
+    // Translate the light into the receiver's local frame. The Clean
+    // diffuse term depends only on incidence and distance to the light.
+    auto relative = s.entities.back();
+    relative.position.z -= s.entities[0].position.z;
+    const double step = 2 * 129 * std::tan(2.5 * pi / 180) / side;
+    for (bool open : {false, true}) {
+        s.camera.apertureMm = open ? 250.f : 0.f;
+        const auto frame = open ? twoViews(t, s) : t.draw(s, side, side);
+        const auto stats = t.renderer.stats();
+        int peak = 0;
+        // The receiver is on the focus plane, so both rays hit the
+        // pinhole position. Probe every tile, including its outer edges.
+        for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) {
+                if ((i % 16 != 0 && i % 16 != 15) || (j % 16 != 0 && j % 16 != 15))
+                    continue;
+                const double x = (i + .5 - side / 2) * step, y = (side / 2 - j - .5) * step;
+                peak = std::max(peak, compare(frame, i, j, direct(relative, x, y, s.style), s.style));
+            }
+        std::cout << "  Near-eye light, views " << stats.exposureViews << ", tile references "
+                  << stats.lightTileReferences << ", center red " << frame.at(128, 128, 0)
+                  << ", maximum code error " << peak << '\n';
+        expect(stats.localLights == 1 && !stats.culledLights && stats.lightTileReferences == tileCount &&
+                   stats.lightGridBytes == 16 * tileCount,
+               "Large projected light must cover all tiles");
+        expect(peak <= 3 && frame.at(128, 128, 0) > 140, "Large projected light lost receiver energy");
+    }
+    s.entities.back().enabled = false;
+    expect(twoViews(t, s).at(128, 128, 0) == 0, "Removing the near-eye light must darken the receiver");
+}
+
+void displacedLight(Device& t) {
+    // One opposed pair at r=R/sqrt(2) with a golden fraction of a quarter
+    // turn. Evaluate it independently of both sampleLens and the tile code.
+    constexpr double phase = pi * (2 - std::numbers::phi) / 2;
+    const double tx = .125 * std::cos(phase) / std::numbers::sqrt2;
+    const double ty = .125 * std::sin(phase) / std::numbers::sqrt2;
+    for (float sign : {-1.f, 1.f}) {
+        auto s = panel(Style::Clean);
+        s.camera.focusMeters = .1f;
+        // Even the closest lateral corner |x|=5 lies beyond the central
+        // frustum at the farthest depth 4.25. Mirroring the light swaps
+        // which pupil sees it and catches a grid built for just one ray.
+        s.entities.push_back(lamp(2, {sign * 5.5f, sign * 1.5f, -.25f}, {1, 1, 1}, .125f, .5f));
+        const auto sharp = t.draw(s, side, side);
+        const auto central = t.renderer.stats();
+        expect(!central.localLights && central.culledLights == 1 && !central.lightTileReferences,
+               "Off-axis control light is visible in the central frustum");
+        s.camera.apertureMm = 250;
+        const auto frame = twoViews(t, s);
+        const auto stats = t.renderer.stats();
+        const double factor = 4. / s.camera.focusMeters - 1;
+        int peak = 0, lit = 0, seams = 0;
+        for (int j = 0; j < side; ++j)
+            for (int i = 0; i < side; ++i) {
+                // Intersect each ray through the focus plane with Z=4.
+                // Average light in linear space before encoding for display.
+                const double x = (i + .5 - side / 2) / 32, y = (side / 2 - j - .5) / 32;
+                const auto a = direct(s.entities.back(), x - tx * factor, y - ty * factor, s.style);
+                const auto b = direct(s.entities.back(), x + tx * factor, y + ty * factor, s.style);
+                Linear sum{};
+                for (int k = 0; k < 3; ++k)
+                    sum[k] = .5 * (a[k] + b[k]);
+                peak = std::max(peak, compare(frame, i, j, sum, s.style));
+                if (sum[0] > .01) {
+                    ++lit;
+                    seams += i % 16 == 0 || i % 16 == 15 || j % 16 == 0 || j % 16 == 15;
+                }
+            }
+        const int probeX = sign < 0 ? 43 : side - 44, probeY = sign < 0 ? 113 : side - 114;
+        const int signal = frame.at(probeX, probeY, 0);
+        std::cout << "  Pupil-only light, X sign " << sign << ", lit " << lit << ", seam " << seams
+                  << ", tile references " << stats.lightTileReferences << ", red " << signal
+                  << ", maximum code error " << peak << '\n';
+        // Four tiles contain bright pixels. The projected box occupies
+        // at most 5 by 5 tiles with the grid's one-pixel guard.
+        expect(stats.localLights == 1 && !stats.culledLights && stats.lightGridBytes == 16 * tileCount &&
+                   stats.lightTileReferences >= 4 && stats.lightTileReferences <= 25,
+               "The union of pupil views missed or overexpanded the off-axis light");
+        expect(lit > 400 && seams > 80 && peak <= 3 && signal > 130,
+               "Pupil-only light differs from the two-ray scalar field");
+        s.entities.back().enabled = false;
+        const auto dark = twoViews(t, s);
+        expect(!t.renderer.stats().localLights && dark.at(probeX, probeY, 0) == 0 &&
+                   sharp.pixels == dark.pixels,
+               "Pinhole and disabled-light controls must both be dark");
+    }
+}
+
 void budget(Device& t) {
     auto s = panel(Style::Clean);
     s.environment.shadows = true;
@@ -349,6 +461,8 @@ int main(int argc, char** argv) {
         };
         run("Partial tiles and 128 overlapping lights", coverage);
         run("Rotated spot falloff", spot);
+        run("Near-eye light volume with out-of-range projected corners", nearEyeLight);
+        run("Off-axis lights visible only through one pupil", displacedLight);
         run("Atlas selection and priority", budget);
         run("Animated off-screen caster over HDR", animatedCaster);
     } catch (const std::exception& error) {

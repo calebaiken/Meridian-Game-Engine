@@ -10,8 +10,13 @@ namespace meridian {
 [[nodiscard]] bool validCameraDirection(const Camera&) noexcept;
 [[nodiscard]] CameraView activeView(Dimension, const Camera&) noexcept;
 [[nodiscard]] bool usesOrthographic(Dimension, const Camera&) noexcept;
+[[nodiscard]] bool usesAperture(Dimension, const Camera&) noexcept;
+// A camera track replaces the base camera even before its first key.
+[[nodiscard]] bool hasAperture(const Scene&) noexcept;
 [[nodiscard]] Vec3 fixedForward(Dimension, CameraView) noexcept;
 [[nodiscard]] Vec3 fixedUp(Dimension, CameraView) noexcept;
+// Shared reference axis for rendering, viewport gestures and face picking.
+[[nodiscard]] Vec3 cameraUp(Dimension, const Camera&) noexcept;
 [[nodiscard]] Camera effectiveCamera(Dimension, const Camera&) noexcept;
 [[nodiscard]] CameraView parseView(std::string_view);
 [[nodiscard]] std::string_view viewName(CameraView);

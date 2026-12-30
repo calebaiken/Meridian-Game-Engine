@@ -14,8 +14,8 @@ Linux uses `./meridian-cli` beside `./Meridian`. The [Linux build](linux.md) use
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
-| `render FILE --out IMAGE.png [--view VIEW]` | PNG frame and JSON renderer statistics |
-| `movie FILE --out MOVIE.mp4 [--view VIEW]` | H.264 cinematic, with AAC when the scene has audio |
+| `render FILE --out IMAGE.png [--view VIEW] [--lens-samples N]` | PNG frame and JSON renderer statistics |
+| `movie FILE --out MOVIE.mp4 [--view VIEW] [--lens-samples N]` | H.264 cinematic, with AAC when the scene has audio |
 
 Use [`inspect-model`](rigging.md#inspect-a-glb-before-linking-it) directly on a local GLB before linking it. A successful import may use fallbacks. Read `unsupportedExtensions`, `unlistedExtensions` and `skippedChannels`, then check each clip’s `channels`, `colorChannels` and `skippedChannels`. For a sampled clip, [`pose.baseColors`](color-animation.md#check-a-file-before-import) pairs each affected mesh index with its linear RGBA factor. Required features that cannot be loaded fail the command. The zero-based clip must exist. Time defaults to zero and accepts 0 through 86,400 seconds with a clip. Sampling holds at the last key. The file remains unchanged.
 
@@ -23,9 +23,47 @@ Use [`schema.boxTaper`](modeling.md#scene-data-and-automation) to list the six l
 
 Read `schema.views` for the exact [camera view](cameras.md) names. `free` works in every dimension, `isometric` works in 2.5D and 3D, and `topDown` works in 3D. Omit the option to use the authored shot. Export overrides apply to the entire track in memory and preserve the timing of cuts. For a permanent change, patch `/camera/view` and any relevant `/keys/N/camera/view` properties, validate and save a new scene.
 
-Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
+Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request software rendering with Microsoft WARP on Windows or Mesa Lavapipe on Linux. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
 
-For [motion blur](shutter.md), read `schema.shutter`. Both export commands accept an integer `--samples` from 1 to 32 and a finite `--shutter` from 0 to 360 degrees. The defaults are 1 and 180°. A still accepts `--fps` only with at least one of these options. Choose the same rate and shutter for a PNG and its movie, using frame index divided by fps for the still time. An angle of zero or one sample produces a single sharp image. Changing projection or inserting a camera or enabled object cut limits the entire exposure to the current shot.
+For [motion blur](shutter.md), read `schema.shutter`. Both export commands accept an integer `--samples` from 1 to 32 and a finite `--shutter` from 0 to 360 degrees. The defaults are 1 and 180°. A still accepts `--fps` only with at least one of these options. Choose the same rate and shutter for a PNG and its movie, using frame index divided by fps for the still time. An angle of zero or one time sample holds the scene at the nominal time. Lens blur can still apply. Changing projection or inserting a camera or enabled object cut limits the entire exposure to the current shot.
+
+## Camera focus and lens samples
+
+Set these numeric fields in `camera` or in each `keys[N].camera`. A camera track replaces the base camera, including before its first key. Omitted key properties use the camera defaults. A saved version 1 scene may omit either default. Read `schema.sceneDefaults.camera` or use `inspect` for the expanded values.
+
+| Field | Range | Default | Meaning |
+| --- | --- | --- | --- |
+| `apertureMm` | 0–250 | 0 | Entrance pupil diameter in millimetres. Zero gives a sharp view. |
+| `focusMeters` | 0.05–3500 | 5 | Distance along the camera's forward axis to the plane of focus, in metres. |
+
+For example, save the following merge patch as `focus.json` for an unkeyed perspective shot.
+
+```json
+{"camera":{"apertureMm":50,"focusMeters":3.5}}
+```
+
+```sh
+meridian-cli patch scene.meridian focus.json --out focused.meridian
+meridian-cli render focused.meridian --time 0.5 --samples 4 --fps 24 --lens-samples 8 --out frame.png
+meridian-cli movie focused.meridian --samples 4 --fps 24 --lens-samples 8 --out shot.mp4
+```
+
+On a keyed track, edit `/keys/N/camera/apertureMm` or `/keys/N/camera/focusMeters`. The camera interpolates these quantities in their authored units between compatible keys. A positive diameter activates lens sampling in perspective views. Orthographic views retain the settings and draw once per time sample.
+
+`--lens-samples` controls the number of pupil positions at each active time. It accepts integers from 2 through 64 and defaults to 8. To turn off lens blur, set the diameter to zero. The `lens` object returned by `schema` describes the limits.
+
+```json
+{
+  "minApertureMm": 0, "maxApertureMm": 250, "defaultApertureMm": 0,
+  "minFocusMeters": 0.05, "maxFocusMeters": 3500, "defaultFocusMeters": 5,
+  "minSamples": 2, "maxSamples": 64, "defaultSamples": 8,
+  "maxExposureViews": 256
+}
+```
+
+The export checks the whole camera track after applying `--view`. If any perspective camera on the track has a positive aperture, the requested time count multiplied by the lens count must fit within 256 views per output image. A zero shutter angle counts as one time. A fully sharp or orthographic track needs only one view per time. For example, 4 times and 64 pupil positions fit exactly. Five times and 64 positions exceed the active limit, even for a still taken in a sharp part of that track.
+
+## Scene output and replay
 
 Scene files omit properties of entities, force fields and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
 
@@ -94,7 +132,20 @@ For a generated sphere or cylinder, set `detailPixels` to a value from 0.125 to 
 
 In `lastFrame.curves`, `meshes` counts the automatic objects submitted to at least one active camera or shadow pass. `minSegments` and `maxSegments` are zero if the count is zero. `clipped` counts cases where a depth or eye-plane intersection prevents certification. `saturated` counts finite bounds that still exceed the target at 128 segments. Each object contributes at most once, with clipping taking precedence. These figures describe one frame sample. They do not sum across a movie or exposure.
 
-The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, frame count, output dimensions and byte count. The `samples` and `shutter` fields report the requested settings. `frames` counts output images. `sampleFrames` counts actual scene evaluations across all output images. A zero-width interval at a cut can reduce that count. `lastFrame.exposureSamples` covers the final image. Its geometry and visibility counters describe the final time sample. See the [rendering reference](lighting.md) for memory and lighting counters.
+The `render` and `movie` JSON reports include `adapter`, `software`, `elapsedSeconds`, output dimensions and byte count. The fields `samples`, `shutter` and `lensSamples` report the requested settings, including defaults.
+
+| Field | What it counts |
+| --- | --- |
+| `frames` | Output images |
+| `sampleFrames` | Actual time samples across every output image. A collapsed exposure can reduce this count. |
+| `renderedViews` | Actual camera views drawn across all time samples and output images |
+| `lastFrame.exposureSamples` | Time samples in the final output image |
+| `lastFrame.lensSamples` | Largest number of pupil views at any one time in that image, or 1 if inactive |
+| `lastFrame.exposureViews` | Sum of camera views at all sampled times in that image |
+| `lastFrame.exposurePoses` | Unique animation pose evaluations summed across those times |
+| `lastFrame.exposureAnimatedBytes` | Animated vertex bytes uploaded across those times |
+
+For a fully active shot with four time samples and eight pupil positions, each image takes 32 camera views. When aperture changes, use the reported total. Multiplying the maximum by the time count can overestimate the work. See the [rendering reference](lighting.md) for memory and lighting counters.
 
 When `step` writes a file, the report separates counts of affected ticks under `limits` from the final solver state under `lastTick`. Check `angularSweepTicks`, `sweepTicks`, `spinTicks` and `substepTicks` before assuming a complete sweep. The final contact list identifies non-impulsive `sensor` events. The [CLI evidence](evidence/cli.txt) includes both successful and intentionally invalid commands.
 

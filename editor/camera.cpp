@@ -125,6 +125,28 @@ void Studio::resetCamera() {
 void Studio::cameraControls() {
     section("Camera");
     auto& c = workspace == 2 ? motion.camera : scene.camera;
+    if (!usesOrthographic(scene.dimension, c)) {
+        // Keep the camera and rendering rows in place while the lens is folded.
+        constexpr float buttonWidth = 118;
+        I::SameLine(I::GetCursorPosX() + width() - buttonWidth);
+        I::PushFont(ui, 16);
+        I::PushStyleVar(ImGuiStyleVar_FramePadding, {4, 0});
+        const bool open = c.apertureMm > 0;
+        if (button(open ? "    Lens   On###cameraLens" : "    Lens   Off###cameraLens", buttonWidth,
+                   open || lensExpanded ? 1 : 3, 17))
+            lensExpanded = !lensExpanded;
+        I::PopStyleVar();
+        I::PopFont();
+        auto p = I::GetItemRectMin();
+        p.x += 13;
+        p.y += 8;
+        auto* dl = I::GetWindowDrawList();
+        if (lensExpanded)
+            dl->AddTriangleFilled({p.x - 4, p.y - 2}, {p.x + 4, p.y - 2}, {p.x, p.y + 3}, ink(cream));
+        else
+            dl->AddTriangleFilled({p.x - 2, p.y - 4}, {p.x - 2, p.y + 4}, {p.x + 3, p.y}, ink(cream));
+        hint("Adjust depth of field for PNG and movie exports. The editing viewport stays sharp.");
+    }
     auto cameraEdit = [&](bool live) {
         if (workspace == 2)
             repaint |= live;
@@ -184,6 +206,40 @@ void Studio::cameraControls() {
     }
     if (flat && button("Reset camera", -1, 3))
         resetCamera();
+    if (!parallel && lensExpanded) {
+        auto optical = [&](const char* name, float& value, float speed, float lo, float hi,
+                           const char* format) {
+            const float saved = value;
+            bool moved = number(name, value, speed, lo, hi, format);
+            if (!std::isfinite(value)) {
+                value = saved;
+                moved = false;
+            }
+            cameraEdit(moved);
+        };
+        optical("Aperture", c.apertureMm, .25f, float(minApertureMm), float(maxApertureMm),
+                c.apertureMm > 0 && c.apertureMm < .01f ? "%.3g mm" : "%.2f mm");
+        hint("Physical diameter. Larger openings blur more away from focus. Zero keeps every depth sharp.");
+        optical("Focus", c.focusMeters, .01f, float(minFocusMeters), float(maxFocusMeters), "%.3f m");
+        hint("Distance from the camera along its viewing axis to the sharp plane. Ctrl + click to type.");
+        const double distance = orbitDistance(c);
+        const float target = float(std::clamp(distance, minFocusMeters, maxFocusMeters));
+        if (button("Focus on target", -1, 3) && c.focusMeters != target) {
+            c.focusMeters = target;
+            if (workspace == 2) {
+                repaint = true;
+                status = "Focus posed  •  Press K to store";
+            } else
+                commit("Camera focus set");
+        }
+        if (I::IsItemHovered())
+            I::SetTooltip("Set focus once to %.3f m along the viewing axis.", target);
+        if (distance < minFocusMeters || distance > maxFocusMeters)
+            note("Target outside focus range. The button uses the nearest limit.");
+        note(c.apertureMm > 0
+                 ? "Depth of field appears in export previews and files. The viewport stays sharp."
+                 : "Open the aperture above 0 mm to add depth of field to exports.");
+    }
     if (!supportsView(scene.dimension, c.view))
         note(c.view == CameraView::TopDown ? "This pose keeps its top-down view for 3D."
                                            : "This pose keeps its isometric view for 2.5D or 3D.");

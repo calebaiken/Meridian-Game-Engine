@@ -168,9 +168,7 @@ std::optional<BoxFace> Studio::taperHit(float u, float v) {
     const auto eye = vectorOf(cam.position);
     const auto forward = fixed ? vectorOf(fixedForward(scene.dimension, view))
                                : XMVector3Normalize(vectorOf(cam.target) - eye);
-    const auto vertical = fixed                                     ? vectorOf(fixedUp(scene.dimension, view))
-                          : std::abs(XMVectorGetY(forward)) > .999f ? XMVectorSet(0, 0, 1, 0)
-                                                                    : XMVectorSet(0, 1, 0, 0);
+    const auto vertical = vectorOf(cameraUp(scene.dimension, scene.camera));
     const auto right = XMVector3Normalize(XMVector3Cross(vertical, forward));
     const auto up = XMVector3Cross(forward, right);
     const float span = fixed ? std::max(.001f, cam.span) : 2 * std::tan(.5f * XMConvertToRadians(cam.fov));

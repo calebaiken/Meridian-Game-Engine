@@ -26,10 +26,9 @@ XMVECTOR point(Vec3 p) {
 // Clip a world-space box enclosing the light's influence before projection.
 // When it crosses the eye plane the finite corner projections need not bound
 // the projected volume. Cover the whole screen in that case.
-bool project(const Entity& e, FXMMATRIX vp, int width, int height, Rectangle& result) {
-    auto center = XMVector4Transform(point(e.position), vp);
-    const float r = e.light.range;
-    XMVECTOR dx = vp.r[0] * r, dy = vp.r[1] * r, dz = vp.r[2] * r;
+bool project(FXMMATRIX volume, int width, int height, Rectangle& result) {
+    const auto center = volume.r[3];
+    const auto dx = volume.r[0], dy = volume.r[1], dz = volume.r[2];
     const XMVECTOR extent = XMVectorAbs(dx) + XMVectorAbs(dy) + XMVectorAbs(dz);
     const XMVECTOR lo = center - extent, hi = center + extent;
     const float w = XMVectorGetW(hi);
@@ -53,7 +52,10 @@ bool project(const Entity& e, FXMMATRIX vp, int width, int height, Rectangle& re
         return int(std::max(0.f, (ndc + 1) * (.5f * pixels) - 1)) / tileSize;
     };
     auto last = [](float ndc, int pixels) {
-        return (std::min(pixels, int(std::ceil((ndc + 1) * (.5f * pixels) + 1))) + tileSize - 1) / tileSize;
+        // An influence volume can approach the eye without crossing it.
+        // Bound the projected extent before converting to integer pixels.
+        const float edge = std::min(float(pixels), (ndc + 1) * (.5f * pixels) + 1);
+        return (int(std::ceil(edge)) + tileSize - 1) / tileSize;
     };
     result = {first(XMVectorGetX(minimum), width), first(-XMVectorGetY(maximum), height),
               last(XMVectorGetX(maximum), width), last(-XMVectorGetY(minimum), height)};
@@ -68,7 +70,7 @@ XMVECTOR spotDirection(const Entity& e) {
 } // namespace
 
 void LightGrid::prepare(const DeviceContext& ctx, const Scene& scene, const XMFLOAT4X4& vp,
-                        RenderStats& stats) {
+                        RenderStats& stats, const LensProjection& lens) {
     static_assert(sizeof(Source) == 64 && sizeof(Data) == 9232);
     usedFaces = 0;
     std::array<Candidate, 128> active{};
@@ -79,8 +81,29 @@ void LightGrid::prepare(const DeviceContext& ctx, const Scene& scene, const XMFL
         for (const Entity& e : scene.entities) {
             if (!e.enabled || e.light.kind == LightKind::Off || e.light.intensity <= 0)
                 continue;
-            Rectangle bounds;
-            if (!project(e, view, stats.width, stats.height, bounds)) {
+            const float r = e.light.range;
+            const XMMATRIX volume(view.r[0] * r, view.r[1] * r, view.r[2] * r,
+                                  XMVector4Transform(point(e.position), view));
+            Rectangle bounds{};
+            bool visible = false;
+            if (lens.samples.empty()) {
+                visible = project(volume, stats.width, stats.height, bounds);
+            } else {
+                // One conservative grid for all rays. A light can enter
+                // from a side of the aperture and miss the central view.
+                for (const auto& sample : lens.samples) {
+                    Rectangle tile;
+                    if (!project(lens.project(volume, sample), stats.width, stats.height, tile))
+                        continue;
+                    if (!visible)
+                        bounds = tile;
+                    else
+                        bounds = {std::min(bounds.left, tile.left), std::min(bounds.top, tile.top),
+                                  std::max(bounds.right, tile.right), std::max(bounds.bottom, tile.bottom)};
+                    visible = true;
+                }
+            }
+            if (!visible) {
                 ++stats.culledLights;
                 continue;
             }

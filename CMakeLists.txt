@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.12.0 LANGUAGES CXX)
+project(Meridian VERSION 0.13.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -11,7 +11,7 @@ set(engine_sources engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine
   engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
   engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
   engine/playback.cpp engine/input_map.cpp engine/button_devices.cpp
-  engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp)
+  engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp engine/lens.cpp)
 set(editor_sources editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp
   editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
   editor/project.cpp editor/actions.cpp editor/input.cpp editor/camera.cpp editor/taper.cpp)
@@ -70,7 +70,8 @@ if(BUILD_TESTING)
                shutter qa-shutter exposure qa-exposure qa-shutter-editor qa-pivots qa-rig-intervals
                box qa-box qa-taper-render qa-taper-editor
                rig-color qa-color-tracks qa-color-render qa-color-editor qa-color-import
-               curve-detail qa-curve-detail qa-detail-render qa-detail-editor)
+               curve-detail qa-curve-detail qa-detail-render qa-detail-editor
+               lens qa-lens qa-lens-camera qa-lens-render qa-lens-poses qa-lens-editor)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -122,8 +123,9 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-taper-editor PRIVATE editor_core)
   target_link_libraries(test-qa-color-editor PRIVATE editor_core)
   target_link_libraries(test-qa-detail-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-lens-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

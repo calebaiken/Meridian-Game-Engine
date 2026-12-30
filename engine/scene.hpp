@@ -111,6 +111,7 @@ struct Camera {
     Vec3 position{6, 4.5f, -9}, target{0, 0, 0};
     float fov = 48, span = 10;
     CameraView view = CameraView::Free;
+    float apertureMm = 0, focusMeters = 5; // Pupil diameter and axial focus. Zero diameter stays sharp.
 };
 struct Environment {
     Vec3 sun{-0.6f, 0.85f, -0.45f}, background{0.145f, 0.144f, 0.18f};

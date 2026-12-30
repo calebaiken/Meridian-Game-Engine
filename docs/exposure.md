@@ -2,7 +2,7 @@
 
 A moving subject occupies different parts of the frame while a camera shutter is open. Meridian renders the scene at a series of times, averages the light reaching each pixel, then applies the display transform. A black surface that turns white halfway through a shutter contributes half a unit of linear light. In the Clean style at unit exposure that becomes sRGB code 188. Averaging the two finished images would give code 128.
 
-Use the [shutter plan](shutter.md) to select the frame rate, angle and sample count. A 180° shutter at 24 fps covers 1/48 second. Start at four or eight samples and inspect the fastest silhouettes in the shot. Increasing samples reduces visible steps and increases rendering time. Shorten the angle for less motion blur. One sample or zero degrees gives the ordinary instantaneous frame. These settings affect the integration interval and the number of evaluations. The environment exposure setting still controls overall brightness.
+Use the [shutter plan](shutter.md) to select the frame rate, angle and sample count. A 180° shutter at 24 fps covers 1/48 second. Start at four or eight samples and inspect the fastest silhouettes in the shot. Increasing samples reduces visible steps and increases rendering time. Shorten the angle for less motion blur. One time sample or zero degrees freezes motion. An open [camera aperture](lens.md) still gives depth of field at that instant. These settings affect the integration interval and the number of evaluations. The environment exposure setting still controls overall brightness.
 
 ## Native API
 
@@ -23,21 +23,24 @@ auto frame = renderer.pixels();
 
 The lower-level `Exposure` holds up to 32 absolute double-precision times in seconds. `drawExposure` validates the complete active prefix before touching the working scene or the previous result. Count must be 1 through 32. Every active time must be finite and within the closed interval from zero through the scene duration. Repeated and unordered times are legal and receive equal weight. A manually supplied list can span a cut. The shutter plan clips samples to the current shot.
 
-Each sample updates camera and transform tracks, sprite cells, imported animation poses, culling, shadows and surface shading. The renderer does not advance physics or audio. It omits editor grids and selection marks. With one sample it uses the ordinary render path and retains picking. With multiple samples a pixel can contain several objects and `pick` returns zero. The first rendering warning stops the exposure. An interrupted render leaves no partial image in `view` or `pixels`. Correct the underlying asset or scene problem and submit another exposure.
+Each sample updates camera and transform tracks, sprite cells, imported animation poses, culling, shadows and surface shading. The renderer does not advance physics or audio. It omits editor grids and selection marks. With one effective view it uses the ordinary render path and retains picking. With multiple views a pixel can contain several objects and `pick` returns zero. The first rendering warning stops the exposure. An interrupted render leaves no partial image in `view` or `pixels`. Correct the underlying asset or scene problem and submit another exposure.
 
 ## GPU work and storage
 
-Each time sample uses the existing color, object ID and depth targets. The accumulation shader applies cinematic contact shading and cartoon outlines using that sample's own depth and IDs. It also resolves supersampling before writing into one additive RGBA32F surface. The sample weight is `1 / count`. The GPU performs bloom extraction, exposure, tone mapping and any retro palette conversion once on the mean. The host reads back one final RGBA8 image.
+Each view uses the existing color, object ID and depth targets. The accumulation shader applies cinematic contact shading and cartoon outlines using that sample's own depth and IDs. It also resolves supersampling before writing into one additive RGBA32F surface. Each time contributes `1 / count` divided equally between its views. For three times with 8, 1 and 1 views, the first eight views each receive 1/24 and the others each receive 1/3. The GPU performs bloom extraction, exposure, tone mapping and any retro palette conversion once on the mean. The host reads back one final RGBA8 image.
 
-The additive shader and blend state are created only for a multi-sample exposure. This mode requires a renderable, blendable and sampleable RGBA32F format. Unsupported devices receive an error and can still use one sample. A subsequent ordinary or single-sample draw releases the accumulation texture. Its size is independent of the number of samples.
+The additive shader and blend state are created only for an exposure with multiple views. This mode requires a renderable, blendable and sampleable RGBA32F format. On unsupported devices, use the sharp path with one instant and zero aperture. A subsequent ordinary or single-view draw releases the accumulation texture. Its size is independent of the number of samples.
 
 | Statistic | Meaning after a successful draw |
 | --- | --- |
 | `exposureSamples` | Number of evaluated instants, including one for ordinary draws |
-| `accumulationBytes` | Zero for one sample. Otherwise 16 times the smaller width times the smaller height of the internal and output images |
+| `lensSamples` | Largest number of effective pupil samples at one instant, or 1 for a sharp frame |
+| `exposureViews` | Number of actual color passes across all instants and pupil samples |
+| `exposurePoses`, `exposureAnimatedBytes` | Total evaluated poses and animated vertex uploads across the exposure |
+| `accumulationBytes` | Zero for one view. Otherwise 16 times the smaller width times the smaller height of the internal and output images |
 | `targetBytes` | Logical bytes of output, working targets, accumulator, shadow maps and bloom targets, counting each once |
 | `width`, `height` | Internal scene resolution. The requested output dimensions are preserved. |
-| Geometry and asset counters | Values for the last geometry pass. A multi-sample exposure executes that workload once per time sample. |
+| Geometry and asset counters | Values for the last instant. Its camera counts use the union of the sampled views. All pupil views at that time share camera draw packets, shadow maps and animated streams. |
 
 The renderer limits the combined internal scene color, IDs, optional depth and accumulation payload to 96 MiB. For internal area `P`, requested area `Q` and base cost `b` bytes per internal pixel, it budgets `bP + 16 min(P,Q)`. Actual accumulator dimensions use the minimum on each axis. For example, 1920 × 1080 output at 1.5× internal scale with depth and packed HDR uses 2,880 × 1,620 × 12 bytes plus 1,920 × 1,080 × 16 bytes, about 85.03 MiB. At higher resolutions the renderer can reduce internal scale to fit. Output, readback staging, assets, bloom, shadow maps, driver padding and transient allocations sit outside that 96 MiB limit.
 

@@ -1,5 +1,6 @@
 #pragma once
 #include "engine/d3d11/device.hpp"
+#include "engine/d3d11/lens_projection.hpp"
 #include "engine/renderer.hpp"
 #include <DirectXMath.h>
 #include <array>
@@ -11,7 +12,7 @@ class LightGrid {
   public:
     static constexpr unsigned maxFaces = 16;
     void prepare(const DeviceContext& context, const Scene& scene, const DirectX::XMFLOAT4X4& vp,
-                 RenderStats& stats);
+                 RenderStats& stats, const LensProjection& lens = {});
     void bind(const DeviceContext& context) const;
     unsigned faces() const { return usedFaces; }
     unsigned columns() const { return unsigned(constants.atlas.x); }

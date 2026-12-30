@@ -7,6 +7,8 @@ cbuffer Frame : register(b0) {
     float4 sunlight, fog;
     float4 post; // bloom intensity, scene threshold, multi-tap shutter weight, reserved
     float4 cameraAxis; // world forward, w=1 for fixed orthographic 3D and 2.5D
+    float4 pupil; // NDC shift XY, focus depth, reserved
+    float4 eyeOffset; // world-space displacement relative to the central eye
     uint dimension, style, selected, flags;
 };
 static const uint Flat=0, Space=2, Pixel32=1, Cartoon=3, Realistic=4, Cinematic=5;
@@ -65,6 +67,9 @@ Surface meshVS(Vertex v, Instance data) {
     float4 p=float4(v.position,1);
     o.wp=float3(dot(p,data.a),dot(p,data.b),dot(p,data.c));
     o.position=mul(float4(o.wp,1),vp);
+    // Parallel lens rays intersect on the focus plane. Keeping the offset
+    // out of the world-space translation preserves tiny pupils at distance.
+    o.position.xy+=pupil.xy*(o.position.w-pupil.z);
     float3 n=v.normal.xyz*data.invSq;
     float3 t=v.tangent.xyz;
     o.tangent=float4(dot(t,data.a.xyz),dot(t,data.b.xyz),dot(t,data.c.xyz),v.tangent.w);
@@ -227,7 +232,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     if(unlit || dimension==Flat) {
         outColor=filmic()?displayLinearToScene(base*eyeExposure.w)+emission:base+emission;
     } else {
-        float3 v=fixedView() ? -cameraAxis.xyz : normalize(eyeExposure.xyz-i.wp);
+        float3 v=fixedView() ? -cameraAxis.xyz : normalize((eyeExposure.xyz-i.wp)+eyeOffset.xyz);
         float3 n=normalize(i.normal);
         if(maps&2) {
             float3 normalSample=readMap(mapNormal,i,1).xyz*2-1;
@@ -262,7 +267,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
         outColor=color;
     }
     if(fog.w>0 && dimension!=Flat) {
-        float path=fixedView() ? axialDepth(i.position.z) : distance(eyeExposure.xyz,i.wp);
+        float path=fixedView() ? axialDepth(i.position.z) : length((eyeExposure.xyz-i.wp)+eyeOffset.xyz);
         outColor=lerp(fog.rgb,outColor,exp(-fog.w*path));
     }
     Shaded s;
@@ -284,11 +289,15 @@ float4 backdropPS(Fullscreen input):SV_Target {
     float3 bg=backgroundAmbient.rgb;
     bg=bg*(1.03+.16*ndc.y-.08*dot(ndc,ndc))+float3(.013,.01,.022)*(1-saturate(length(ndc)));
     if(!(flags&65))return float4(displayLinearToScene(fromDisplay(bg)),1);
-    float4 a=mul(float4(ndc,0,1),invVP);
+    float2 ray=ndc-pupil.xy;
+    float4 a=mul(float4(ray,0,1),invVP);
     float3 origin=a.xyz/a.w, dir=cameraAxis.xyz;
-    if(!fixedView()) {
-        float4 b=mul(float4(ndc,.9,1),invVP);
-        dir=normalize(b.xyz/b.w-origin);
+    if(!fixedView() && dimension!=Flat) {
+        // The first two VP columns are the scaled right/up axes. Construct
+        // the world ray without subtracting two large translated positions.
+        float2 slope=ray/(projection.xy*projection.xy);
+        dir=normalize(dir+mul((float3x3)vp,float3(slope,0)));
+        origin+=eyeOffset.xyz;
     }
     float3 background=flags&64u?min(skyBackground(dir),64000):displayLinearToScene(fromDisplay(bg));
     if(!(flags&1))return float4(background,1);
@@ -330,7 +339,7 @@ float depthAt(int2 p) {
 float3 viewPosition(int2 p) {
     float z=depthAt(p);
     float2 s=(p+.5)/resolution.xy*float2(2,-2)+float2(-1,1);
-    return fixedView() ? float3(s/projection.xy,z) : float3(s/projection.xy,1)*z;
+    return fixedView() ? float3(s/projection.xy,z) : float3((s-pupil.xy)/projection.xy,1)*z;
 }
 // Estimate small-scale contact shading from depth. Reject discontinuities
 // when estimating the tangent plane and attenuate occlusion in world units.

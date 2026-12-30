@@ -157,6 +157,50 @@ def fixture(source):
     return scene
 
 
+def focus_fixture(scene):
+    """Three strips subtending 10 by 62 pixels at 320 by 180. Only the green strip is in focus."""
+    entities = []
+    for i, (name, depth, x) in enumerate((("Near", .25, -86), ("Focal plane", .5, 0), ("Far", 1., 86))):
+        scale = depth / 90
+        entities.append({"id": i+1, "name": name, "shape": "plane", "position": [x*scale, 0, depth],
+                         "size": [10*scale, 62*scale, .001], "emission": 1,
+                         "color": [int(j == i) for j in range(3)]})
+    scene.write_text(json.dumps({
+        "version": 1, "name": "Focus check", "dimension": "3D", "style": "clean",
+        "camera": {"position": [0, 0, 0], "target": [0, 0, .5], "fov": 90,
+                   "apertureMm": 220, "focusMeters": .5},
+        "environment": {"background": [0, 0, 0], "ambient": 0, "intensity": 0, "shadows": False},
+        "entities": entities,
+    }), encoding="utf-8")
+
+
+def preview_strips(image, evidence):
+    # Locate green first. This avoids dependence on the titlebar and font metrics.
+    cx, cy = image.width // 2, image.height // 2
+    r, g, b = image.convert("RGB").crop((cx-200, cy-175, cx+200, cy+175)).split()
+    def dominant(channel, a, b, level):
+        return ImageChops.subtract(channel, ImageChops.lighter(a, b)).point(
+            lambda value: 255 if value >= level else 0)
+    green = dominant(g, r, b, 175).getbbox()
+    if not green:
+        return False
+    x, y, x2, y2 = green
+    evidence.update(green_bounds=green)
+    if not (8 <= x2-x <= 12 and 59 <= y2-y <= 65 and abs(x+x2-400) <= 8):
+        return False
+    mid = (y+y2)//2
+    def width(mask, offset):
+        center = (x+x2)//2 + offset
+        extent = mask.crop((center-32, mid-8, center+32, mid+8)).getbbox()
+        return extent[2]-extent[0] if extent else 0
+    near = width(dominant(r, g, b, 60), -86)
+    far = width(dominant(b, r, g, 60), 86)
+    evidence.update(strip_widths=[near, x2-x, far])
+    # Near and far circles of confusion have diameters 39.6 and 19.8 pixels.
+    # Finite pupil support and bilinear display filtering affect the last few pixels.
+    return 32 <= near <= 52 and 20 <= far <= 32 and near >= far+9
+
+
 def load_png(path):
     with Image.open(path) as image:
         require(image.format == "PNG" and image.size == SIZE, f"{path.name}: expected {SIZE} PNG")
@@ -611,6 +655,15 @@ class Acceptance:
                                      "residual_pixels": changed(center, panel(after))}
             self.key("alt+F4")
 
+    def focus_preview(self, scene):
+        focus_fixture(scene)
+        with self.window("focus", self.install / "Meridian", scene):
+            self.capture("focus-workspace", editor_ready)
+            self.key("ctrl+e")
+            self.capture("focus-preview", preview_strips)
+            self.key("Escape")
+            self.key("alt+F4")
+
     def playback(self, simulation, sequence, baseline, keyed):
         trace = self.scratch / "trace.json"
         trace.write_text('[{"tick":0,"action":"Translate","down":true}]', encoding="utf-8")
@@ -679,6 +732,7 @@ class Acceptance:
         # Still exercise portable playback after an editor failure. Either failure blocks release.
         try:
             self.editor(scene)
+            self.focus_preview(source / "Focus.meridian")
         except BudgetExpired:
             raise
         except Exception as error:

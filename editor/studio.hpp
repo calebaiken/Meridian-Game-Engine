@@ -113,7 +113,7 @@ class Studio {
          playing = false;
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
     bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
-    bool showActions = false, showProject = false;
+    bool showActions = false, showProject = false, lensExpanded = false;
     struct TaperDraft {
         uint32_t entity = 0;
         size_t index = 0;
@@ -138,15 +138,16 @@ class Studio {
         bool enabled = false;
         int samples = 8;
         float angle = 180;
-        Shutter settings() const noexcept { return {enabled ? samples : 1, angle}; }
+        int lensSamples = defaultLensSamples;
+        Shutter settings() const noexcept { return {enabled ? samples : 1, angle, lensSamples}; }
         int draws() const noexcept { return enabled && angle > 0 ? samples : 1; }
     } movieShutter, frameShutter;
     ShutterPlan moviePlan;
-    bool recordedFrame = false;
+    bool recordedFrame = false, movieUsesLens = false;
     struct ShotSampling {
         double time = 0;
-        int samples = 1, fps = 0;
-        float angle = 0;
+        int samples = 1, fps = 0, lensSamples = 1;
+        float angle = 0, apertureMm = 0, focusMeters = 0;
         bool recorded = false;
         bool operator==(const ShotSampling&) const = default;
     };
@@ -278,8 +279,8 @@ class Studio {
     bool startProject();
     void pollProject();
     void renderShotPreview(bool lighting);
-    void showShotPreview(ShotPreview&, int targetWidth, int targetHeight, float height,
-                         bool changing = false);
+    void showShotPreview(ShotPreview&, int targetWidth, int targetHeight, float height, bool changing = false,
+                         int lensSamples = 1);
     void palette();
     void snapOptions();
     void setIndividualOrigins(bool enabled);

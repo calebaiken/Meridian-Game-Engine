@@ -31,6 +31,19 @@ bool usesOrthographic(Dimension dim, const Camera& cam) noexcept {
     return dim == Dimension::Flat || activeView(dim, cam) != CameraView::Free;
 }
 
+bool usesAperture(Dimension dim, const Camera& cam) noexcept {
+    return cam.apertureMm > 0 && !usesOrthographic(dim, cam);
+}
+
+bool hasAperture(const Scene& scene) noexcept {
+    if (scene.keys.empty())
+        return usesAperture(scene.dimension, scene.camera);
+    for (const auto& key : scene.keys)
+        if (usesAperture(scene.dimension, key.camera))
+            return true;
+    return false;
+}
+
 Vec3 fixedForward(Dimension dim, CameraView view) noexcept {
     if (view == CameraView::TopDown)
         return {0, -1, 0};
@@ -52,6 +65,21 @@ Vec3 fixedUp(Dimension dim, CameraView view) noexcept {
     if (view == CameraView::TopDown)
         return {0, 0, 1};
     return {0, 1, 0};
+}
+
+Vec3 cameraUp(Dimension dim, const Camera& c) noexcept {
+    const auto view = activeView(dim, c);
+    // Free cameras always have a horizontal component, however steep the
+    // pitch. Changing axes near the pole would suddenly roll the image.
+    // An incompatible named view can retain an orbit with too little
+    // horizontal offset for Free. Keep its +Z reference in that case.
+    if (view == CameraView::Free && c.view != CameraView::Free) {
+        auto orbit = c;
+        orbit.view = CameraView::Free;
+        if (!validCameraDirection(orbit))
+            return {0, 0, 1};
+    }
+    return fixedUp(dim, view);
 }
 
 Camera effectiveCamera(Dimension dim, const Camera& camera) noexcept {
