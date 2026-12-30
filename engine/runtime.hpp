@@ -11,6 +11,9 @@ class ActionInput {
   public:
     void set(std::string_view action, bool down);
     void releaseAll();
+    // Cancellation discards edges silently. The current tick stays immutable.
+    void cancel(std::string_view action) noexcept;
+    void clear() noexcept;
     [[nodiscard]] bool held(std::string_view action) const;
     [[nodiscard]] bool pressed(std::string_view action) const;
     [[nodiscard]] bool released(std::string_view action) const;

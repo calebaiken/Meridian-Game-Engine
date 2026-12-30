@@ -5,7 +5,7 @@
 
 namespace meridian::player {
 struct Options {
-    std::string input, snapshot;
+    std::string input, snapshot, traceFile;
     std::optional<PlaybackMode> mode;
     std::optional<unsigned> ticks;
     std::optional<double> seconds;

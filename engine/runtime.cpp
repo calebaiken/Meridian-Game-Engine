@@ -1,4 +1,5 @@
 #include "engine/runtime.hpp"
+#include "engine/responses.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -29,6 +30,22 @@ void ActionInput::releaseAll() {
             state.down = false;
             state.release = true;
         }
+    }
+}
+
+void ActionInput::cancel(std::string_view name) noexcept {
+    if (auto it = actions_.find(name); it != actions_.end()) {
+        it->second.pending = {};
+        if (!ticking_)
+            it->second.current = {};
+    }
+}
+
+void ActionInput::clear() noexcept {
+    for (auto& [name, action] : actions_) {
+        action.pending = {};
+        if (!ticking_)
+            action.current = {};
     }
 }
 
@@ -132,6 +149,8 @@ void Runtime::runTick(Scene& scene, double dt) {
     try {
         if (beforeStep)
             beforeStep(scene, tick);
+        if (!scene.actions.empty())
+            applyResponses(scene, tick);
         previous_.swap(physics.contacts);
         swapped = true;
         {

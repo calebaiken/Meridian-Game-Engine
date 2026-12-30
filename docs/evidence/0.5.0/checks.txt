@@ -1,0 +1,79 @@
+Meridian 0.5.0 | Windows x64 Release | 2026-12-30 03:49 UTC
+Selected native test output. Launch paths and CTest prefixes omitted.
+
+editor
+390 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.
+
+qa-workbench
+WARP sky RGB at the viewport center  (197, 96, 197)  (213, 118, 213)  (152, 118, 230)  (35, 107, 42)
+1039 independent workbench checks passed.
+
+input-map
+176 fixed bytes. 512 full cycles across 1024 routes in 26.0316 ms, 0 ordinary new calls after warm-up
+9060 input map checks passed
+
+qa-input-map
+59 binding tokens independently isolated on press and release
+3200 ordered event pairs over 32 starting states matched before and after ticks
+48 recorded events matched all 39 ticks under manual, batched and split delivery
+Focus clear, callback snapshots, deferred edges and remap matched
+Five distinct UTF-8 names survived external edits to the source layout
+128 actions shared eight sources with one press and one final release each
+48 malformed layouts rejected by validation and configuration with live holds intact
+25643 independent input assertions passed
+
+qa-button-devices
+47 keyboard and 12 controller bindings isolated, repeats and reset checked
+44 side-order sequences and all eight paired controls held together matched
+Acquisition, per-button neutral, slot retention and 1000 ms retry matched
+Pending and consumed pad holds cancelled silently while keyboard and script survived
+32 replacement topologies probed other slots once and respected hotplug notices
+65536 face and D-pad transitions matched including 6050 complete handoffs
+Disconnected polling remained throttled at the uint64 clock boundary
+199032 independent device assertions passed
+
+responses
+240 response checks passed
+
+qa-responses
+8 Hz hold, final X velocity 10 m/s and X position 6.5 m
+32 Hz hold, final X velocity 10 m/s and X position 6.125 m
+128 Hz hold, final X velocity 10 m/s and X position 6.03125 m
+Post-field X velocity 4.16833 m/s
+Warmed allocations, 256 Runtime ticks 0, 512 direct calls 0
+236 response QA checks and 0 failures
+
+input-trace
+74 input trace checks passed
+
+qa-input-trace
+Replay rows 8, final XY 7 3.125 m
+Ordered same-tick histories 1022
+Scrambled exact lookups with adjacent misses 16384/16384
+Warmed ordinary allocations in 1024 changes 0
+2746 input trace QA checks and 0 failures
+
+actions
+SHA256 player 839F61DFBCAF1D784D9FBE8CAE50C9F496DE711A0F8457A0579DA9A42AD74AAF
+SHA256 editor 90A4190CDB4DA6EE285D45D11E0F258DB734A23DB0204EB546B0D878372DA27D
+tap within 1e-6 m of (0.5,1.75), velocity (6,2) exact, frame matched CLI
+hold within 1e-6 m of (1,2), velocity (8,3) exact, frame matched CLI
+260 replay checks passed across 50 launches
+
+qa-player-window
+Hidden WARP player passed unbound simulation, sequence and bound keyboard checks
+
+bench (separate run, 2026-12-30 03:46 UTC)
+1 bodies, 0 responses each, idle, median 4.315 ns per call
+1 bodies, 1 responses each, idle, median 47.05 ns per call
+1 bodies, 1 responses each, held, median 112.799 ns per call
+8192 bodies, 0 responses each, idle, median 3.615 ns per call
+8192 bodies, 1 responses each, idle, median 42.05 ns per call
+8192 bodies, 1 responses each, held, median 894100 ns per call
+2048 bodies, 32 responses each, held, median 2.0997e+06 ns per call
+247 response checks passed
+
+trace-bench (separate run, 2026-12-30 03:46 UTC)
+16384 events over 1 ticks, median 0.4803 ms per pass, 480300 ns per tick
+16384 events over 65536 ticks, median 3.4944 ms per pass, 53.3203 ns per tick
+74 input trace checks passed

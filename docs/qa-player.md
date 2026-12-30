@@ -44,13 +44,21 @@ The audio recovery checks require an isolated stall to leave audio enabled. A se
 
 **Corrected result.** The timer now accumulates elapsed time with [compensated addition](../engine/tick_clock.hpp) and accepts the adjacent double below one second. The 2026-12-30 rerun recorded in `transport.log` passed all 3,127 transport checks in 0.45 s. Recovery occurred on the expected frame at every integer rate from 1 through 1,000 Hz, including the original 24 Hz case.
 
-## Hidden window
+## Hidden window in 0.4
 
 The [window test](../tests/qa-player-window.cpp) drives the [native player loop](../player/window.cpp) with `SW_HIDE`, WARP and an empty scene without audio. A timer on the test thread sends synthetic messages only to that thread's own player window. It checks the window stays hidden and compares the caption with the actual playback state.
 
 At 8 Hz, one right-arrow press while paused must advance 125 ms. Repeated or unfocused key messages must have no effect. Synthetic focus loss must clear pending actions and pause the clock. A normal resize must grow the hidden client area without resuming. In sequence mode, five-second seeks must reach the end of a 12.5-second timeline and Space must replay from zero. The simulation closes through the normal close message and the sequence through Escape. Both calls must return successfully and destroy their windows.
 
 Both simulation and sequence passed in the same `transport.log` run. The hidden WARP test took 1.61 s, with a ten-second timer deadline per mode. It exercised the host message loop and caption without switching real focus, sending system input or testing visible scanout.
+
+## Bound keyboard controls in 0.5
+
+The third hidden-window trial assigns Space, Right, M and R to four different scene actions. The original simulation and sequence trials still run with no bindings. The new trial checks the caption and behavior of F6 for pause and resume, F7 for a single paused tick, F8 for mute and F9 for restart. A zero-gain track makes the mute control available without opening a decoder or audio device.
+
+While running, each key must reach its assigned action without operating the player. Pausing or losing focus must clear those holds silently. A fresh press while paused must appear in the next F7 tick. The test reads the simulation's input inside that tick, then checks that key repeat preserves the hold, key-up delivers a single release and the following tick sees no edges. Restart must clear the clock and pending input, resume playback and preserve mute.
+
+This trial sends synthetic key messages only to its own hidden window. It uses no physical input or controller bindings. The 0.4 results above cover the original two trials. All three passed on 30 December 2026 with the 0.5 Windows build. Separate [controller checks](qa-button-devices.md) used an injected reader.
 
 ## Refusals and scope
 

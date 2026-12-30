@@ -1,5 +1,6 @@
 #include "player/window.hpp"
 #include "player/transport.hpp"
+#include "engine/button_devices.hpp"
 #include "engine/d3d11/device.hpp"
 #include "engine/d3d11/render_device.hpp"
 #include "engine/media.hpp"
@@ -95,6 +96,7 @@ class Audio {
 struct Window {
     Playback& playback;
     Transport controls;
+    ButtonDevices devices;
     Audio audio;
     AudioRecovery recovery;
     HWND handle = nullptr;
@@ -104,7 +106,10 @@ struct Window {
     std::exception_ptr failure;
     std::wstring caption;
 
-    Window(Playback& p, PlaybackMode mode, bool mute) : playback(p), controls(p, mode, mute) {}
+    Window(Playback& p, PlaybackMode mode, bool mute) : playback(p), controls(p, mode, mute) {
+        if (!controls.sequence())
+            devices.configure(p.runtime().input, p.scene().actions);
+    }
     ~Window() {
         if (handle)
             DestroyWindow(handle);
@@ -114,20 +119,27 @@ struct Window {
         std::wstring text = sequence ? L"Sequence" : L"Simulation";
         if (playback.ended())
             text += L" finished  |  Space replay";
-        else if (playback.paused())
-            text += L" paused  |  Space resume";
-        else
-            text += L"  |  Space pause";
+        else {
+            text += playback.paused() ? L" paused  |  " : L"  |  ";
+            text += devices.bound("Space") ? L"F6" : L"Space";
+            text += playback.paused() ? L" resume" : L" pause";
+        }
         if (sequence)
             text += L"    ← → 5 s";
         else if (playback.paused())
-            text += L"    → one tick";
-        if (!playback.scene().audio.empty())
-            text += audio.failed()         ? L"    Audio unavailable"
-                    : controls.muted()     ? L"    M unmute"
-                    : recovery.suspended() ? L"    Audio waiting for simulation"
-                                           : L"    M mute";
-        text += L"    R restart    F11 full screen    Esc close    |    ";
+            text += devices.bound("Right") ? L"    F7 one tick" : L"    → one tick";
+        if (!playback.scene().audio.empty()) {
+            if (audio.failed())
+                text += L"    Audio unavailable";
+            else if (!controls.muted() && recovery.suspended())
+                text += L"    Audio waiting for simulation";
+            else {
+                text += devices.bound("M") ? L"    F8" : L"    M";
+                text += controls.muted() ? L" unmute" : L" mute";
+            }
+        }
+        text += devices.bound("R") ? L"    F9 restart" : L"    R restart";
+        text += L"    F11 full screen    Esc close    |    ";
         auto name = wide(playback.scene().name);
         for (auto& ch : name)
             if (ch < L' ')
@@ -166,19 +178,26 @@ struct Window {
                 closing = true;
         } else if (value == VK_F11)
             toggleFull();
-        else if (value == VK_SPACE)
+        else if (value == VK_SPACE || value == VK_F6) {
             controls.apply(Command::Toggle);
-        else if (value == 'R')
+            if (playback.paused())
+                devices.reset(playback.runtime().input);
+        } else if (value == 'R' || value == VK_F9) {
             controls.apply(Command::Restart);
-        else if (value == 'M')
+            devices.reset(playback.runtime().input);
+        } else if (value == 'M' || value == VK_F8)
             controls.apply(Command::Mute);
         else if (value == VK_LEFT)
             controls.apply(Command::Back);
-        else if (value == VK_RIGHT)
+        else if (value == VK_RIGHT || (value == VK_F7 && !controls.sequence() && playback.paused())) {
+            if (!controls.sequence() && playback.paused() && devices.usesPad())
+                devices.poll(playback.runtime().input, GetTickCount64());
             controls.apply(Command::Forward);
+        }
     }
     void suspend() {
         focused = false;
+        devices.reset(playback.runtime().input);
         controls.loseFocus();
         audio.stop();
     }
@@ -216,6 +235,7 @@ struct Window {
         case WM_ENTERMENULOOP:
             // Native move and menu loops can hold the UI thread for seconds.
             audio.stop();
+            devices.reset(playback.runtime().input);
             reset = true;
             break;
         case WM_KILLFOCUS:
@@ -224,10 +244,25 @@ struct Window {
         case WM_SETFOCUS:
             focused = true;
             return 0;
+        case WM_DEVICECHANGE:
+            devices.devicesChanged();
+            break;
+        case WM_SYSKEYDOWN:
+        case WM_SYSKEYUP:
         case WM_KEYDOWN:
-            if (focused && !minimized && !(l & (1L << 30)))
-                key(w);
-            return 0;
+        case WM_KEYUP: {
+            const bool down = m == WM_KEYDOWN || m == WM_SYSKEYDOWN;
+            if (focused && !minimized) {
+                if (!controls.sequence() &&
+                    devices.key(playback.runtime().input, unsigned(w), uint32_t(l), down))
+                    return 0;
+                if (m == WM_KEYDOWN && !(l & (1L << 30)))
+                    key(w);
+            }
+            if (m == WM_KEYDOWN || m == WM_KEYUP)
+                return 0;
+            break; // Let Windows handle system combinations such as Alt+F4.
+        }
         }
         return DefWindowProcW(handle, m, w, l);
     }
@@ -316,6 +351,8 @@ struct Window {
                 reset = true;
             }
             const auto now = Clock::now();
+            if (focused && devices.usesPad())
+                devices.poll(playback.runtime().input, GetTickCount64());
             if (!reset && controls.running()) {
                 const auto elapsed = std::chrono::duration<double>(now - last).count();
                 if (controls.advance(elapsed))

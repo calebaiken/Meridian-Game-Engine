@@ -11,6 +11,8 @@ void Studio::palette() {
         SaveAs,
         Import,
         Reload,
+        Actions,
+        Responses,
         NewSpriteClip,
         EditSpriteClip,
         UnusedSpriteClips,
@@ -68,6 +70,8 @@ void Studio::palette() {
         {"Save as…", "Ctrl Shift S", Op::SaveAs},
         {"Import model, image or audio…", "Ctrl I", Op::Import},
         {"Reload linked visuals", "", Op::Reload},
+        {"Input actions…", "", Op::Actions},
+        {"Show input responses", "", Op::Responses, workspace != 2 && selection && chosen.size() == 1},
         {"New sprite clip…", "", Op::NewSpriteClip, sheet},
         {"Edit sprite sheet…", "", Op::EditSpriteClip, sheet && sprite->spriteClip != 0},
         {"Unused sprite clips…", "", Op::UnusedSpriteClips, workspace == 0 && !scene.spriteClips.empty()},
@@ -197,6 +201,13 @@ void Studio::palette() {
         break;
     case Op::Import:
         import(choose(false, assetFilter));
+        break;
+    case Op::Actions:
+        beginActionEdit();
+        break;
+    case Op::Responses:
+        wideView = false;
+        responsePanel.reveal = true;
         break;
     case Op::NewSpriteClip:
     case Op::EditSpriteClip:
@@ -395,6 +406,7 @@ void Studio::modals() {
     launch("Export movie", showExport);
     launch("Export frame", showStill);
     launch("Portable project", showProject);
+    launch("Input actions", showActions);
     launch("2.5D lighting preview", showLighting);
     launch("Commands", showCommands);
     launch("Sprite sheet", showSprite);
@@ -402,6 +414,7 @@ void Studio::modals() {
     spriteDialog();
     unusedClipDialog();
     projectDialog();
+    actionDialog();
     if (modal("Commands")) {
         if (esc)
             close();
@@ -529,8 +542,15 @@ void Studio::modals() {
         note("Drag a numeric field or Ctrl + click to type. Vector fields follow X, Y, Z order. Scene units "
              "are meters.");
         section("Simulation and cinematics");
-        note("F5 runs physics on a copy. Space pauses or resumes. In Cinematic, select the camera or an "
-             "object, set a pose and press K to store it. Shift + K creates a cut. Space previews.");
+        note("F5 starts or stops simulation on a copy. F6 pauses or resumes. F7 advances one paused tick.");
+        if (simulationBound("Space"))
+            note("Space controls a scene action during simulation. Use F6 to pause.");
+        else
+            note("Space also pauses or resumes when unassigned.");
+        note("File > Input actions assigns buttons. Select a dynamic body and add an input response. "
+             "While editing, the same keys keep their editor shortcuts.");
+        note("In Cinematic, select the camera or an object, set a pose and press K to store it. "
+             "Shift + K creates a cut. Space previews the sequence without action responses.");
         if (button("Done", -1, 1) || esc)
             close();
         I::EndPopup();

@@ -54,6 +54,12 @@ Right-drag to orbit in perspective. Middle-drag to pan. Either drag pans in 2D. 
 
 Each coordinate of the camera and its target stays within ±1,000,000 scene units during navigation. At an outer face, panning can still move along the face and zooming may shift the point under the cursor. Framing an object on the boundary may change the viewing direction to keep the object centered.
 
+## Input actions
+
+Open **File > Input actions…** to name an action, assign keyboard or gamepad buttons and check which objects use it. Apply makes one undo step. A locked object also protects the actions referenced by its responses.
+
+Select a dynamic object in Scene or Physics, press **Ctrl + P** and choose **Show input responses**. Add a response and enter acceleration in m/s² while held or a velocity change in m/s on press or release. **F5** runs a disposable copy, **F6** pauses or resumes and **F7** advances one paused tick. Space also toggles pause when unassigned. The [input actions guide](actions.md) covers multiple buttons, shared actions, units and examples.
+
 ## Local force fields
 
 Choose **Physics > + Field** or **Hierarchy > + > Force field**. The editor adds an inverse-square field at the camera target with a 2.5 m radius. Choose a **Type** in the inspector or use **Ctrl + P** and search for a field type to create one directly.
@@ -166,7 +172,7 @@ Open **Export > Portable project…**, **File > Portable project…** or search 
 
    | Mode | What plays |
    | --- | --- |
-   | **Simulation** (default) | Runs physics and force fields with scene audio. Camera keys and object transform tracks stay off. |
+   | **Simulation** (default) | Runs physics, force fields and input responses with scene audio. Camera keys and object transform tracks stay off. |
    | **Sequence** | Plays the recorded camera and object tracks with the audio mix for the displayed duration. Physics stays off. |
 
 3. Select **Create folder**. The editor checks and copies the linked files in the background. Let it finish before closing Meridian. Existing folders and files cannot be replaced. If a name is taken, edit it and retry. If an asset is missing, restore the linked file and retry, or cancel and repair the link in the editor. Hidden objects and unused materials can still reference files that need to travel with the project.
@@ -214,6 +220,7 @@ Review the PNGs at their saved sizes. Use the [independent editor suite](qa-work
 | Main layout | In `blank.png` and `small.png`, the header, search, simulation, save and export controls have separate hit areas. Check for a readable footer and room to scroll the inspector. |
 | Selection | In `group.png`, the primary and secondary outlines match the marked hierarchy rows. Lock and visibility controls stay inside the row. Verify drag, cancel, undo and direct numeric entry for each visible axis. |
 | Keyboard | In `commands.png`, check search and shortcut text. Use Ctrl + P, type a command, move with the arrow keys, press Enter, then undo. Ctrl + F with an exact ID and Enter must select the matching row. |
+| Input actions | In `actions.png` and `actions-compact.png`, check shared keys, linked objects and locks. In `bindings.png`, look for the filtered gamepad choices. Compare `responses.png` and `responses-compact.png` for the selected action, trigger, vector and units. Verify that keyboard reassignment skips an occupied pair and Undo restores the previous action and signed values. |
 | Lighting | Compare `lights.png` and `lighting-compact.png`. After scrolling a mesh inspector, select a spot and check that intensity, cone and orientation remain in reach. Compare `lighting-preview.png` and `lighting-budget.png` for four visible lights, 13 local shadow faces and one skipped request. Verify that Esc and Back to 2D preserve the camera and redo. |
 | Bloom and sky | Check strength and threshold in `bloom.png`. Undo both and verify that 2D and pixel styles retain saved values. In `environment.png`, verify the Unicode filename, gain, degree units and visibility checkbox. Check the failed replacement, same-file reload and undo cases in the editor test. |
 | Force fields | In `fields.png`, check the layer grid, field radius and feather guides. In `fields-compact.png`, verify the direction and center controls at 904 × 572. Confirm that picking, copying and removing a field leave an object with the same ID untouched. |
@@ -272,6 +279,11 @@ The editor test separately checked a 10 × 8 base image with an overriding 256 �
 
 For 0.3.0, the final capture run passed 381 checks. All 23 PNGs matched the preceding 23-image review byte for byte. I rechecked the sheet and inspector at 904 × 572. The controls, frame holds and footer remained visible. Material overrides were verified through the editor's input, texture and scene-state checks. The screenshot fixture uses a sprite's original image.
 
+| 0.3.0 Release test | SHA-256 |
+| --- | --- |
+| `test-editor.exe` | `199DCBD9380D1B19EE1ED372EFB0445FFA613FD397AA8E8529DE0FB3F0E980EB` |
+| `test-qa-workbench.exe` | `C35D6E2FDFA38F5F2857BD26A3C8CE02F781EC85F2F36000F9E7EDCDCBE2CDA5` |
+
 ### Portable project review, 30 December 2026
 
 The initial integrated editor run passed 353 checks, including keyboard mode selection, a Unicode folder collision and retry, exporting unsaved edits without modifying the source file, and sampling a camera one representable instant before a cut. The independent run passed 973 checks. It restored a missing linked file, retried in the same dialog and reproduced the selected sequence frame with the original images offline. The separate audio transport test failed its 24 Hz recovery check in that run. Editor results alone do not verify native player audio.
@@ -280,7 +292,15 @@ The subsequent transport and hidden player window checks passed. See the [player
 
 The updated editor run passed 442 checks in capture mode, including 28 software-rendered frames. I inspected all five project screens. Both modes mention audio, the keyboard-selected folder name preserves Unicode, and the 904 × 572 report keeps the missing-folder error clear of the size readout and footer. The compact mode picker also fits at 150% display density. The automated test exercises an unavailable destination without launching Explorer. Native folder selection and successful Explorer launch remain manual checks.
 
-| 0.3.0 Release test | SHA-256 |
-| --- | --- |
-| `test-editor.exe` | `199DCBD9380D1B19EE1ED372EFB0445FFA613FD397AA8E8529DE0FB3F0E980EB` |
-| `test-qa-workbench.exe` | `C35D6E2FDFA38F5F2857BD26A3C8CE02F781EC85F2F36000F9E7EDCDCBE2CDA5` |
+### Input action review, 30 December 2026
+
+The editor passed 390 ordinary checks and 489 with capture, including three Direct3D readback checks per image. I reviewed the five new images at their native sizes. At 904 × 572 the action dialog leaves 27 pixels above and below. The inactive locked user appears first. Both planar axes and the acceleration units fit in the inspector.
+
+Keyboard reassignment skipped an occupied action and trigger pair. Undo restored the previous action, trigger and signed values. Editing X in 2D left the stored Z value of −2.125 unchanged. The editor also rejected adding and duplicating responses past the scene limit without changing the document.
+
+The [independent editor suite](qa-workbench.md) passed 1,039 checks. It measured 1 m/s and 0.0875 m of travel after 20 ticks of +6 m/s² at 120 Hz and checked the final release across overlapping controls. These runs used software Direct3D and injected input. Physical gamepad handling and command-line replay require separate checks.
+
+| 0.5.0 Release test | Build time UTC | SHA-256 |
+| --- | --- | --- |
+| `test-editor.exe` | 03:40:47 | `463FDE8BF0CF61347212EEEAC1A008BEC00C1E27FBF5BE88DE794B1040E8E38D` |
+| `test-qa-workbench.exe` | 03:40:56 | `695855AEFAF80C9EA0294479B4B7480C12114CD95EB3C5C9F2454CD4D67FE8B4` |

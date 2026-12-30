@@ -2,6 +2,7 @@
 #include "engine/files.hpp"
 #include "engine/assets.hpp"
 #include "engine/fields.hpp"
+#include "engine/responses.hpp"
 #include "rig-fixtures.hpp"
 #include <algorithm>
 #include <chrono>
@@ -1432,6 +1433,222 @@ struct StudioChecks {
         fs::remove(project);
         s.loaded(Scene{}, {});
     }
+    void inputChecks() {
+        auto& io = ImGui::GetIO();
+        const auto flags = io.ConfigFlags;
+        io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+        io.DisplaySize = {1422, 853};
+        Scene source;
+        source.dimension = Dimension::Flat;
+        source.camera = defaultCamera(source.dimension);
+        source.style = Style::Clean;
+        auto& probe = source.entities.emplace_back();
+        probe.id = 17;
+        probe.name = "Motion probe";
+        probe.body = Body::Dynamic;
+        s.loaded(source, {});
+        frame();
+        frame();
+        chord(ImGuiKey_P);
+        frame();
+        io.AddInputCharactersUTF8("input actions");
+        frame();
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        frame();
+        auto& d = s.actionEdit;
+        require(d.active && d.rows.empty() && !s.dirty,
+                "Commands opens the action list without a scene edit");
+        auto add = [&](const char* name) {
+            const auto count = d.rows.size();
+            click(446, 250);
+            require(d.rows.size() == count + 1, "Add an input action to the draft");
+            chord(ImGuiKey_A);
+            io.AddInputCharactersUTF8(name);
+            frame();
+            key(ImGuiKey_Enter);
+            require(d.rows.back().name == name && !s.playing && !s.simulating, "Type an action name");
+        };
+        auto bind = [&](const char* query, const char* token, bool pad = false) {
+            const auto count = d.rows.back().bindings.size();
+            click(1009, 293);
+            frame();
+            if (pad)
+                click(811, 260);
+            io.AddInputCharactersUTF8(query);
+            frame();
+            frame();
+            if (pad)
+                capture(L"bindings.png");
+            key(ImGuiKey_Enter);
+            frame();
+            require(d.rows.back().bindings.size() == count + 1 && d.rows.back().bindings.back() == token,
+                    "Choose one digital binding from the filtered catalog");
+        };
+        add("Slide right");
+        bind("right", "Right");
+        bind("right", "PadRight", true);
+        bind("space", "Space");
+        click(1009, 293);
+        frame();
+        io.AddInputCharactersUTF8("right");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        require(d.active && d.rows.front().bindings.size() == 3,
+                "Already-used bindings are not offered twice");
+        key(ImGuiKey_Escape);
+        frame();
+        require(d.active && !s.dirty, "Escape in a picker preserves the outer action draft");
+        add("Alternate Ω");
+        bind("right", "Right");
+        add("Script Only");
+        const auto rows = d.rows;
+        d.rows.back().name = d.rows.front().name;
+        require(!s.applyActionEdit() && !d.error.empty() && s.scene.actions.empty() && s.history.empty(),
+                "A duplicate name keeps the draft editable");
+        d.rows.back().name.assign(65, 'a');
+        require(!s.applyActionEdit() && !d.error.empty() && !s.dirty, "Enforce the action name byte budget");
+        d.rows = rows;
+        d.rows.back().bindings = {"Space", "Space"};
+        require(!s.applyActionEdit() && !d.error.empty() && !s.dirty, "Reject a repeated button");
+        d.rows = rows;
+        click(995, 658);
+        require(!d.active && s.scene.actions == rows && s.history.size() == 1 && s.dirty,
+                "The entire input draft becomes one undo step");
+        s.undo(false);
+        require(s.scene.actions.empty() && !s.dirty, "Undo restores an empty action set");
+        s.undo(true);
+        require(s.scene.actions == rows && s.dirty, "Redo restores stable action IDs and bindings");
+        const auto slide = rows[0].id, alternate = rows[1].id, free = rows[2].id;
+        source.actions = rows;
+        probe.responses = {{slide, ResponseKind::Accelerate, {4, 0, -2.125f}},
+                           {alternate, ResponseKind::Accelerate, {0, 1, 0}}};
+        s.loaded(source, {});
+        s.select(17);
+        s.beginActionEdit(slide);
+        frame();
+        frame();
+        frame();
+        capture(L"actions.png");
+        click(446, 585);
+        require(d.active && d.rows == rows, "A linked action cannot be deleted");
+        d.rows.erase(d.rows.begin());
+        require(!s.applyActionEdit() && !d.error.empty() && !s.dirty,
+                "Apply independently guards retained object references");
+        click(390, 658);
+        require(!d.active && !s.dirty && s.scene.actions == rows, "Cancel drops the entire draft");
+
+        Scene locked = source;
+        auto& sleeper = locked.entities.emplace_back();
+        sleeper.id = 18;
+        sleeper.name = "Locked reference";
+        sleeper.body = Body::Static;
+        sleeper.locked = true;
+        sleeper.enabled = false;
+        sleeper.responses = {{slide, ResponseKind::OnRelease, {0, 0, 0}}};
+        s.loaded(locked, {});
+        s.beginActionEdit(slide);
+        io.DisplaySize = {904, 572};
+        frame();
+        frame();
+        frame();
+        capture(L"actions-compact.png");
+        require(d.users.at(slide).size() == 2, "Inactive locked responses count as users");
+        d.rows[0].bindings.clear();
+        require(!s.applyActionEdit() && d.error.find("Locked reference") != std::string::npos &&
+                    s.scene.actions == rows && !s.dirty,
+                "An inactive lock protects a shared action even on explicit Apply");
+        key(ImGuiKey_Escape);
+        frame();
+        require(!d.active && !s.addResponse(s.scene.entities[1]), "A locked body cannot acquire a response");
+
+        auto bottom = [&](ImVec2 size) {
+            io.DisplaySize = size;
+            frame();
+            frame();
+            io.AddMousePosEvent(size.x - 135, 330);
+            frame();
+            io.AddMouseWheelEvent(0, -60);
+            frame();
+            frame();
+            io.AddMousePosEvent(400, 310);
+            frame();
+        };
+        s.loaded(source, {});
+        s.switchWorkspace(1);
+        s.select(17);
+        bottom({1422, 853});
+        capture(L"responses.png");
+        bottom({904, 572});
+        capture(L"responses-compact.png");
+        bottom({1422, 853});
+        modifier(ImGuiMod_Ctrl, true);
+        click(1200, 709);
+        modifier(ImGuiMod_Ctrl, false);
+        io.AddInputCharactersUTF8("-6.25");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        auto first = [&]() { return s.scene.entities.front().responses.front(); };
+        require(first().vector == Vec3{-6.25f, 0, -2.125f} && s.history.size() == 1,
+                "Planar response edits retain the signed Z component");
+        click(1300, 585);
+        frame();
+        key(ImGuiKey_DownArrow);
+        key(ImGuiKey_Enter);
+        frame();
+        require(first().action == free && first().kind == ResponseKind::Accelerate &&
+                    first().vector == Vec3{-6.25f, 0, -2.125f} && s.history.size() == 2,
+                "Keyboard reassignment skips an occupied trigger and keeps units");
+        s.undo(false);
+        require(first().action == slide && first().kind == ResponseKind::Accelerate &&
+                    first().vector == Vec3{-6.25f, 0, -2.125f},
+                "Undo restores the prior trigger and vector");
+        s.undo(false);
+        s.responsePanel.preferred = slide;
+        require(s.addResponse(s.scene.entities[0]) &&
+                    s.scene.entities[0].responses.back().kind == ResponseKind::OnPress &&
+                    s.scene.entities[0].responses.back().vector == Vec3{},
+                "New responses use a free trigger and zero change");
+        s.undo(false);
+        require(s.addResponse(s.scene.entities[0]) && s.addResponse(s.scene.entities[0]) &&
+                    s.scene.entities[0].responses.back().kind == ResponseKind::OnRelease,
+                "The same action can respond separately on press and release");
+        validate(s.scene);
+
+        Scene limits;
+        Entity full;
+        full.body = Body::Dynamic;
+        for (uint32_t i = 1; i <= 11; ++i) {
+            limits.actions.push_back({i, "Control " + std::to_string(i), {}});
+            for (auto kind : {ResponseKind::Accelerate, ResponseKind::OnPress, ResponseKind::OnRelease})
+                if (full.responses.size() < maxEntityResponses)
+                    full.responses.push_back({i, kind, {}});
+        }
+        limits.entities.reserve(maxSceneResponses / maxEntityResponses + 1);
+        for (uint32_t id = 1; id <= maxSceneResponses / maxEntityResponses; ++id) {
+            full.id = id;
+            limits.entities.push_back(full);
+        }
+        full.responses.clear();
+        ++full.id;
+        limits.entities.push_back(full);
+        validate(limits);
+        s.loaded(std::move(limits), {});
+        s.select(1);
+        require(!s.addResponse(s.scene.entities.front()) && !s.addResponse(s.scene.entities.back()) &&
+                    !s.dirty && s.history.empty(),
+                "Per-object and scene response budgets include every record");
+        s.duplicate();
+        require(!s.error.empty() && !s.dirty && s.history.empty(),
+                "Bulk duplicate respects the response budget");
+        s.error.clear();
+        s.loaded({}, {});
+        io.ConfigFlags = flags;
+    }
+
     void projectChecks() {
         for (const auto* candidate : {"", ".", "..", " ", "sub/file", "..\\outside", "C:relative",
                                       "clip:track", "AUX.mp4", "com1 .txt", "lpt²", "CONIN$", "NUL", "name.",
@@ -1900,6 +2117,7 @@ struct StudioChecks {
         animatedPreviewChecks();
         spriteChecks();
         projectChecks();
+        inputChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

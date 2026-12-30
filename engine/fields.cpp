@@ -157,6 +157,12 @@ struct Batch {
             throw std::invalid_argument("Field target has a non-finite position or velocity");
     }
 
+    void checkTargets(const Scene& scene) const {
+        if (count)
+            for (const auto& e : scene.entities)
+                checkTarget(e);
+    }
+
     FieldSample sample(const Entity& target) const {
         FieldSample result;
         const V position = xyz(target.position, dim), velocity = xyz(target.velocity, dim);
@@ -228,6 +234,11 @@ void validateFields(std::span<const ForceField> fields, Dimension dimension) {
     checkedOrder(order, fields, axes(dimension));
 }
 
+void preflightFields(const Scene& scene, double time, double dt) {
+    checkTick(time, dt);
+    Batch(scene.fields, axes(scene.dimension), time, dt).checkTargets(scene);
+}
+
 FieldSample sampleFields(std::span<const ForceField> fields, Dimension dimension, const Entity& target,
                          double time, double dt) {
     checkTick(time, dt);
@@ -248,8 +259,7 @@ FieldStats applyFields(Scene& scene, double time, double dt) {
     if (!batch.count)
         return {};
     // Fail before changing any velocities if the host supplied bad data.
-    for (const auto& e : scene.entities)
-        batch.checkTarget(e);
+    batch.checkTargets(scene);
     FieldStats stats;
     for (auto& e : scene.entities) {
         if (!batch.eligible(e))

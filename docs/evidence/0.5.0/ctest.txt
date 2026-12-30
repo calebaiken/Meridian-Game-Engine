@@ -1,0 +1,54 @@
+Meridian 0.5.0 | Windows x64 Release | 2026-12-30 03:49 UTC
+ctest --test-dir build -C Release --output-on-failure -V
+Summary lines only. No skips.
+
+ 1/47 Test  #1: scene ............................   Passed    2.60 sec
+ 2/47 Test  #2: physics ..........................   Passed    0.38 sec
+ 3/47 Test  #3: fields ...........................   Passed    0.08 sec
+ 4/47 Test  #4: qa-fields ........................   Passed    0.10 sec
+ 5/47 Test  #5: sprites ..........................   Passed    0.18 sec
+ 6/47 Test  #6: qa-sprites .......................   Passed    2.61 sec
+ 7/47 Test  #7: runtime ..........................   Passed    0.09 sec
+ 8/47 Test  #8: media ............................   Passed    0.44 sec
+ 9/47 Test  #9: render ...........................   Passed    0.81 sec
+10/47 Test #10: materials ........................   Passed    0.91 sec
+11/47 Test #11: rig ..............................   Passed    0.96 sec
+12/47 Test #12: rig-render .......................   Passed    0.75 sec
+13/47 Test #13: cinematic ........................   Passed    1.20 sec
+14/47 Test #14: editor ...........................   Passed    5.14 sec
+15/47 Test #15: layers ...........................   Passed    0.46 sec
+16/47 Test #16: qa-workbench .....................   Passed    6.65 sec
+17/47 Test #17: qa-dynamics ......................   Passed    0.08 sec
+18/47 Test #18: qa-sensors .......................   Passed    0.25 sec
+19/47 Test #19: qa-rigging .......................   Passed    1.25 sec
+20/47 Test #20: lighting .........................   Passed    0.38 sec
+21/47 Test #21: radiance .........................   Passed    0.45 sec
+22/47 Test #22: qa-radiance ......................   Passed    0.33 sec
+23/47 Test #23: prefilter ........................   Passed    1.53 sec
+24/47 Test #24: qa-prefilter .....................   Passed    1.28 sec
+25/47 Test #25: qa-rotation ......................   Passed    0.10 sec
+26/47 Test #26: qa-sky ...........................   Passed    4.27 sec
+27/47 Test #27: qa-lights ........................   Passed    1.85 sec
+28/47 Test #28: qa-bloom .........................   Passed    0.88 sec
+29/47 Test #29: shading ..........................   Passed    0.76 sec
+30/47 Test #30: qa-shading .......................   Passed    1.16 sec
+31/47 Test #31: playback .........................   Passed    0.15 sec
+32/47 Test #32: qa-playback ......................   Passed    0.14 sec
+33/47 Test #33: package ..........................   Passed    2.73 sec
+34/47 Test #34: qa-package .......................   Passed    7.96 sec
+35/47 Test #35: qa-transport .....................   Passed    0.11 sec
+36/47 Test #36: input-map ........................   Passed    0.19 sec
+37/47 Test #37: qa-input-map .....................   Passed    0.44 sec
+38/47 Test #38: qa-button-devices ................   Passed    0.39 sec
+39/47 Test #39: responses ........................   Passed    0.03 sec
+40/47 Test #40: qa-responses .....................   Passed    0.17 sec
+41/47 Test #41: input-trace ......................   Passed    0.17 sec
+42/47 Test #42: qa-input-trace ...................   Passed    0.22 sec
+43/47 Test #43: cli ..............................   Passed   14.66 sec
+44/47 Test #44: player ...........................   Passed    8.05 sec
+45/47 Test #45: actions ..........................   Passed    7.54 sec
+46/47 Test #46: qa-player-window .................   Passed    1.72 sec
+47/47 Test #47: qa-dynamics-accuracy .............   Passed    0.03 sec
+
+100% tests passed, 0 tests failed out of 47
+Total Test time (real) =  87.58 sec

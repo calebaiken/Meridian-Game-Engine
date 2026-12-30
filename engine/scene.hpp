@@ -1,4 +1,5 @@
 #pragma once
+#include "engine/actions.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -69,6 +70,12 @@ struct ForceField {
     float start = 0, propagationSpeed = 0, rise = 0;
     uint32_t mask = 0x7fffffffu;
 };
+struct Response {
+    uint32_t action = 0;
+    ResponseKind kind = ResponseKind::Accelerate;
+    Vec3 vector{};
+    bool operator==(const Response&) const = default;
+};
 struct Entity {
     uint32_t id = 0;
     std::string name = "Entity", path;
@@ -93,6 +100,7 @@ struct Entity {
     bool sensor = false;
     uint32_t spriteClip = 0;
     bool flipX = false, flipY = false;
+    std::vector<Response> responses;
 };
 struct Camera {
     Vec3 position{6, 4.5f, -9}, target{0, 0, 0};
@@ -142,6 +150,7 @@ struct Scene {
     std::vector<ForceField> fields;
     std::vector<SpriteClip> spriteClips;
     double sampleTime = 0; // Transient playback clock in seconds. Never saved.
+    std::vector<Action> actions;
 };
 Camera defaultCamera(Dimension);
 Camera sampleCamera(const Scene&, double time);

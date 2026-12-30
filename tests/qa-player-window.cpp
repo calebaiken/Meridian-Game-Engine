@@ -10,6 +10,27 @@
 namespace {
 using namespace meridian;
 using Caption = std::wstring_view;
+enum class Trial { Simulation, Sequence, Bound };
+
+struct Binding {
+    WPARAM key;
+    const char* token;
+    const char* action;
+};
+constexpr Binding bindings[] = {
+    {VK_SPACE, "Space", "Lift"}, {VK_RIGHT, "Right", "Slide"}, {'M', "M", "Measure"}, {'R', "R", "Rotate"}};
+struct ActionState {
+    bool held = false, pressed = false, released = false;
+    bool operator==(const ActionState&) const = default;
+};
+bool allMatch(const ActionInput& input, ActionState expected) {
+    for (auto& b : bindings) {
+        ActionState observed{input.held(b.action), input.pressed(b.action), input.released(b.action)};
+        if (observed != expected)
+            return false;
+    }
+    return true;
+}
 
 void require(bool condition, const char* reason) {
     if (!condition)
@@ -33,7 +54,7 @@ BOOL CALLBACK findPlayer(HWND window, LPARAM result) noexcept {
 
 struct Probe {
     Playback& playback;
-    const bool sequence;
+    const Trial trial;
     HWND window = nullptr;
     UINT_PTR timer = 0;
     ULONGLONG deadline = GetTickCount64() + 10000;
@@ -51,6 +72,104 @@ struct Probe {
 
     void key(WPARAM value, bool repeat = false) const {
         SendMessageW(window, WM_KEYDOWN, value, 1L | (repeat ? 1L << 30 : 0));
+    }
+    void release(WPARAM value) const {
+        SendMessageW(window, WM_KEYUP, value, LPARAM(0xc0000001u));
+    }
+    void tap(WPARAM value) const {
+        key(value);
+        release(value);
+    }
+    void pressBindings() const {
+        const auto& input = playback.runtime().input;
+        const auto ticks = playback.runtime().ticks();
+        const bool paused = playback.paused();
+        for (auto& b : bindings) {
+            require(!input.held(b.action), "action already held before its key was pressed");
+            key(b.key);
+            require(input.held(b.action) && input.pressed(b.action), b.action);
+        }
+        require(playback.paused() == paused && playback.runtime().ticks() == ticks &&
+                    allMatch(input, {.held = true, .pressed = true}),
+                "bound action also triggered a player command");
+    }
+    void releaseBindings() const {
+        for (auto& b : bindings)
+            release(b.key);
+    }
+    void manualTick(ActionState expected) const {
+        // A tick consumes its input edges. Observe the frozen snapshot inside the tick.
+        auto& runtime = playback.runtime();
+        const auto before = runtime.ticks();
+        bool matched = false;
+        runtime.beforeStep = [&](Scene&, const Tick& tick) { matched = allMatch(tick.input, expected); };
+        tap(VK_F7);
+        runtime.beforeStep = {};
+        require(matched && playback.paused() && runtime.ticks() == before + 1,
+                "F7 did not sample the expected action states in exactly one paused tick");
+    }
+    void boundSimulation(Caption title) {
+        const auto& input = playback.runtime().input;
+        require(title.find(L"F9 restart") != Caption::npos, "missing restart fallback");
+        if (phase == 1) {
+            require(title.find(L"F7 one tick") != Caption::npos && title.find(L"F8 unmute") != Caption::npos,
+                    "missing paused step or mute fallback");
+            for (auto& b : bindings)
+                tap(b.key);
+            require(allMatch(input, {}), "unfocused action leaked into the simulation");
+            SendMessageW(window, WM_SETFOCUS, 0, 0);
+            tap(VK_F6);
+            require(!playback.paused(), "F6 did not resume");
+        } else if (phase == 2) {
+            if (title.find(L"F6 pause") == Caption::npos)
+                return;
+            pressBindings();
+            tap(VK_F6);
+            require(playback.paused() && allMatch(input, {}), "pause did not silently clear holds");
+            for (auto& b : bindings)
+                key(b.key, true);
+            require(allMatch(input, {}), "stale auto-repeat after pause reactivated an action");
+            releaseBindings();
+            manualTick({});
+        } else if (phase == 3) {
+            if (title.find(L"F6 resume") == Caption::npos)
+                return;
+            require(title.find(L"F8 unmute") != Caption::npos, "bound M changed the mute setting");
+            pressBindings();
+            manualTick({.held = true, .pressed = true});
+            for (auto& b : bindings)
+                key(b.key, true);
+            manualTick({.held = true});
+            releaseBindings();
+            manualTick({.released = true});
+            manualTick({});
+            tap(VK_F8);
+        } else if (phase == 4) {
+            if (title.find(L"F8 mute") == Caption::npos)
+                return;
+            tap(VK_F8);
+            tap(VK_F6);
+            require(!playback.paused(), "resume after paused stepping");
+            pressBindings();
+            SendMessageW(window, WM_KILLFOCUS, 0, 0);
+            require(playback.paused() && allMatch(input, {}), "focus loss leaked held action edges");
+            SendMessageW(window, WM_SETFOCUS, 0, 0);
+            releaseBindings();
+            manualTick({});
+            pressBindings();
+            tap(VK_F9);
+            require(!playback.paused() && !playback.runtime().ticks() && playback.time() == 0 &&
+                        allMatch(input, {}), "F9 did not clear input and run from zero");
+            releaseBindings();
+            require(allMatch(input, {}), "late key-up after restart generated an action");
+        } else {
+            if (title.find(L"F6 pause") == Caption::npos)
+                return;
+            require(title.find(L"F8 unmute") != Caption::npos, "restart did not preserve mute");
+            closing = true;
+            SendMessageW(window, WM_CLOSE, 0, 0);
+        }
+        ++phase;
     }
     void resize() const {
         RECT frame{}, before{}, after{};
@@ -140,12 +259,15 @@ struct Probe {
         GetWindowTextW(window, buffer, 512);
         const Caption title(buffer);
         if (!phase) {
-            if (!title.starts_with(sequence ? L"Sequence paused" : L"Simulation paused"))
+            if (!title.starts_with(trial == Trial::Sequence ? L"Sequence paused" : L"Simulation paused"))
                 return;
+            const auto resume = trial == Trial::Bound ? L"F6 resume" : L"Space resume";
             require(playback.paused() && playback.time() == 0 && title.ends_with(L"Window probe") &&
-                        title.find(L"Space resume") != Caption::npos, "initial paused state and caption");
+                        title.find(resume) != Caption::npos, "initial paused state and caption");
             ++phase; // Let the host complete its initial presentation before changing state.
-        } else if (sequence) {
+        } else if (trial == Trial::Bound) {
+            boundSimulation(title);
+        } else if (trial == Trial::Sequence) {
             timeline(title);
         } else {
             simulation(title);
@@ -163,25 +285,34 @@ struct Probe {
     }
 };
 
-void exercise(PlaybackMode mode) {
+void exercise(Trial trial) {
     player::Project project;
-    project.mode = mode;
+    project.mode = trial == Trial::Sequence ? PlaybackMode::Sequence : PlaybackMode::Simulation;
     project.scene.name = "Window probe";
     project.scene.physics.hz = 8;
     project.scene.duration = 12.5f;
+    if (trial == Trial::Bound) {
+        uint32_t id = 1;
+        for (auto& b : bindings)
+            project.scene.actions.push_back({id++, b.action, {b.token}});
+        // Expose the mute command without opening a decoder or an audio device.
+        project.scene.audio.push_back({"silent.wav", 0, 0, 1, 0});
+    }
     player::Options options;
     options.width = 320;
     options.height = 192;
     options.warp = options.mute = options.paused = true;
-    Playback playback(project.scene, mode);
+    Playback playback(project.scene, project.mode);
     playback.pause(true);
-    Probe probe{playback, mode == PlaybackMode::Sequence};
+    Probe probe{playback, trial};
     Probe::active = &probe;
     probe.timer = SetTimer(nullptr, 0, 25, Probe::tick);
     require(probe.timer != 0, "thread timer creation");
     const int result = player::show(options, project, playback, SW_HIDE);
     if (probe.failure) {
-        std::cerr << (probe.sequence ? "Sequence" : "Simulation") << " phase " << probe.phase << ". ";
+        const char* label = trial == Trial::Sequence ? "Sequence" :
+                            trial == Trial::Bound ? "Bound simulation" : "Simulation";
+        std::cerr << label << " phase " << probe.phase << ". ";
         std::rethrow_exception(probe.failure);
     }
     require(result == 0 && probe.closing && probe.window && !IsWindow(probe.window),
@@ -195,9 +326,10 @@ int main() {
         return 1;
     int result = 0;
     try {
-        exercise(PlaybackMode::Simulation);
-        exercise(PlaybackMode::Sequence);
-        std::cout << "Hidden WARP player passed simulation and sequence window checks\n";
+        exercise(Trial::Simulation);
+        exercise(Trial::Sequence);
+        exercise(Trial::Bound);
+        std::cout << "Hidden WARP player passed unbound simulation, sequence and bound keyboard checks\n";
     } catch (const std::exception& error) {
         std::cerr << "Hidden player failed. " << error.what() << '\n';
         result = 1;

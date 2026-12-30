@@ -1,5 +1,6 @@
 #include "player/launch.hpp"
 #include "engine/dependencies.hpp"
+#include "engine/input_trace.hpp"
 #include <charconv>
 #include <cmath>
 #include <string_view>
@@ -107,6 +108,8 @@ Options parse(const std::vector<std::string>& args) {
             o.mode = mode(value());
         else if (arg == "--snapshot")
             o.snapshot = value();
+        else if (arg == "--input")
+            o.traceFile = value();
         else if (arg == "--ticks")
             o.ticks = number(value(), 0u, 1'000'000u);
         else if (arg == "--time")
@@ -122,6 +125,8 @@ Options parse(const std::vector<std::string>& args) {
         throw runtime_error("Player output exceeds 16 megapixels.");
     if (o.ticks && o.seconds)
         throw runtime_error("Use either --ticks or --time.");
+    if (!o.traceFile.empty() && (!o.ticks || o.snapshot.empty()))
+        throw runtime_error("Input replay requires --ticks and --snapshot in simulation mode.");
     if (!o.snapshot.empty()) {
         const auto dest = localFile(o.snapshot);
         if (_wcsicmp(dest.extension().c_str(), L".png") != 0 || fs::exists(dest))
@@ -150,9 +155,15 @@ void setStart(Playback& playback, const Options& o) {
     playback.pause(true);
     if (o.seconds)
         playback.seek(*o.seconds);
-    if (o.ticks)
-        for (unsigned i = 0; i < *o.ticks; ++i)
+    if (o.ticks) {
+        InputTrace trace;
+        if (!o.traceFile.empty())
+            trace = InputTrace::load(playback.scene(), o.traceFile, *o.ticks);
+        for (unsigned i = 0; i < *o.ticks; ++i) {
+            trace.apply(playback.runtime().input, i);
             playback.step();
+        }
+    }
     playback.pause(o.paused || !o.snapshot.empty());
 }
 } // namespace meridian::player

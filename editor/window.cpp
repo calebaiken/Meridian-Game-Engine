@@ -83,6 +83,25 @@ void ok(HRESULT r) {
         throw std::runtime_error("Direct3D 11 failed (" + std::to_string(r) + ")");
 }
 LRESULT CALLBACK wndProc(HWND hwnd, UINT msg, WPARAM w, LPARAM l) {
+    if (app) {
+        if (msg == WM_KILLFOCUS || (msg == WM_SIZE && w == SIZE_MINIMIZED))
+            app->suspendSimulation();
+        if (msg == WM_DEVICECHANGE)
+            app->devicesChanged();
+        if (msg == WM_KEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYDOWN || msg == WM_SYSKEYUP) {
+            const bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+            try {
+                // Deliver key-up to the UI even when simulation began while
+                // an editor shortcut was held.
+                if (app->simulationKey(unsigned(w), uint32_t(l), down) && down)
+                    return 0;
+            } catch (const std::exception& e) {
+                app->suspendSimulation();
+                app->alert(e.what());
+                return 0;
+            }
+        }
+    }
     if (ImGui_ImplWin32_WndProcHandler(hwnd, msg, w, guiCoordinates(hwnd, msg, l)))
         return 1;
     switch (msg) {

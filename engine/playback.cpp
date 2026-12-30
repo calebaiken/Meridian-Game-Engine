@@ -35,7 +35,7 @@ void Playback::pause(bool paused) {
     // A focus pause also discards a tap queued before the first tick.
     // releaseAll() alone would leave both transient edges pending.
     if (paused)
-        runtime_.input = {};
+        runtime_.input.clear();
 }
 
 void Playback::restart() {

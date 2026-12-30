@@ -14,6 +14,7 @@
 #include <iostream>
 #include <numbers>
 #include <wrl/client.h>
+#include <Xinput.h>
 
 namespace meridian {
 namespace {
@@ -102,6 +103,22 @@ struct ProjectFiles : Files {
         fs::remove_all(output, ec);
     }
 };
+Scene actionFixture() {
+    Scene scene;
+    scene.style = Style::Clean;
+    scene.dimension = Dimension::Flat;
+    scene.camera = defaultCamera(scene.dimension);
+    scene.environment.shadows = false;
+    scene.physics.gravity = {};
+    scene.physics.damping = 0;
+    scene.physics.hz = 120;
+    auto& body = scene.entities.emplace_back();
+    body.id = 11;
+    body.name = "Probe";
+    body.mask = 0;
+    body.body = Body::Dynamic;
+    return scene;
+}
 Scene spriteFixture(const std::string& path) {
     // Two 8 by 8 cells. Bits 0, 1 and 2 switch red, green and blue on independently.
     // Each quadrant has a different color so a mirror or a stale cell is observable.
@@ -1527,6 +1544,331 @@ struct StudioChecks {
         expect(player.scene().entities.at(1).position.x == 1.75f && app.renderer.pixels() == preview,
                "Packaged playback recovers the original viewport pixels from its own files");
     }
+    void openActions() {
+        control(ImGuiKey_P);
+        frame();
+        io.AddInputCharactersUTF8("Input actions");
+        frame();
+        key(ImGuiKey_Enter);
+        frame();
+        frame();
+        expect(app.actionEdit.active && app.actionEdit.revision == app.revision,
+               "Open Input actions from the command palette on the active revision");
+    }
+    void actionName(const char* name) {
+        click(861, 250);
+        control(ImGuiKey_A);
+        io.AddInputCharactersUTF8(name);
+        frame();
+    }
+    void responseBottom() {
+        mouse(1270, 540);
+        io.AddMouseWheelEvent(0, -32);
+        frame();
+        frame();
+    }
+    Scene authorActions() {
+        Files files;
+        const auto path = utf8(files.scene.wstring());
+        const auto initial = actionFixture();
+        io.DisplaySize = {1422, 853};
+        io.DisplayFramebufferScale = {1, 1};
+        app.loaded(initial, {});
+        app.select(11);
+        frame();
+        frame();
+        openActions();
+        auto& draft = app.actionEdit;
+        expect(draft.rows.empty(), "A new scene starts without actions");
+        click(446, 250); // Add action
+        actionName("Drive Ω");
+        key(ImGuiKey_F5);
+        expect(draft.active && draft.rows.size() == 1 && draft.rows[0].name == "Drive Ω" &&
+                   !app.simulating && !app.dirty,
+               "Typing a Unicode name and pressing F5 in a draft must leave the scene idle");
+        const auto id = draft.rows.front().id;
+        click(1009, 293); // Cancel the nested picker without cancelling the draft.
+        frame();
+        key(ImGuiKey_Escape);
+        expect(draft.active && draft.rows.front().bindings.empty(), "Escape closes only the binding picker");
+        auto bind = [&](const char* search, bool pad) {
+            click(1009, 293);
+            if (pad)
+                click(811, 260);
+            click(711, 297);
+            io.AddInputCharactersUTF8(search);
+            frame();
+            key(ImGuiKey_Enter);
+            frame();
+        };
+        bind("right", false);
+        bind("space", false);
+        bind("right", true);
+        const Action action{id, "Drive Ω", {"Right", "Space", "PadRight"}};
+        expect(id && draft.active && draft.rows == std::vector<Action>{action} && app.scene.actions.empty(),
+               "The keyboard and pad lists bind separate buttons without modifying the scene");
+        click(995, 658); // Apply
+        expect(!draft.active && app.scene.actions == std::vector<Action>{action} &&
+                   app.history.size() == 1 && app.dirty,
+               "A complete action and all three bindings apply in one edit");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == serializeScene(initial),
+               "Undo restores the empty catalog");
+        control(ImGuiKey_Y);
+        expect(app.scene.actions == std::vector<Action>{action}, "Redo keeps the assigned action ID");
+        app.switchWorkspace(1);
+        responseBottom();
+        click(1200, 752); // Add response
+        const std::vector<Response> emptyHeld{{id, ResponseKind::Accelerate, {}}};
+        expect(app.scene.entities.front().responses == emptyHeld,
+               "The first response targets the selected action as an acceleration");
+        responseBottom();
+        typeNumber(1185, 718, "6");
+        const std::vector<Response> held{{id, ResponseKind::Accelerate, {6, 0, 0}}};
+        expect(app.scene.entities.front().responses == held && app.history.size() == 3,
+               "Enter a world X acceleration in the planar response inspector");
+        const auto before = serializeScene(app.scene);
+        openActions();
+        click(446, 585); // Delete action is unavailable while linked.
+        expect(draft.rows == std::vector<Action>{action} && draft.users.at(id).size() == 1,
+               "The referenced action cannot be deleted from its linked body");
+        actionName("Drive ## Δ");
+        click(995, 658);
+        auto renamed = action;
+        renamed.name = "Drive ## Δ";
+        expect(!draft.active && app.scene.actions == std::vector<Action>{renamed} &&
+                   app.scene.entities.front().responses == held && app.history.size() == 4,
+               "A rename containing ImGui punctuation preserves the action ID and response");
+        const auto authored = serializeScene(app.scene);
+        control(ImGuiKey_Z);
+        expect(serializeScene(app.scene) == before, "Undo only the action rename");
+        control(ImGuiKey_Y);
+        saveScene(app.scene, path, false);
+        auto reopened = loadScene(path);
+        expect(serializeScene(reopened) == authored && reopened.actions.front().id == id &&
+                   reopened.entities.front().responses == held,
+               "The renamed action and its response survive redo, save and reopen");
+        return reopened;
+    }
+    void lockedActions(Scene scene) {
+        auto locked = scene.entities.front();
+        locked.id = 12;
+        locked.name = "Locked witness";
+        locked.enabled = false;
+        locked.locked = true;
+        scene.entities.push_back(locked);
+        app.loaded(scene, {});
+        app.select(11);
+        frame();
+        frame();
+        openActions();
+        const auto id = scene.actions.front().id;
+        auto& draft = app.actionEdit;
+        expect(draft.users.at(id).size() == 2 && draft.users.at(id).front() == 1,
+               "A disabled locked user remains linked and is identified before the editable user");
+        actionName("Blocked change");
+        click(1020, 328); // Remove the first binding
+        click(446, 585);  // Delete action
+        click(1009, 293); // Add binding
+        expect(draft.rows == scene.actions, "Locked uses disable name, binding and deletion controls");
+        click(995, 658);
+        expect(!draft.active && !app.dirty && app.history.empty() &&
+                   serializeScene(app.scene) == serializeScene(scene),
+               "No nested picker or edit survives applying an unchanged locked action");
+        app.select(12);
+        app.switchWorkspace(1);
+        responseBottom();
+        typeNumber(1185, 718, "-9");
+        expect(!app.addResponse(app.scene.entities.back()) && !app.dirty && app.history.empty() &&
+                   serializeScene(app.scene) == serializeScene(scene),
+               "Locked body response values and counts stay fixed");
+    }
+    void responseConflicts() {
+        auto scene = actionFixture();
+        scene.actions = {{41, "First", {"Right"}}, {73, "Second", {"Space"}}, {95, "Third", {"PadA"}}};
+        scene.entities.front().responses = {{41, ResponseKind::Accelerate, {6, -3, 11}},
+                                            {73, ResponseKind::Accelerate, {-8, 2, 0}},
+                                            {41, ResponseKind::OnPress, {2, 0, 0}}};
+        const auto before = serializeScene(scene);
+        app.loaded(scene, {});
+        app.select(11);
+        app.switchWorkspace(1);
+        frame();
+        responseBottom();
+        auto popup = [] {
+            return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
+        };
+        auto first = [&] { return app.scene.entities.front().responses.at(0); };
+        click(1380, 594); // Action
+        expect(popup(), "Open the action selector for the first response");
+        click(1240, 662); // Second already has a held response.
+        expect(popup() && !app.dirty && app.history.empty() && serializeScene(app.scene) == before,
+               "An occupied action must not silently convert acceleration into a velocity change");
+        click(1240, 696); // Third has a free held slot.
+        expect(!popup() && first() == Response{95, ResponseKind::Accelerate, {6, -3, 11}} &&
+                   app.history.size() == 1,
+               "A free action changes only the reference and retains the stored depth");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == before, "Undo the reassignment");
+        click(1380, 656); // Response
+        expect(popup(), "Open the trigger selector on the restored action");
+        click(1240, 724); // OnPress is already assigned.
+        expect(popup() && !app.dirty && app.future.size() == 1 && serializeScene(app.scene) == before,
+               "A duplicate trigger leaves both the vector units and redo branch untouched");
+        click(1240, 758); // OnRelease is available.
+        expect(!popup() && first() == Response{41, ResponseKind::OnRelease, {6, -3, 11}} &&
+                   app.history.size() == 1 && app.future.empty(),
+               "An explicit free trigger commits exactly one change");
+        control(ImGuiKey_Z);
+        expect(!app.dirty && serializeScene(app.scene) == before, "Undo restores acceleration units");
+    }
+    void heldAction(const Scene& authored) {
+        app.loaded(authored, {});
+        app.select(11);
+        frame();
+        frame();
+        const auto document = serializeScene(app.scene);
+        const auto revision = app.revision;
+        const auto& name = authored.actions.front().name;
+        expect(!app.window && !app.simulationKey(VK_SPACE, 0, true) && app.simulationBound("Space"),
+               "The headless editor leaves bound keys available to the UI outside simulation");
+        key(ImGuiKey_F5);
+        expect(app.simulating && !app.paused && app.simulationKey(VK_SPACE, 0, true),
+               "Space routes to the reopened action while simulating");
+        const auto start = app.runtime.ticks();
+        // Also deliver Space through ImGui to exercise the shortcut guard on an already queued event.
+        io.AddKeyEvent(ImGuiKey_Space, true);
+        frame();
+        expect(!app.paused && app.runtime.input.held(name) && !app.runtime.input.pressed(name),
+               "A bound Space drives the body without toggling transport");
+        expect(app.simulationKey(VK_SPACE, 1u << 30, true) && !app.runtime.input.pressed(name),
+               "An OS repeat is consumed without adding a press");
+        for (int i = 1; i < 10; ++i)
+            frame();
+        // Semi-implicit Euler. v(20) = 20 × 6 / 120, x(20) = (1 + ... + 20) × 6 / 120².
+        const auto& moved = app.preview.entities.at(0);
+        expect(app.runtime.ticks() == start + 20 && std::abs(moved.velocity.x - 1) < 1e-6f &&
+                   std::abs(moved.position.x - .0875f) < 1e-6f && moved.position.y == 0,
+               "Twenty held ticks produce 1 m/s and 0.0875 m along X");
+        expect(app.simulationKey(VK_SPACE, 0, false), "Release the bound Space key");
+        io.AddKeyEvent(ImGuiKey_Space, false);
+        frame();
+        expect(!app.paused && !app.runtime.input.held(name) && std::abs(moved.velocity.x - 1) < 1e-6f,
+               "Releasing acceleration keeps the attained velocity");
+        key(ImGuiKey_F5);
+        expect(!app.simulating && app.preview.entities.empty() && !app.dirty && app.history.empty() &&
+                   app.revision == revision && app.selection == 11 && serializeScene(app.scene) == document,
+               "Stopping simulation discards the moved copy and retains the selected authored body");
+
+        app.switchWorkspace(2);
+        app.seek(0);
+        frame();
+        key(ImGuiKey_Space);
+        expect(app.playing && !app.simulating && !app.simulationKey(VK_RIGHT, 1u << 24, true),
+               "Space still starts Cinematic playback and an action key cannot drive it");
+        frame();
+        expect(app.time > 0 && app.motion.entities.front().position == Vec3{} &&
+                   app.motion.entities.front().velocity == Vec3{},
+               "A running sequence ignores simulation responses");
+        key(ImGuiKey_Space);
+        expect(!app.playing && serializeScene(app.scene) == document, "Space stops the unchanged sequence");
+    }
+    void actionEdges(Scene scene) {
+        const auto id = scene.actions.front().id;
+        const auto& name = scene.actions.front().name;
+        scene.entities.front().responses = {{id, ResponseKind::OnPress, {2, 0, 0}},
+                                            {id, ResponseKind::OnRelease, {-.5f, 0, 0}}};
+        app.loaded(scene, {});
+        const auto previous = io.DeltaTime;
+        io.DeltaTime = 1.f / 240; // A key event can arrive half a tick before focus is lost.
+        frame();
+        frame();
+        key(ImGuiKey_F5);
+        key(ImGuiKey_F6);
+        expect(app.simulating && app.paused && app.runtime.ticks() == 1,
+               "F6 pauses the copy after exactly one idle tick");
+        auto step = [&](float speed, const char* message) {
+            const auto tick = app.runtime.ticks();
+            key(ImGuiKey_F7);
+            expect(app.paused && app.runtime.ticks() == tick + 1 &&
+                       app.preview.entities.at(0).velocity == Vec3{speed, 0, 0},
+                   message);
+        };
+        // Provide every sample explicitly. No keyboard state or controller is read from the desktop.
+        auto neutral = [](unsigned slot, uint16_t& bits) {
+            bits = 0;
+            return slot == 1;
+        };
+        auto right = [](unsigned slot, uint16_t& bits) {
+            bits = XINPUT_GAMEPAD_DPAD_RIGHT;
+            return slot == 1;
+        };
+        auto unplugged = [](unsigned, uint16_t&) { return false; };
+        uint64_t millis = 0;
+        auto poll = [&](ButtonDevices::PadReader read) {
+            millis += 16;
+            app.devices.poll(app.runtime.input, millis, read);
+        };
+        const auto& input = app.runtime.input;
+        constexpr uint32_t extended = 1u << 24, repeat = 1u << 30;
+        poll(neutral);
+        expect(app.simulationKey(VK_RIGHT, extended, true) && input.pressed(name),
+               "An extended Right press waits for a simulation step");
+        step(2, "A single press adds 2 m/s");
+        poll(right);
+        expect(app.simulationKey(VK_RIGHT, extended | repeat, true) && !input.pressed(name),
+               "The second binding and keyboard repeats produce no new press");
+        step(2, "Overlapping bindings keep the original velocity");
+        expect(app.simulationKey(VK_RIGHT, extended, false) && input.held(name) && !input.released(name),
+               "Releasing only the keyboard leaves the gamepad hold active");
+        step(2, "A partial release has no impulse");
+        poll(neutral);
+        step(1.5f, "The final binding release subtracts 0.5 m/s once");
+        expect(app.simulationKey(VK_SPACE, 0, true) && app.simulationKey(VK_SPACE, 0, false) &&
+                   input.pressed(name) && input.released(name) && !input.held(name),
+               "A tap between ticks records both edges without a hold");
+        step(3, "One paused step consumes both edges of a short tap");
+        step(3, "Repeated stepping does not replay the tap");
+
+        key(ImGuiKey_F6);
+        const auto resumed = app.runtime.ticks();
+        expect(!app.paused && app.simulationKey(VK_RIGHT, extended, true), "Resume with keyboard input");
+        poll(right);
+        frame();
+        expect(app.runtime.ticks() == resumed && input.pressed(name),
+               "A pending press survives a partial tick before focus loss");
+        io.AddFocusEvent(false);
+        frame();
+        expect(app.paused && app.runtime.ticks() == resumed && !input.held(name) && !input.pressed(name) &&
+                   !input.released(name),
+               "Focus loss cancels pending and held input silently before the next tick");
+        io.AddFocusEvent(true);
+        frame();
+        poll(right);
+        expect(app.simulationKey(VK_RIGHT, extended | repeat, true) && !input.held(name),
+               "A still-down pad and a keyboard repeat cannot rearm after focus loss");
+        step(3, "No impulse leaks across focus changes");
+        poll(neutral);
+        expect(app.simulationKey(VK_RIGHT, extended, false), "Clear the physical arrow after focus returns");
+        step(3, "Returning both controls to neutral is silent");
+        poll(right);
+        step(5, "A fresh pad press works after neutral");
+        poll(unplugged);
+        step(5, "Disconnecting a held pad does not manufacture a release");
+
+        key(ImGuiKey_F6);
+        click(1168, 28); // Help
+        frame();
+        expect(app.simulating && app.paused && !app.simulationKey(VK_SPACE, 0, true),
+               "An open help dialog pauses simulation and keeps bound keys for the UI");
+        key(ImGuiKey_F5);
+        key(ImGuiKey_Escape);
+        step(5, "Modal F5 and Space cannot stop the simulation or leak a pending impulse");
+        key(ImGuiKey_F5);
+        io.DeltaTime = previous;
+        expect(!app.simulating && !app.dirty && serializeScene(app.scene) == serializeScene(scene),
+               "Stepping, pausing and input changes leave the authored responses and body intact");
+    }
     void run(ID3D11Device* device, ID3D11DeviceContext* context) {
         app.init(nullptr, device, context);
         io.DisplaySize = {1422, 853};
@@ -1550,6 +1892,11 @@ struct StudioChecks {
         fieldSimulation();
         spriteEditing();
         portableProject();
+        const auto authored = authorActions();
+        lockedActions(authored);
+        responseConflicts();
+        heldAction(authored);
+        actionEdges(authored);
     }
 };
 } // namespace meridian

@@ -4,6 +4,9 @@
 #include "engine/assets.hpp"
 #include "engine/media.hpp"
 #include "engine/installation.hpp"
+#include "engine/input_map.hpp"
+#include "engine/input_trace.hpp"
+#include "engine/responses.hpp"
 #include "engine/package.hpp"
 #include "engine/d3d11/render_device.hpp"
 #include <cmath>
@@ -25,7 +28,7 @@ json usage() {
             "meridian-cli validate scene-file",
             "meridian-cli inspect scene-file",
             "meridian-cli patch scene-file patch-file [--out new-file]",
-            "meridian-cli step scene-file ticks [--out new-file]",
+            "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
             "meridian-cli render scene-file [--width W --height H --time seconds --warp] --out new.png",
             "meridian-cli movie scene-file [--width W --height H --fps rate --warp] --out new.mp4"};
@@ -40,8 +43,17 @@ json schema() {
     s.fields.push_back({1});
     s.spriteClips.push_back({1});
     s.spriteClips.back().frames.emplace_back();
+    s.actions.push_back({1, "Action", {}});
+    s.entities.front().responses.push_back({1});
     json defaults = json::parse(serializeScene(s));
     json entity = defaults.at("entities").at(0);
+    json response = entity.at("responses").at(0);
+    response.erase("action");
+    entity["responses"].clear();
+    defaults["actions"].clear();
+    auto bindings = json::array();
+    for (auto binding : supportedBindings())
+        bindings.push_back(string(binding));
     json material = defaults.at("materials").at(0);
     json field = defaults.at("fields").at(0);
     json sprite = defaults.at("spriteClips").at(0);
@@ -60,6 +72,24 @@ json schema() {
         {"usage", usage()},
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
+        {"input",
+         {{"bindings", bindings},
+          {"responses", {"accelerate", "onPress", "onRelease"}},
+          {"maxActions", maxActions},
+          {"maxBindingsPerAction", maxActionBindings},
+          {"maxNameBytes", maxActionNameBytes},
+          {"maxResponsesPerEntity", maxEntityResponses},
+          {"maxResponses", maxSceneResponses},
+          {"maxVectorComponent", maxResponseComponent},
+          {"units", {{"accelerate", "m/s^2"}, {"onPress", "m/s"}, {"onRelease", "m/s"}}},
+          {"responseDefaults", response},
+          {"actionRequired", {"id", "name"}},
+          {"responseRequired", {"action"}},
+          {"maxEvents", InputTrace::maxEvents},
+          {"maxBytes", InputTrace::maxBytes},
+          {"tickOrigin", 0},
+          {"event", {{"tick", 0}, {"action", "Action"}, {"down", true}}},
+          {"ordering", "Nondecreasing ticks below the step count. Equal ticks run in array order."}}},
         {"playback",
          {{"modes", {"simulation", "sequence"}},
           {"defaultMode", "simulation"},
@@ -134,11 +164,16 @@ Scene patchScene(const Scene& scene, const string& source, const string& patch) 
 }
 
 json report(const Scene& s) {
+    size_t responses = 0;
+    for (const auto& entity : s.entities)
+        responses += entity.responses.size();
     return {{"ok", true},
             {"name", s.name},
             {"entityCount", s.entities.size()},
             {"materialCount", s.materials.size()},
             {"fieldCount", s.fields.size()},
+            {"actionCount", s.actions.size()},
+            {"responseCount", responses},
             {"spriteClipCount", s.spriteClips.size()},
             {"lightCount",
              std::count_if(s.entities.begin(), s.entities.end(),
@@ -309,8 +344,21 @@ json run(std::vector<string> args) {
         return exportProject(args);
     if (command == "render" || command == "movie")
         return exportImage(args);
-    string output;
-    if (args.size() >= 3 && args[args.size() - 2] == "--out") {
+    string output, traceFile;
+    if (command == "step" && args.size() > 3) {
+        for (size_t i = 3; i < args.size(); i += 2) {
+            const auto& option = args[i];
+            if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+                throw std::runtime_error("Missing path for " + option);
+            if (option == "--input" && traceFile.empty())
+                traceFile = args[i + 1];
+            else if (option == "--out" && output.empty())
+                output = args[i + 1];
+            else
+                throw std::runtime_error("Unknown or repeated step option: " + option);
+        }
+        args.resize(3);
+    } else if (args.size() >= 3 && args[args.size() - 2] == "--out") {
         output = args.back();
         args.resize(args.size() - 2);
         if (output.empty() || (command != "new" && command != "step" && command != "patch"))
@@ -327,9 +375,9 @@ json run(std::vector<string> args) {
     }
 
     Scene s;
-    Physics physics;
+    Runtime runtime;
     unsigned ticks = 0;
-    PhysicsTotals totals;
+    InputTrace trace;
     if (command == "new" && args.size() <= 2) {
         if (args.size() == 2) {
             if (args[1] == "2D")
@@ -345,9 +393,11 @@ json run(std::vector<string> args) {
     } else if (command == "step" && args.size() == 3) {
         ticks = tickCount(args[2]);
         s = loadScene(args[1]);
+        if (!traceFile.empty())
+            trace = InputTrace::load(s, traceFile, ticks);
         for (unsigned i = 0; i < ticks; ++i) {
-            physics.step(s);
-            totals.record(physics.stats, i + 1);
+            trace.apply(runtime.input, i);
+            runtime.step(s);
         }
     } else {
         throw std::runtime_error("Unknown command or argument count. Run meridian-cli --help");
@@ -359,6 +409,9 @@ json run(std::vector<string> args) {
     auto result = report(s);
     result["output"] = output;
     if (command == "step") {
+        const auto& physics = runtime.physics;
+        const auto& totals = runtime.physicsTotals();
+        result["inputEvents"] = trace.size();
         result["ticks"] = ticks;
         result["seconds"] = double(ticks) / s.physics.hz;
         result["limits"] = {{"substepTicks", totals.substepTicks},

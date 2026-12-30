@@ -156,19 +156,23 @@ inline bool integer(const char* t, int& value, int min, int max) {
     I::PopID();
     return edit;
 }
-inline bool vec(const char* t, Vec3& value, float speed = .025f, float lo = -100000, float hi = 100000) {
+inline bool vec(const char* t, Vec3& value, float speed = .025f, float lo = -100000, float hi = 100000,
+                int components = 3) {
+    components = std::clamp(components, 2, 3);
     I::PushID(t);
     txt(muted, t);
+    if (components == 2 && I::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        I::SetTooltip("2D and 2.5D physics use X and Y. Returning to 3D restores Z = %.9g.", value.z);
     constexpr const char* axes[] = {"X", "Y", "Z"};
     constexpr int colors[] = {0xf99baa, 0x8bddaf, 0x97bfff};
-    const float cell = std::floor((width() - 12) / 3.f);
+    const float cell = std::floor((width() - (components - 1) * 6) / components);
     const float fieldWidth = std::max(1.f, cell - 15);
     bool live = false;
     // Preserve one deactivation event for undo, like ImGui's DragFloat3.
     FieldBorder border;
     I::BeginGroup();
     I::PushStyleVar(ImGuiStyleVar_FramePadding, {3, I::GetStyle().FramePadding.y});
-    for (int i = 0; i < 3; ++i) {
+    for (int i = 0; i < components; ++i) {
         // SameLine offsets are relative to the group, which already includes panel padding.
         const float x = i * (cell + 6);
         if (i)

@@ -11,12 +11,14 @@ using namespace meridian;
 constexpr auto help = "MeridianPlayer.exe [scene.meridian] [--mode simulation|sequence]\n"
                       "  [--ticks N | --time seconds] [--width W --height H] [--warp]\n"
                       "  [--snapshot new.png | --fullscreen --paused] [--mute]\n\n"
+                      "  [--input trace.json with --ticks and --snapshot]\n\n"
                       "Without a scene, open main.meridian and playback.txt beside the player.\n"
                       "Simulation uses exact fixed ticks. Sequence uses seconds.\n"
                       "A snapshot writes one PNG without a window or audio.\n\n"
-                      "Space  Pause, resume or replay     R  Restart     M  Mute\n"
+                      "F6  Pause, resume or replay     F9  Restart     F8  Mute\n"
                       "Sequence  Left or Right seeks five seconds\n"
-                      "Paused simulation  Right advances one tick\n"
+                      "Paused simulation  F7 advances one tick\n"
+                      "Space, R, M and Right also work unless bound by the simulation.\n"
                       "F11  Full screen     Esc  Leave full screen or close\n";
 
 bool output(DWORD stream, std::string_view message) {

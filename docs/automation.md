@@ -9,7 +9,7 @@
 | `validate FILE` | Validation status and counts |
 | `inspect FILE` | Counts and the fully populated scene under `scene` |
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
-| `step FILE TICKS` | Scene after exactly that many fixed physics ticks |
+| `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
 | `render FILE --out IMAGE.png` | PNG frame and JSON renderer statistics |
 | `movie FILE --out MOVIE.mp4` | H.264 cinematic, with AAC when the scene has audio |
@@ -17,6 +17,17 @@
 Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request Windows software rasterization. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
 
 Scene files omit properties of entities, force fields and transform keys whose values equal the version 1 defaults. `inspect` and `patch` use an expanded document, so a JSON Patch `replace` operation can target a default even when the field is absent on disk. A file save has the same 128 MiB cap as a load. Publication occurs only after validation and a complete temporary write.
+
+For [action replay](input-trace.md), read the `input` object in `schema`. Use `inspect` to choose an existing name under `scene.actions`. For an action named `Slide right`, this trace holds it for ticks 0 through 11 and releases it at tick 12.
+
+```json
+[
+  {"tick": 0, "action": "Slide right", "down": true},
+  {"tick": 12, "action": "Slide right", "down": false}
+]
+```
+
+Run `meridian-cli step FILE 13 --input changes.json --out AFTER.meridian` to inspect the result. The input is unchanged. The saved scene stores the new pose and velocity. Held buttons and clock state end with the process. Validate, inspect and scene save reports include `actionCount` and `responseCount`. A saved step reports `inputEvents`. To check the matching image, run `MeridianPlayer.exe FILE --ticks 13 --input changes.json --snapshot NEW.png --warp`. Use the original scene for both commands.
 
 Use local drive paths. The Windows entry point accepts Unicode arguments. Inputs are UTF-8 JSON files. Successful commands write one JSON document to stdout and exit with code 0. Failures write JSON with `ok: false` and an `error` string to stderr and exit with code 1.
 

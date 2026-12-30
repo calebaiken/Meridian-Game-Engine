@@ -912,6 +912,16 @@ void Studio::screen() {
         std::snprintf(data, sizeof(data), "%s    %.2f s    /    %zu contact%s",
                       paused ? "Paused" : "Simulating", runtime.time(), contacts, contacts == 1 ? "" : "s");
         overlay({origin.x + 15, origin.y + 13}, gold, data);
+        if (rh > 160) {
+            const auto key = simulationBound("Space") ? "F6" : "Space or F6";
+            std::snprintf(data, sizeof(data),
+                          paused ? "%s to resume    /    F7 to step    /    F5 to stop"
+                                 : "%s to pause    /    F5 to stop",
+                          key);
+            I::PushFont(ui, 17);
+            overlay({origin.x + 15, end.y - 28}, cream, data);
+            I::PopFont();
+        }
         dl->AddRect(origin, end, ink(rose), 0, 0, 2);
     }
     if (!renderer.warning().empty()) {
@@ -1077,6 +1087,8 @@ void Studio::frame(double dt) {
         cancelGesture();
     if (!pendingPNG.empty())
         exportPNG();
+    if (simulating)
+        sampleDevices();
     actions();
     if (simulating && !paused) {
         int ticks = runtime.advance(preview, dt);

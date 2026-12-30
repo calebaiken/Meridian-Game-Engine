@@ -15,12 +15,14 @@ Both modes use the scene clock for sprites, model animation and timed audio. A p
 
 ## Window controls
 
+In simulation, [bindings](actions.md) take priority over Space, R, M and the Right arrow. The title bar switches to the corresponding function key. The function keys always remain available. The first connected XInput controller supplies digital buttons. Held buttons are ignored on connection until released. Losing focus cancels input silently. A paused simulation can receive fresh input for a manual step. A sequence ignores scene actions.
+
 | Key | Effect |
 | --- | --- |
-| Space | Pause, resume or replay a finished sequence |
-| R | Restart at zero and run |
-| M | Mute or restore the scene mix |
-| Right | Advance a paused simulation by one tick |
+| F6 or Space | Pause, resume or replay a finished sequence |
+| F9 or R | Restart at zero and run |
+| F8 or M | Mute or restore the scene mix |
+| F7 or Right | Advance a paused simulation by one tick |
 | Left / Right | Seek five seconds in a sequence |
 | F11 | Toggle borderless full screen |
 | Escape | Return to a window, or close a windowed player |
@@ -38,6 +40,7 @@ The following PowerShell commands assume you are in the installed folder. Supply
 ```
 
 - Use `--ticks` for 0 through 1,000,000 simulation ticks or `--time` for a sequence position in seconds up to its duration. A restart always returns to zero.
+- For a reproducible simulation snapshot, add `--input changes.json` to `--ticks N --snapshot NEW.png`. The [trace](input-trace.md) lists ordered changes to named actions. This mode does not poll physical hardware.
 - The requested size defaults to 1280 × 720. Each dimension may be 1 through 8192 with at most 16,777,216 pixels combined. Use `--fullscreen` for interactive presentation. Hardware is preferred with software fallback. Pass `--warp` to select the Windows software rasterizer.
 - A snapshot writes a new PNG with no window, sound or editor overlays. An existing file, a render warning or an incompatible option such as `--paused` or `--fullscreen` fails the request. Wait for the process to exit and check its status before reading the frame. A GUI executable can return control to an interactive shell before the process exits.
 - Use `--help` to print the player options. For [machine-readable creation, validation and packaging](automation.md), use the companion `meridian-cli.exe`. The player and CLI work offline.

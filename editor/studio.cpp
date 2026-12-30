@@ -5,6 +5,7 @@
 #include "engine/assets.hpp"
 #include "engine/files.hpp"
 #include "engine/fields.hpp"
+#include "engine/responses.hpp"
 #include <commdlg.h>
 #include <algorithm>
 #include <numbers>
@@ -59,6 +60,10 @@ bool Studio::mayClose() {
         pollProject();
     if (packaging())
         return false;
+    if (actionEdit.active && actionEdit.rows != scene.actions &&
+        MessageBoxW(window, L"Discard changes to the open input actions draft?", L"Meridian",
+                    MB_YESNO | MB_ICONQUESTION) != IDYES)
+        return false;
     if (spriteEdit.entity && MessageBoxW(window, L"Discard the open sprite sheet draft?", L"Meridian",
                                          MB_YESNO | MB_ICONQUESTION) != IDYES)
         return false;
@@ -81,7 +86,14 @@ void Studio::pushSnapshot(std::deque<Snapshot>& stack, Scene&& before) {
     size_t bytes = sizeof(Scene) + before.entities.capacity() * sizeof(Entity) +
                    before.audio.capacity() * sizeof(AudioClip) + before.keys.capacity() * sizeof(Keyframe);
     for (const auto& e : before.entities)
-        bytes += e.path.size() + e.name.size() + e.keys.capacity() * sizeof(TransformKey);
+        bytes += e.path.size() + e.name.size() + e.keys.capacity() * sizeof(TransformKey) +
+                 e.responses.capacity() * sizeof(Response);
+    bytes += before.actions.capacity() * sizeof(Action);
+    for (const auto& action : before.actions) {
+        bytes += action.name.size() + action.bindings.capacity() * sizeof(std::string);
+        for (const auto& binding : action.bindings)
+            bytes += binding.size();
+    }
     for (const auto& a : before.audio)
         bytes += a.path.size();
     bytes +=
@@ -187,6 +199,9 @@ void Studio::loaded(Scene s, const std::string& name) {
     spriteLibrary.clear();
     spriteEdit = {};
     showSprite = false;
+    actionEdit = {};
+    responsePanel = {};
+    showActions = false;
     unusedClips = {};
     scene = std::move(s);
     path = name;
@@ -220,7 +235,7 @@ void Studio::loaded(Scene s, const std::string& name) {
     status = path.empty() ? "New scene" : "Scene opened";
 }
 void Studio::open(const std::string& file) {
-    if (file.empty() || showProject || project.active)
+    if (file.empty() || showProject || project.active || actionEdit.active)
         return;
     try {
         if (mayClose())
@@ -456,16 +471,18 @@ void Studio::duplicate() {
         return;
     std::vector<size_t> source;
     std::unordered_set<uint32_t> used;
-    size_t lights = 0;
+    size_t lights = 0, responses = 0;
     float minX = 1e30f, maxX = -1e30f, limit = 1e6f;
     for (size_t i = 0; i < scene.entities.size(); ++i) {
         auto& e = scene.entities[i];
         used.insert(e.id);
+        responses += e.responses.size();
         if (activeLight(e))
             ++lights;
         if (!chosen.contains(e.id) || e.locked)
             continue;
         source.push_back(i);
+        responses += e.responses.size();
         if (activeLight(e))
             ++lights;
         minX = std::min(minX, e.position.x - .5f * e.size.x);
@@ -478,6 +495,8 @@ void Studio::duplicate() {
         return;
     if (lights > 128)
         return alert(lightLimit);
+    if (responses > maxSceneResponses)
+        return alert("The duplicates would exceed 65,536 input responses in this scene.");
     if (scene.entities.size() + source.size() > objectLimit)
         return alert("The duplicates would exceed 100,000 objects in this scene.");
     uint32_t next = nextId(scene);
@@ -524,7 +543,7 @@ Media& Studio::audio() {
     return *media;
 }
 void Studio::import(const std::string& file) {
-    if (file.empty() || simulating || playing || writer || showProject || project.active)
+    if (file.empty() || simulating || playing || writer || showProject || project.active || actionEdit.active)
         return;
     // A shell drop can arrive outside the ImGui event loop. Keep a pending
     // sheet draft intact instead of switching scenes or changing its revision.
@@ -685,6 +704,7 @@ void Studio::simulate() {
     }
     preview = scene;
     runtime.reset();
+    devices.configure(runtime.input, scene.actions);
     simulating = true;
     paused = false;
     repaint = true;
@@ -697,6 +717,8 @@ void Studio::endPlay() {
     } catch (const std::exception& e) {
         alert(e.what());
     }
+    if (simulating)
+        devices.reset(runtime.input);
     playing = simulating = paused = false;
     preview = {};
     repaint = true;
@@ -812,7 +834,7 @@ void Studio::exportPNG() {
 void Studio::actions() {
     auto& io = I::GetIO();
     // The command palette closes one frame before its requested modal opens.
-    if (showProject || project.active || io.WantTextInput ||
+    if (showProject || project.active || actionEdit.active || io.WantTextInput ||
         I::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || writer)
         return;
     auto pressed = [](ImGuiKey k) { return I::IsKeyPressed(k, false); };
@@ -834,8 +856,10 @@ void Studio::actions() {
     if (pressed(ImGuiKey_F5) && !playing)
         simulate();
     if (simulating) {
-        if (pressed(ImGuiKey_Space))
-            paused = !paused;
+        if (pressed(ImGuiKey_F6) || (pressed(ImGuiKey_Space) && !simulationBound("Space")))
+            togglePause();
+        else if (pressed(ImGuiKey_F7) && paused)
+            singleStep();
         return;
     }
     if (workspace == 2 && pressed(ImGuiKey_Space))

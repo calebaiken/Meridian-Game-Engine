@@ -4,7 +4,7 @@
 
 ## Attach a host
 
-Include [runtime.hpp](../engine/runtime.hpp) and link the `meridian` target. A standalone C++20 host using only the CPU update loop can compile `engine/runtime.cpp`, `engine/scene.cpp`, `engine/physics.cpp`, `engine/sprites.cpp`, `engine/fields.cpp` and `engine/dynamics.cpp` with the repository root on the include path.
+Include [runtime.hpp](../engine/runtime.hpp) and link the `meridian` target. CPU simulation uses the scene, physics, sprites, fields, dynamics, input map and response modules. The host can drive named inputs without polling hardware or constructing a renderer.
 
 This host records when a named action fires, when contact pairs first touch and how far simulation has advanced. Replace each log operation with the appropriate application logic.
 
@@ -44,7 +44,7 @@ All three callbacks are optional. Set them once before entering the host loop. K
 ## One fixed tick
 
 1. The runtime snapshots all action states and calls `beforeStep`. Here `runtime.physics.contacts` is still the prior tick's contact list.
-2. `Physics::step` samples optional [local force fields](fields.md) after the callback, applies gravity and damping, and resolves motion and contacts. The runtime records the completed tick and simulated time.
+2. The runtime applies any [body responses](responses.md) to that snapshot. Then `Physics::step` samples [local force fields](fields.md) at the resulting velocity, applies gravity and damping, and resolves motion and contacts. The runtime records the completed tick and simulated time. A direct call to `Physics::step` bypasses action processing.
 3. `onContact` receives each changed or sustained contact pair in ascending ID-pair order.
 4. `afterStep` sees the updated scene and current contacts.
 
@@ -70,7 +70,9 @@ Hosts driving `Physics::step` directly can create `meridian::PhysicsTotals total
 
 Call `input.set(name, down)` on each transition. Sending the same state repeatedly is safe. Query `tick.input.held(name)`, `pressed(name)` and `released(name)` inside callbacks. Names are case-sensitive, and unknown actions return false.
 
-If a press and release both arrive before a physics tick, their two edge flags survive together with the final held state. Repeated transitions of the same type coalesce. A catch-up frame consumes pending edges on its first tick only. Input submitted inside callbacks waits until the following tick. Outside callbacks, the input queries show pending state. Call `runtime.input.releaseAll()` on focus loss.
+If a press and release both arrive before a physics tick, their two edge flags survive together with the final held state. Repeated transitions of the same type coalesce. A catch-up frame consumes pending edges on its first tick only. Input submitted inside callbacks waits until the following tick. Outside callbacks, the input queries show pending state.
+
+When the window loses focus, call `devices.reset(runtime.input)` for a device host or `map.reset(runtime.input)` for a direct [input map](input-map.md). For direct named input, use `clear()` to discard all pending events, or `cancel(name)` to forget one action. These calls preserve a running tick's snapshot. Use `releaseAll()` only when the next tick should receive actual release edges.
 
 For repeatable runs, deliver recorded actions at the same tick boundaries. Matching wall-clock event times alone may produce different sampling at different render rates.
 

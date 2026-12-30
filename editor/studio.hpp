@@ -2,9 +2,11 @@
 #include "engine/scene.hpp"
 #include "engine/renderer.hpp"
 #include "engine/runtime.hpp"
+#include "engine/button_devices.hpp"
 #include "engine/sprites.hpp"
 #include "engine/media.hpp"
 #include "engine/package.hpp"
+#include "editor/actions.hpp"
 #include "imgui.h"
 #include <windows.h>
 #include <d3d11.h>
@@ -39,6 +41,9 @@ class Studio {
     void open(const std::string&);
     void import(const std::string&);
     bool mayClose();
+    bool simulationKey(unsigned virtualKey, uint32_t flags, bool down);
+    void suspendSimulation() noexcept;
+    void devicesChanged() noexcept { devices.devicesChanged(); }
     bool packaging() const noexcept { return project.job.valid(); }
     bool busy() const {
         return (simulating && !paused) || playing || writer != nullptr || !pendingPNG.empty() ||
@@ -53,6 +58,7 @@ class Studio {
     std::string rigPath;
     std::vector<std::string> rigLabels;
     Runtime runtime;
+    ButtonDevices devices;
     std::unique_ptr<Media> media;
     Scene scene, base, preview, motion;
     struct Snapshot {
@@ -72,7 +78,9 @@ class Studio {
          playing = false;
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
     bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
-    bool showProject = false;
+    bool showActions = false, showProject = false;
+    ActionDraft actionEdit;
+    ResponsePanel responsePanel;
     struct ProjectDialog {
         enum Focus { None, Name, Browse, Done } focus = None;
         bool active = false;
@@ -183,11 +191,20 @@ class Studio {
     void frameSelection();
     void focus();
     void simulate();
+    bool simulationBound(std::string_view token) const noexcept;
+    void togglePause();
+    void singleStep();
+    void sampleDevices();
     void endPlay();
     void seek(double t);
     void toggleMovie();
     void exportFrame();
     void exportPNG();
+    void beginActionEdit(uint32_t id = 0);
+    bool applyActionEdit();
+    void actionDialog();
+    void responseControls(Entity&);
+    bool addResponse(Entity&);
     void projectDialog();
     static const char* projectNameIssue(const std::string& name);
     bool startProject();

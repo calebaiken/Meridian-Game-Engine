@@ -23,11 +23,13 @@ Keep each scene alongside its assets in a project folder. Save with **Ctrl + S**
 | Constrain vertical movement | Shift while moving, or drag the Y handle |
 | Frame, grid, maximize | F / G / F11 |
 | Duplicate, remove, undo, redo | Ctrl + D / Delete / Ctrl + Z / Ctrl + Y |
-| Simulate, pause, step | F5 / Space / the step button next to Pause |
+| Simulate, pause, step | F5 / F6 / F7 while paused. Unbound Space also pauses. |
 | Save as, open, import | Ctrl + Shift + S / Ctrl + O / Ctrl + I |
 | In-app help | F1 |
 
 ## Dimensions and image quality
+
+[Version 0.5.0](docs/release-0.5.0.md) adds input bindings, body responses and deterministic replay to all three dimensions. Open **File > Input actions…** to start. See [the action editor](docs/actions.md) and [scripted input](docs/input-trace.md).
 
 | Dimension | Camera | Physics |
 | --- | --- | --- |
@@ -60,7 +62,7 @@ Use **Audio** to add a local WAV, MP3, FLAC or M4A export at the playhead. WAV i
 
 ## C++ and agent workflows
 
-- [Runtime and action input](docs/runtime.md) covers callbacks, button edges and contact events. A host supplies device mappings and game logic.
+- [Input actions](docs/actions.md) connects keyboard and controller buttons to dynamic bodies. The [runtime](docs/runtime.md) supplies callbacks, button edges and contact events. A host can inject [recorded input](docs/input-trace.md) one fixed tick at a time.
 - [Physics](docs/native-physics.md) covers the solver, units and tuning limits. [Local fields](docs/fields.md) cover attractive and repulsive sources, directional acceleration, vortex flow, masks and delayed activation in every dimension. See [numerical checks](docs/qa-fields.md) for the precision and limitations of those effects.
 - [Automation](docs/automation.md) documents JSON scene creation, inspection, validation, edit operations and deterministic tick counts. Start with `bin\meridian-cli.exe schema`. The CLI has no credential requirement or embedded language model.
 - [Animation](docs/animation.md) and [native media](docs/native-media.md) describe interpolation, audio and frame timing.

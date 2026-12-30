@@ -300,3 +300,36 @@ I reviewed all five changed views. The Simulation text correctly includes scene 
 ### Long destination parent
 
 The independent retry passed with a parent of 181 UTF-16 units. At that length the old staging name took the first license path to 262 units, while the published license path measures 218. The editor preserved the complete parent behind the shortened label. The first attempt identified the missing image, and restoring it allowed the same dialog to publish the project. No editor test folder remained. Separately, the package suite read back a 259-unit license path and rejected a 260-unit path without leaving files.
+
+## Input actions for 0.5
+
+### First integrated run
+
+The two Windows x64 editor suites passed on 30 December 2026. The broader six-suite run ended at 03:41:57 UTC with one separate failure. The command-line action replay test rejected a four-tick tap result. It expected position (0.5, 1.75) m and velocity (6, 2) m/s. The first log omitted the observed values.
+
+| Executable | Built UTC | Result | SHA-256 measured after the run |
+| --- | --- | --- | --- |
+| `test-qa-workbench.exe` | 03:40:56 | 1,039 checks in 5.35 s | `695855aefaf80c9ea0294479b4b7480c12114cd95eb3c5c9f2454cd4d67fe8b4` |
+| `test-editor.exe` | 03:40:47 | 390 checks in 5.06 s | `463fde8bf0cf61347212eeeac1a008bec00c1e27fbf5be88de794b1040e8e38d` |
+
+The independent suite added 63 assertions to the 0.4.0 baseline. It exercised the editor with a software Direct3D device, injected virtual key events, ImGui input and a local gamepad reader. The editor had no native window. The test did not poll a physical controller, send system input or change desktop focus.
+
+- **Authoring.** The command palette opened the action catalog. Escape dismissed the nested picker, and F5 left the draft intact. Right arrow, Space and D-pad right applied as one undoable edit. The renamed action `Drive ## Δ` retained its numeric ID, bindings and response through Undo, Redo, save and reopen.
+- **Locks and conflicts.** A disabled, locked object protected its shared action and response. Selecting a conflicting action or trigger preserved both the acceleration units and the document history. A valid choice in each menu committed one edit and retained the stored Z component.
+- **Motion.** A body started at rest without gravity, damping or contacts. Holding +6 m/s² along X for 20 ticks at 120 Hz produced 1 m/s and 0.0875 m of travel. The displacement follows from summing the 20 updated velocities over the fixed time step. Each result was checked within 0.000001 in its stated units.
+- **Transitions.** One press added 2 m/s. An overlapping binding, a keyboard repeat and the first release left that velocity unchanged. The final release subtracted 0.5 m/s. A complete tap between ticks delivered both edges once. Focus loss cleared a pending press without a release impulse. A held pad needed to return to neutral, and disconnecting it produced no impulse.
+- **Shortcuts.** Bound Space drove the simulated body. F6 paused and resumed, and F7 advanced one paused tick. Help blocked simulation shortcuts. Space still controlled Cinematic playback, where the action did not move the body. Stopping the simulation left the authored document unchanged.
+
+### Action controls and captures
+
+At 03:44:01 UTC the central capture run passed 489 checks and produced 33 PNGs. I inspected all five new views, the revised command menu and the lighting inspectors affected by the additional response section.
+
+The Gamepad search highlighted D-pad right above Right bumper. The action dialog showed the shared key, the other action’s name and the F6 and F7 shortcuts. At 904 × 572 the dialog left 27 pixels above and below. The locked inactive reference appeared first with an unlock instruction. Both response inspectors showed the action, trigger, acceleration units in m/s² and separate X and Y fields without clipping. The captures cover the editor layout. They provide no evidence of input from physical devices.
+
+### Final editor signoff for 0.5.0
+
+**Pass for the tested Windows x64 editor workflows.** The release run completed at 03:49:48 UTC on 30 December 2026. All 47 suites passed. The 1,039 independent checks took 6.65 s, and the 390 regular editor checks took 5.14 s. Both binaries retained the SHA-256 values above. The separate capture run’s 489 checks include the regular checks.
+
+The replay fixture retained the same expected poses. It now allows up to 0.000001 m of planar position error from floating-point substeps and still checks velocity and depth exactly. It also checks numeric types, finite values, stored IDs and response references. All 260 replay checks passed across 50 launches.
+
+I read all six entries of the 1,851,566-byte `Meridian-0.5.0-win64.zip`. Its SHA-256 was `15622300c08e95fd10111b6e6afe52a88cdfc792a7de3a9a3de02384ecdc00e2`. Every entry matched the staging record and installed file. Executables matched the build and release log hashes. License texts matched the vendor sources. The staged editor and player reported file and product version 0.5.0. I did not launch the archived executables.

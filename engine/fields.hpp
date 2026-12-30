@@ -22,6 +22,9 @@ struct FieldStats {
 // Validate every source, including disabled entries. Invalid input throws
 // std::invalid_argument. No external state or source history is required.
 void validateFields(std::span<const ForceField> fields, Dimension dimension);
+// Check the active sources and their eligible targets without applying forces.
+// Use this before changing velocities that will feed the same physics tick.
+void preflightFields(const Scene&, double time, double dt);
 
 // time is the start of the fixed tick in seconds. 0 < dt <= 1 second.
 // Sample at the target center, holding its pose fixed over the tick.

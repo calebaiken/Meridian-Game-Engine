@@ -104,6 +104,8 @@ void Studio::header(float w) {
             repaint = true;
             status = "Reloaded visual assets";
         }
+        if (I::MenuItem("Input actions…"))
+            beginActionEdit();
         I::Separator();
         if (I::MenuItem("Save", "Ctrl+S"))
             save(false);
@@ -160,23 +162,21 @@ void Studio::header(float w) {
     I::BeginDisabled(playing || writer != nullptr);
     if (button(simulating ? "Stop" : "Simulate", 88, 2, 32))
         simulate();
-    hint("Run physics on a copy of the scene  •  F5");
+    hint(simulating ? "Stop simulation  •  F5 or Esc" : "Run physics on a copy of the scene  •  F5");
     I::SameLine();
     I::BeginDisabled(!simulating);
     I::PushFont(symbols, 14);
     if (button(paused ? "\uE768" : "\uE769", 34, 3, 32))
-        paused = !paused;
+        togglePause();
     I::PopFont();
-    hint("Pause or resume  •  Space");
+    hint(simulationBound("Space") ? "Pause or resume  •  F6" : "Pause or resume  •  Space or F6");
     I::SameLine();
     I::PushFont(symbols, 14);
-    if (button("\uE893", 34, 3, 32)) {
-        paused = true;
-        runtime.step(preview);
-        repaint = true;
-    }
+    if (button("\uE893", 34, 3, 32))
+        singleStep();
     I::PopFont();
-    hint("Advance by one physics tick");
+    hint(simulating && !paused ? "Pause and advance one physics tick"
+                               : "Advance one paused physics tick  •  F7");
     I::EndDisabled();
     I::EndDisabled();
     I::SetCursorPos({w - 278, 13});
@@ -712,6 +712,7 @@ void Studio::inspector() {
         changed(number("Bounce", e->restitution, .005f, 0, 1));
         dynamics(e);
     }
+    responseControls(*e);
     I::Spacing();
     float w = (width() - 7) / 2;
     if (button("Duplicate", w, 3))

@@ -1,6 +1,8 @@
 #include "engine/scene.hpp"
 #include "engine/dependencies.hpp"
 #include "engine/fields.hpp"
+#include "engine/input_map.hpp"
+#include "engine/responses.hpp"
 #include "engine/sprites.hpp"
 #include "engine/files.hpp"
 #include "vendor/json.hpp"
@@ -35,6 +37,7 @@ MAP_ENUM(Collider, "box", "sphere")
 MAP_ENUM(LightKind, "off", "point", "spot")
 MAP_ENUM(Alpha, "opaque", "mask", "blend")
 MAP_ENUM(FieldKind, "inverseSquare", "radial", "directional", "vortex")
+MAP_ENUM(ResponseKind, "accelerate", "onPress", "onRelease")
 #undef MAP_ENUM
 static void to_json(json& j, const Vec3& v) {
     j = {v.x, v.y, v.z};
@@ -53,12 +56,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SurfaceMaterial, id, name, albed
                                                 glowColor, alpha, unlit)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SpriteFrame, cell, ticks)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SpriteClip, id, name, columns, rows, fps, frames)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Action, id, name, bindings)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Response, action, kind, vector)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Entity, id, name, path, shape, position, rotation, size,
                                                 velocity, color, roughness, metallic, emission, body,
                                                 collider, mass, friction, restitution, rotateBody,
                                                 angularVelocity, enabled, locked, segments, keys, animation,
                                                 light, material, castShadow, category, mask, sensor,
-                                                spriteClip, flipX, flipY)
+                                                spriteClip, flipX, flipY, responses)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Camera, position, target, fov, span)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Environment, sun, background, intensity, ambient, exposure,
                                                 shadows, sunColor, bloom, threshold, fog, fogColor, sky,
@@ -72,7 +77,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ForceField, id, kind, enabled, c
                                                 speedLimit, start, propagationSpeed, rise, mask)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Scene, name, dimension, style, camera, environment, physics,
                                                 entities, duration, keys, audio, renderScale, materials,
-                                                fields, spriteClips)
+                                                fields, spriteClips, actions)
 
 Camera defaultCamera(Dimension dim) {
     if (dim == Dimension::Flat)
@@ -91,8 +96,8 @@ template <class Key> struct Interval {
 };
 // Caller supplies a nonempty, time-ordered track. Cuts belong to the incoming key.
 template <class Key> static Interval<Key> interval(const std::vector<Key>& keys, double t) {
-    auto i =
-        std::upper_bound(keys.begin(), keys.end(), t, [](double time, const Key& k) { return time < k.time; });
+    auto i = std::upper_bound(keys.begin(), keys.end(), t,
+                              [](double time, const Key& k) { return time < k.time; });
     if (i == keys.begin())
         return {*i, *i, 0};
     const auto& a = *(i - 1);
@@ -199,6 +204,8 @@ void validate(const Scene& s) {
     require(label(s.name) && s.entities.size() <= 100000, "scene name or object count");
     validateFields(s.fields, s.dimension);
     validateSprites(s);
+    validateActions(s.actions);
+    validateResponses(s);
     require(range(s.renderScale, .25f, 2), "render scale");
     check(s.camera);
     const auto& p = s.physics;
@@ -310,9 +317,33 @@ Scene parseScene(const std::string& text) {
     json defaults = Scene{};
     defaults["version"] = 1;
     fields(j, defaults);
+    if (j.contains("actions")) {
+        const auto& actions = j.at("actions");
+        require(actions.size() <= maxActions, "action count");
+        const json action = Action{};
+        for (const auto& entry : actions) {
+            fields(entry, action);
+            if (entry.contains("bindings")) {
+                const auto& bindings = entry.at("bindings");
+                require(bindings.size() <= maxActionBindings, "binding count");
+                for (const auto& binding : bindings)
+                    require(binding.is_string(), "binding name");
+            }
+        }
+    }
     const json e = Entity{}, k = Keyframe{}, a = AudioClip{}, transform = TransformKey{};
+    const json response = Response{};
+    size_t responseCount = 0;
     for (auto& v : j.at("entities")) {
         fields(v, e);
+        if (v.contains("responses")) {
+            const auto& responses = v.at("responses");
+            responseCount += responses.size();
+            require(responses.size() <= maxEntityResponses && responseCount <= maxSceneResponses,
+                    "response count");
+            for (const auto& entry : responses)
+                fields(entry, response);
+        }
         if (v.contains("keys"))
             for (const auto& key : v.at("keys"))
                 fields(key, transform);
@@ -396,6 +427,13 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
     auto objects = std::exchange(scene.entities, {});
     json header = scene;
     header.erase("entities");
+    if (scene.actions.empty())
+        header.erase("actions");
+    else {
+        const json defaults = Action{};
+        for (auto& action : header["actions"])
+            omitDefaults(action, defaults);
+    }
     // Older readers can still load files that do not use field sources.
     if (scene.fields.empty())
         header.erase("fields");
@@ -430,7 +468,7 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
         append(",\n");
     }
     append("  \"entities\": [");
-    const json defaults = Entity{}, keyDefaults = TransformKey{};
+    const json defaults = Entity{}, keyDefaults = TransformKey{}, responseDefaults = Response{};
     bool first = true;
     for (const auto& object : objects) {
         json entry = object;
@@ -438,6 +476,9 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
         if (auto i = entry.find("keys"); i != entry.end())
             for (auto& key : *i)
                 omitDefaults(key, keyDefaults);
+        if (auto i = entry.find("responses"); i != entry.end())
+            for (auto& response : *i)
+                omitDefaults(response, responseDefaults);
         append(first ? "\n    " : ",\n    ");
         append(entry.dump());
         first = false;
