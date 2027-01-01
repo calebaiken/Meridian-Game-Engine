@@ -54,6 +54,8 @@ timeout 90s "${display[@]}" /usr/bin/python3 -B tests/lens-cli.py "$package/meri
     2>&1 | tee "$results/lens-cli.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tests/profile-cli.py "$package/meridian-cli" \
     2>&1 | tee "$results/profile-cli.log" || failed=1
+timeout 60s /usr/bin/python3 -B tests/cast-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/cast-cli.log" || failed=1
 timeout 90s "${display[@]}" /usr/bin/python3 -B tools/check-lens.py "$package/meridian-cli" \
     "$results/optics" 2>&1 | tee "$results/optics.log" || failed=1
 if ((failed)); then echo 'Native validation failed. No release published.' >&2; exit 1; fi

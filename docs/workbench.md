@@ -79,6 +79,16 @@ Middle-drag to pan. Right-drag orbits in Perspective and pans in 2D or a fixed v
 
 Each stored coordinate of the camera and its target stays within ±1,000,000 scene units during navigation. At an outer face, panning can still move along the face and zooming may shift the point under the cursor. In Perspective, framing an object on the boundary can change the viewing direction to keep the object centered.
 
+## Comparing visual styles
+
+Open the style menu beside **2D**, **2.5D** or **3D** above the viewport. The gold check marks the applied style. Hover over a row or use the arrow keys to preview the current shot. Hold **Space** to see the original style and release it to return to the preview. Click a row or press **Enter** to apply it. Press **Esc** or click outside to cancel.
+
+At 1× rendering scale, **Pixel 16-bit** uses up to 180 rows and 16 levels per RGB channel. **Pixel 32-bit** uses up to 360 rows and 64 levels per channel. These limits affect the internal image. Export dimensions stay unchanged. Flat 2D stays unlit in every style.
+
+Changing style makes one undo step for the whole scene. **Ctrl + S** saves the applied style. Temporary previews never enter saves or exports.
+
+In **Cinematic**, applying, undoing (**Ctrl + Z**) or redoing (**Ctrl + Y**) a style preserves the playhead and any unkeyed camera or object pose. Press **K** to record the selected track before scrubbing or switching tracks. To export the draft as a still, choose **Current pose** in [Export frame](#still-images-and-movie-editing).
+
 ## Camera views
 
 Use the view menu beside **Maximize** in Scene or Physics. In Scene or Cinematic, select **Scene camera** in the hierarchy for numeric controls. You can also open **Ctrl + P** and type the name of a view. The choices depend on the scene dimension.

@@ -96,7 +96,29 @@ auto duringTick = solver.contactsFor(scene, 7, triggers);
 
 `overlaps` tests current transforms and returns contacts with zero impulse. It checks the subject's own collision permissions before applying the additional filter. `contactsFor` reads the last completed tick, including transient crossings, and uses the other entity's current category and mask for filtering. Results use the same ascending ID pairs and normal convention as `solver.contacts`. Neither query advances time or changes the contact history.
 
-`QueryFilter` defaults to all categories and all mask bits with `includeSensors` and `includeSolids` enabled. Its `ignore` field excludes one target ID, with zero meaning no exclusion. The query and target must accept each other. For contact queries the target is the other body, and the inclusion flags describe the pair. A sensor subject overlapping a solid therefore counts as a sensor result. Rays classify the hit object itself and expose `RayHit::sensor`. The four-argument ray call uses the default filter.
+`QueryFilter` defaults to all categories and all mask bits with `includeSensors` and `includeSolids` enabled. Its `ignore` field excludes one target ID, with zero meaning no exclusion. The query and target must accept each other. For contact queries the target is the other body, and the inclusion flags describe the pair. A sensor subject overlapping a solid therefore counts as a sensor result. Ray and sphere casts classify the hit object itself and expose its `sensor` flag. The four-argument ray call uses the default filter.
+
+### Sphere and disk casts
+
+Use `Physics::sphereCast` to check clearance along a straight path. It returns an `std::optional<meridian::SphereCastHit>` for the nearest eligible collider. The query uses current poses, ignores target motion and leaves time, contacts and solver statistics unchanged. For the equivalent command and JSON output, see [Cast a ray or sphere from the command line](cast.md).
+
+```cpp
+meridian::QueryFilter solids;
+solids.ignore = 7; // Skip the body carrying the probe.
+solids.includeSensors = false;
+// Origin, direction, maximum center travel in metres, radius in metres.
+auto hit = solver.sphereCast(scene, {0, 2, 0}, {0, -1, 0}, 5.f, .25f, solids);
+```
+
+The probe is a sphere in 3D and a disk in the XY plane in 2D and 2.5D. In planar modes it ignores the target layer and the direction's Z component. Both returned positions retain the origin's Z and the normal has zero Z. Boxes follow the collider orientation. The calculation accounts for the rounded clearance region around each edge and corner.
+
+* `distance` is the center's travel in metres, independent of direction magnitude. Both range endpoints count. Equal computed distances favor the smaller entity `id`.
+* For a positive radius, `center` is the probe center at first contact, `point` is the nearest point on the target surface and `normal` is its outward unit normal. An overlap or tangency at the origin sets `initialOverlap` and returns zero travel, even when moving away. Inside a box the nearest face wins, breaking ties in local X, Y, Z order and choosing the positive side at zero. Coincident sphere centers use the opposite of the projected unit direction.
+* Radius zero delegates to `raycast`. Then `center` and `point` both equal the ray hit position. A ray starting inside returns the origin and a normal opposite the ray.
+
+Pass a finite origin, a finite nonnegative radius and a finite, nonzero direction in the active dimensions. The native range accepts nonnegative values including positive infinity. Range zero tests just the origin and still requires a valid direction. Invalid input and a miss both return an empty optional.
+
+The query compares travel in double precision before returning float values. A positive-radius cast skips hits whose distance or positions exceed the finite float range. It applies no resting-contact tolerance. Very small gaps and near tangencies remain sensitive to rounding, particularly at large coordinates. Each call scans the scene once and uses fixed-size temporary storage.
 
 ### Forces and moments
 

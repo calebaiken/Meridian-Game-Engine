@@ -20,7 +20,7 @@ constexpr Entry entries[] = {
     {"meshVS", "vs_5_0"},        {"shadowVS", "vs_5_0"},       {"fullscreenVS", "vs_5_0"},
     {"surfacePS", "ps_5_0"},     {"shadowPS", "ps_5_0"},       {"backdropPS", "ps_5_0"},
     {"finishPS", "ps_5_0"},      {"bloomExtractPS", "ps_5_0"}, {"bloomReducePS", "ps_5_0"},
-    {"bloomExpandPS", "ps_5_0"}, {"accumulatePS", "ps_5_0"},
+    {"bloomExpandPS", "ps_5_0"}, {"accumulatePS", "ps_5_0"},   {"contactPS", "ps_5_0"},
 };
 
 void check(HRESULT result, const char* operation, Entry entry) {

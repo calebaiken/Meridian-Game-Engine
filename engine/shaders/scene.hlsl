@@ -54,12 +54,12 @@ struct Surface {
     nointerpolation uint id:TEXCOORD6;
 };
 struct Fullscreen { float4 position:SV_Position; float2 uv:TEXCOORD0; };
-struct Shaded { float4 color:SV_Target0; uint id:SV_Target1; };
+struct Shaded { float4 color:SV_Target0; uint id:SV_Target1; float3 indirect:SV_Target2; };
 
 Fullscreen fullscreenVS(uint index:SV_VertexID) {
     Fullscreen v;
     v.uv=float2((index<<1)&2,index&2);
-    v.position=float4(v.uv*float2(2,-2)+float2(-1,1),0,1);
+    v.position=float4(v.uv*float2(2,-2)+float2(-1,1),1,1);
     return v;
 }
 Surface meshVS(Vertex v, Instance data) {
@@ -199,7 +199,8 @@ float3 directLobe(float3 base,float3 n,float3 v,float3 l,float nl,float rough,fl
     return ((1-f)*diffuse/PI+D*G*f)*nl;
 }
 #include "lights.hlsli"
-float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float metal,float ao) {
+float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float metal,float ao,
+           out float3 indirect) {
     float3 direct=directLobe(base,n,v,sunIntensity.xyz,nl,rough,metal)*lit*sunIntensity.w*sunlight.rgb;
     float3 f0=lerp(.04,base,metal);
     float3 diffuse=base*(1-metal);
@@ -217,7 +218,8 @@ float3 pbr(float3 base,float3 n,float3 v,float nl,float lit,float rough,float me
         float3 irradiance=skyDiffuse(n)*diffuse*(1-fresnel(f0,nv));
         ambient=irradiance+skySpecular(r,nv,rough,f0);
     }
-    return direct+ambient*backgroundAmbient.w*ao;
+    indirect=ambient*backgroundAmbient.w*ao;
+    return direct+indirect;
 }
 Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     if(!twoSided && !front)discard;
@@ -228,7 +230,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     float3 emission=glowNormal.rgb;
     if(maps&16)emission*=readMap(mapEmissive,i,4).rgb;
     emission+=base*i.metalEmission.y;
-    float3 outColor;
+    float3 outColor,indirect=0;
     if(unlit || dimension==Flat) {
         outColor=filmic()?displayLinearToScene(base*eyeExposure.w)+emission:base+emission;
     } else {
@@ -256,7 +258,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
             if(maps&8)ao=lerp(1,readMap(mapOcclusion,i,3).r,materialParams.z);
             rough=mr.y*i.tint.w;
             metal=max(mr.x,i.metalEmission.x);
-            color=pbr(base,n,v,nl,lit,rough,metal,ao);
+            color=pbr(base,n,v,nl,lit,rough,metal,ao,indirect);
         } else if(style==Cartoon) {
             float band=nl*lit;
             float3 paint=band<.18?float3(.24,.22,.35):band<.57?float3(.63,.59,.64):float3(1,.94,.88);
@@ -268,11 +270,15 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
     }
     if(fog.w>0 && dimension!=Flat) {
         float path=fixedView() ? axialDepth(i.position.z) : length((eyeExposure.xyz-i.wp)+eyeOffset.xyz);
-        outColor=lerp(fog.rgb,outColor,exp(-fog.w*path));
+        float transmission=exp(-fog.w*path);
+        outColor=lerp(fog.rgb,outColor,transmission);
+        indirect*=transmission;
     }
     Shaded s;
     s.color=float4(min(outColor,64000),alphaMode==2?texel.a:1);
     s.id=i.id;
+    // Saturated channels no longer retain the direct/indirect split.
+    s.indirect=outColor<64000 ? indirect : 0;
     return s;
 }
 
@@ -333,35 +339,70 @@ int2 clampPixel(int2 p) { return clamp(p,int2(0,0),int2(resolution.xy)-1); }
 uint objectAt(int2 p) { return sceneID.Load(int3(clampPixel(p),0)); }
 float3 colorAt(int2 p) { return sceneColor.Load(int3(clampPixel(p),0)).rgb; }
 float depthAt(int2 p) {
-    float z=sceneDepth.Load(int3(clampPixel(p),0));
+    float z=sceneDepth.Load(int3(p,0));
     return fixedView() ? axialDepth(z) : projection.w/(z-projection.z);
 }
-float3 viewPosition(int2 p) {
-    float z=depthAt(p);
-    float2 s=(p+.5)/resolution.xy*float2(2,-2)+float2(-1,1);
-    return fixedView() ? float3(s/projection.xy,z) : float3((s-pupil.xy)/projection.xy,1)*z;
+float3 sampleOffset(int2 p,int2 offset,float centerZ,float2 pixelSize,float2 ray) {
+    // Use the same pixel for the ray displacement and the depth lookup.
+    // Offscreen rays otherwise invent a lip along a tilted plane.
+    int2 q=clampPixel(p+offset);
+    float z=depthAt(q),dz=z-centerZ;
+    // Subtract in the local tangent frame. A depth change moves along the
+    // perspective ray, while the image-plane displacement scales with z.
+    return float3((q-p)*pixelSize*(fixedView()?1:z)+ray*dz,dz);
 }
 // Estimate small-scale contact shading from depth. Reject discontinuities
 // when estimating the tangent plane and attenuate occlusion in world units.
-float occlusion(int2 p) {
-    float3 center=viewPosition(p);
-    float3 l=center-viewPosition(p-int2(1,0)),r=viewPosition(p+int2(1,0))-center;
-    float3 b=center-viewPosition(p-int2(0,1)),t=viewPosition(p+int2(0,1))-center;
-    float3 n=cross(abs(l.z)<abs(r.z)?l:r,abs(b.z)<abs(t.z)?b:t);
+float occlusion(int2 p,float centerZ) {
+    float2 pixelSize=float2(2,-2)/(resolution.xy*projection.xy);
+    float2 ray=fixedView()?0:(p+.5)*pixelSize+(float2(-1,1)-pupil.xy)/projection.xy;
+    float3 l=-sampleOffset(p,int2(-1,0),centerZ,pixelSize,ray);
+    float3 r=sampleOffset(p,int2(1,0),centerZ,pixelSize,ray);
+    float3 b=-sampleOffset(p,int2(0,-1),centerZ,pixelSize,ray);
+    float3 t=sampleOffset(p,int2(0,1),centerZ,pixelSize,ray);
+    // A clamped neighbor at the center has no usable tangent.
+    bool left=p.x>0 && (p.x+1>=resolution.x || abs(l.z)<abs(r.z));
+    bool bottom=p.y>0 && (p.y+1>=resolution.y || abs(b.z)<abs(t.z));
+    float3 n=cross(left?l:r,bottom?b:t);
     n*=rsqrt(max(dot(n,n),1e-20));
-    float radius=clamp(resolution.y*projection.y*.17/(fixedView()?1:center.z),2,47);
+    float radius=clamp(resolution.y*projection.y*.17/(fixedView()?1:centerZ),2,47);
     float sum=0;
-    // Rotate the sample spiral between adjacent pixels without frame-to-frame
-    // jitter. This breaks up concentric bands on smooth shadow receivers.
-    float phase=2*PI*frac(52.982*frac(dot(float2(p),float2(.06711,.00584))));
-    float2 dir=float2(cos(phase),sin(phase));
-    [unroll] for(int k=0;k<14;k++) {
-        float3 delta=viewPosition(p+int2(round(dir*(1.52+radius*(k+.5)/14))))-center;
-        float d2=dot(delta,delta);
-        sum+=max(0,dot(n,delta)*rsqrt(d2+1e-9)-.085)*saturate(1-d2*5);
-        dir=mul(float2x2(-.7374,.6755,-.6755,-.7374),dir);
+    // Sample four quadrants at each distance. Small, stable rotations hide
+    // radial steps without reorienting the entire kernel at every pixel.
+    static const float2 ring[3]={float2(.9396926,.3420201),float2(.4226183,.9063078),
+                                 float2(.8191520,.5735764)};
+    float phase=.32*(frac(52.982*frac(dot(float2(p),float2(.06711,.00584))))-.5);
+    [unroll] for(int k=0;k<3;k++) {
+        float2 dir=ring[k]+phase*float2(-ring[k].y,ring[k].x);
+        int2 offset=int2(round(dir*(1.9+radius*(k+.5)/3)));
+        [unroll] for(int j=0;j<4;j++) {
+            float3 delta=sampleOffset(p,offset,centerZ,pixelSize,ray);
+            float d2=dot(delta,delta);
+            sum+=max(0,dot(n,delta)*rsqrt(d2+1e-9)-.085)*saturate(1-d2*5);
+            offset=int2(-offset.y,offset.x);
+        }
     }
-    return 1-min(.48,sum*.090);
+    return min(.48,sum*.105);
+}
+// Subtract the occluded part of the incident environment before adding
+// translucent layers. Only opaque/MASK fragments supply depth and light.
+[earlydepthstencil]
+float4 contactPS(Fullscreen input):SV_Target {
+    int2 p=int2(input.position.xy);
+    float3 indirect=sceneColor.Load(int3(p,0)).rgb;
+    float z=depthAt(p);
+    bool lit=any(indirect);
+    float blocked=0;
+    [branch] if(lit) blocked=occlusion(p,z);
+    // Reuse the two directly adjacent estimates in this 2x2 pixel quad.
+    // Reject depth breaks, transparent background and unlit neighbors.
+    float2 tap=float2(blocked,lit?z:-1);
+    float2 dx=ddx_fine(tap)*((p.x&1)?-1:1);
+    float2 dy=ddy_fine(tap)*((p.y&1)?-1:1);
+    float2 w=saturate(1-abs(float2(dx.y,dy.y))*25);
+    blocked+=dot(w,float2(dx.x,dy.x))/(1+w.x+w.y);
+    if(!lit || blocked<=0) discard;
+    return float4(indirect*blocked,0);
 }
 
 #include "bloom.hlsli"
@@ -388,7 +429,6 @@ static const float3 inkColor=float3(.086,.055,.115);
 float4 accumulatePS(Fullscreen input):SV_Target {
     int2 p=clampPixel(int2(input.uv*resolution.xy));
     float3 c=style<=Pixel32 ? colorAt(p) : filteredColor(input.uv);
-    if(dimension!=Flat && style==Cinematic && objectAt(p)) c*=occlusion(p);
     if(style==Cartoon) {
         uint id=objectAt(p);
         if(id && any(neighbors(p)!=id)) c=displayLinearToScene(fromDisplay(inkColor));
@@ -397,7 +437,6 @@ float4 accumulatePS(Fullscreen input):SV_Target {
 }
 float4 finishPS(Fullscreen input):SV_Target {
     int2 p=clampPixel(int2(input.uv*resolution.xy));
-    uint id=objectAt(p);
     bool retro=style<=Pixel32;
     float3 c;
     if(retro) {
@@ -408,11 +447,11 @@ float4 finishPS(Fullscreen input):SV_Target {
         c=round(index*255.0/steps)/255.0;
     } else {
         c=filteredColor(input.uv);
-        if(id && dimension!=Flat && style==Cinematic && post.z==0) c*=occlusion(p);
         [branch] if(post.x>0) c+=post.x*bloomColor.SampleLevel(screenSampler,input.uv,0);
         c=tonemap(c);
     }
-    if(selected || (style==Cartoon && post.z==0)) {
+    [branch] if(selected || (style==Cartoon && post.z==0)) {
+        uint id=objectAt(p);
         uint4 adjacent=neighbors(p);
         if(any(adjacent!=id)) {
             if(selected && (id==selected||any(adjacent==selected)))

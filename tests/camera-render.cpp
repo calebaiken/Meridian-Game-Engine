@@ -263,30 +263,57 @@ void contact(Renderer& renderer) {
     scene.style = Style::Cinematic;
     auto& mat = scene.materials.emplace_back();
     mat.id = 1;
-    mat.unlit = true;
     const Vec3 gray{.5f, .5f, .5f};
     box(scene, {0, -.05f, 0}, {8, .1f, 8}, gray).material = 1;
     box(scene, {0, .08f, 0}, {1.2f, .16f, 1.2f}, gray).material = 1;
-    const auto close = draw(renderer, scene);
-    scene.camera.position.z = -120;
-    const auto distant = draw(renderer, scene);
-    const auto flat = channel(close, 10, 10);
-    int peak = 0, shaded = 0, worst = 0;
-    for (int y = 0; y < height; ++y)
-        for (int x = 0; x < width; ++x) {
-            const int code = channel(close, x, y);
-            const int radius = std::max(std::abs(x - width / 2), std::abs(y - height / 2));
-            if (radius >= 31 && radius <= 45) {
-                peak = std::max(peak, flat - code);
-                shaded += flat - code >= 2;
+    for (auto& e : scene.entities)
+        e.roughness = .8f;
+    for (bool unlit : {true, false}) {
+        mat.unlit = unlit;
+        scene.camera.position.z = -12;
+        scene.entities[1].enabled = false;
+        const auto clear = draw(renderer, scene);
+        expect(pick(renderer, scene, 0, 0) == 1, "Missing clear floor");
+        scene.entities[1].enabled = true;
+        const auto close = draw(renderer, scene);
+        expect(pick(renderer, scene, 0, 0) == 2 && pick(renderer, scene, 1, 0) == 1,
+               "Missing contact step or receiver");
+        scene.camera.position.z = -120;
+        const auto distant = draw(renderer, scene);
+        expect(pick(renderer, scene, 0, 0) == 2, "Distant step was culled");
+        int peak = 0, shaded = 0, worst = 0, change = 0;
+        for (int y = 0; y < height; ++y)
+            for (int x = 0; x < width; ++x) {
+                const int radius = std::max(std::abs(x - width / 2), std::abs(y - height / 2));
+                if (radius >= 31 && radius <= 45) {
+                    const int drop = channel(clear, x, y) - channel(close, x, y);
+                    peak = std::max(peak, drop);
+                    shaded += drop >= 2;
+                }
+                for (int k = 0; k < 3; ++k) {
+                    const int nearCode = channel(close, x, y, k), farCode = channel(distant, x, y, k);
+                    const int ref = channel(clear, x, y, k);
+                    worst = std::max(worst, std::abs(nearCode - farCode));
+                    change = std::max({change, std::abs(nearCode - ref), std::abs(farCode - ref)});
+                }
+                if (channel(clear, x, y, 3) != 255 || channel(close, x, y, 3) != 255 ||
+                    channel(distant, x, y, 3) != 255)
+                    throw std::runtime_error("Nonopaque contact chart");
             }
-            worst = std::max(worst, std::abs(code - channel(distant, x, y)));
+        const int flat = channel(close, 10, 10);
+        std::cout << (unlit ? "Unlit" : "Ambient") << " contact, reference " << flat << ", " << shaded
+                  << " receiver pixels, peak drop " << peak << ", maximum RGB change " << change
+                  << ", moving the eye " << worst << '\n';
+        expect(worst <= 2, "Orthographic AO changed scale with camera distance");
+        if (unlit) {
+            expect(flat >= 125 && flat <= 130 && change <= 1, "Contact shading darkened unlit gray");
+        } else {
+            // At normal incidence the analytic sky gives red radiance
+            // .57 * (linear(.5) + .04 * (1 - .58 * .8)), about 120 display codes.
+            expect(flat >= 118 && flat <= 122 && peak >= 12 && shaded > 900,
+                   "Missing world-scale cinematic contact shading");
         }
-    std::cout << "Contact shading " << shaded << " receiver pixels, peak " << peak
-              << ", max change after moving the eye " << worst << '\n';
-    expect(flat >= 125 && flat <= 130 && peak >= 12 && shaded > 900,
-           "Missing world-scale cinematic contact shading");
-    expect(worst <= 2, "Orthographic AO changed scale with camera distance");
+    }
 }
 
 void panning(Renderer& renderer) {

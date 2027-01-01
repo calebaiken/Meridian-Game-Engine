@@ -13,6 +13,7 @@ Linux uses `./meridian-cli` beside `./Meridian`. The [Linux build](linux.md) use
 | `inspect-model FILE.glb [--clip INDEX [--time SECONDS]]` | Imported geometry, textures, storage, warnings and animation clips, with optional sampled bounds and linear RGBA factors |
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
+| `cast FILE --origin X Y Z --direction X Y Z --distance M [--radius R]` | [First collision along a ray, disk or sphere path](cast.md), including the contact point, travel distance and outward normal |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
 | `profile FILE [--frames N] [--warmup N] [--fps RATE] [--time SECONDS]` | [Offscreen per-frame timings and renderer statistics](#profile-an-offscreen-sequence) |
 | `render FILE --out IMAGE.png [--view VIEW] [--lens-samples N]` | PNG frame and JSON renderer statistics |

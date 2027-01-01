@@ -275,7 +275,8 @@ void Studio::drawViewport(int w, int h) {
                       : film     ? motion
                                  : scene,
                       w, h, grid && !film && !simulating, editing ? selection : 0,
-                      editing && chosen.size() > 1 ? &chosen : nullptr, editing ? previewTaper() : nullptr);
+                      editing && chosen.size() > 1 ? &chosen : nullptr, editing ? previewTaper() : nullptr,
+                      stylePreview);
         viewportError.clear();
         repaint = false;
     } catch (const std::exception& e) {
@@ -305,27 +306,146 @@ void Studio::retryPanel(ImVec2 origin, int width, int height) {
     }
     I::EndChild();
 }
+void Studio::styleSelector(float width) {
+    const bool blocked = simulating || playing || writer || liveEdit || drag.mode || viewMoved;
+    const auto current = int(scene.style);
+    const char* label = styles[current];
+    const float room = width - I::GetFrameHeight() - I::GetStyle().FramePadding.x;
+    if (I::CalcTextSize(label).x > room) {
+        if (scene.style == Style::Pixel16)
+            label = "Pixel 16";
+        else if (scene.style == Style::Pixel32)
+            label = "Pixel 32";
+        else if (scene.style == Style::Cinematic)
+            label = "Cinema";
+    }
+    I::BeginDisabled(blocked);
+    I::SetNextItemWidth(width);
+    I::SetNextWindowSizeConstraints({348, 0}, {348, 430});
+    I::PushStyleVar(ImGuiStyleVar_WindowPadding, {10, 10});
+    const bool wasOpen = styleMenuOpen;
+    styleMenuOpen = I::BeginCombo("##style", label);
+    I::PopStyleVar();
+    std::optional<Style> candidate;
+    if (!styleMenuOpen) {
+        hint("Visual style   •   Hover or use arrow keys to preview");
+    } else {
+        const bool flat = scene.dimension == Dimension::Flat;
+        const char* details[] = {
+            "180 rows   /   16 levels",
+            "360 rows   /   64 levels",
+            flat ? "Unlit colors" : "Smooth lighting",
+            flat ? "Ink outlines" : "Banded light and ink",
+            flat ? "Unlit in 2D" : "Physical lighting and HDR",
+            flat ? "Unlit at 1.5× scale" : "Physical light at 1.5× scale",
+        };
+        static_assert(std::size(details) == std::size(styles));
+        const bool cancel = blocked || I::GetIO().AppFocusLost || I::IsKeyPressed(ImGuiKey_Escape, false);
+        // Mouse movement can leave the keyboard focus on a different row. Reserve
+        // activation keys so Enter always accepts the preview the user sees.
+        const auto owner = I::GetID("##compareStyle");
+        I::SetKeyOwner(ImGuiKey_Space, owner);
+        I::SetKeyOwner(ImGuiKey_Enter, owner);
+        I::SetKeyOwner(ImGuiKey_KeypadEnter, owner);
+        const bool original = I::IsKeyDown(ImGuiKey_Space);
+        const bool enter = wasOpen && (I::IsKeyPressed(ImGuiKey_Enter, false) ||
+                                       I::IsKeyPressed(ImGuiKey_KeypadEnter, false));
+        std::optional<Style> apply;
+        I::PushFont(ui, 16);
+        I::PushStyleVar(ImGuiStyleVar_ItemSpacing, {7, 4});
+        I::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, {0, .5f});
+        I::TextColored(color(gold), "Visual style    /    %s", dimensions[int(scene.dimension)]);
+        I::Separator();
+        // Only the preview gets a filled row. Keep the applied style marked
+        // even when the adjacent row is being compared.
+        I::PushStyleColor(ImGuiCol_Header, color(panel, 0));
+        // After a pointer move, resume arrow navigation from the visible preview.
+        constexpr ImGuiSelectableFlags rowFlags = ImGuiSelectableFlags_NoAutoClosePopups |
+                                                  ImGuiSelectableFlags(ImGuiSelectableFlags_SetNavIdOnHover);
+        for (int i = 0; i < int(std::size(styles)); ++i) {
+            const auto row = I::GetCursorScreenPos();
+            const float available = I::GetContentRegionAvail().x;
+            const bool pressed = I::Selectable(styles[i], i == current, rowFlags, {0, 28});
+            if (i == current)
+                I::SetItemDefaultFocus();
+            const bool previewing = I::IsItemHovered() && !original;
+            if (previewing && i != current)
+                candidate = Style(i);
+            if (previewing && (pressed || enter))
+                apply = Style(i);
+            float left = I::CalcTextSize(styles[i]).x + 12;
+            if (i == current) {
+                I::RenderCheckMark(I::GetWindowDrawList(), {row.x + left - 5, row.y + 7}, ink(gold), 14);
+                left += 18;
+            }
+            const float right = available - I::CalcTextSize(details[i]).x;
+            if (right >= left)
+                I::GetWindowDrawList()->AddText({row.x + right, row.y + 6}, ink(previewing ? cream : muted),
+                                                details[i]);
+            else if (fittedText({row.x + left, row.y + 6}, available - left, muted, details[i]) && previewing)
+                I::SetTooltip("%s", details[i]);
+        }
+        I::PopStyleColor();
+        I::Separator();
+        note("Row limits at 1×. Levels per RGB channel.");
+        txt(original ? gold : cream, original ? "Original    /    Release Space to preview"
+                                              : "Hold Space for original    /    Esc cancels");
+        I::PopStyleVar(2);
+        I::PopFont();
+        if (cancel || apply) {
+            I::CloseCurrentPopup();
+            styleMenuOpen = false;
+            candidate.reset();
+        }
+        I::EndCombo();
+        if (apply && !cancel)
+            commit("Shading changed", *apply);
+    }
+    I::EndDisabled();
+    if (candidate != stylePreview) {
+        stylePreview = candidate;
+        repaint = true;
+    }
+}
+
 void Studio::screen() {
     if (!wideView) {
         I::SetCursorPos({10, 8});
         const char* tabs[] = {"Scene", "Physics", "Cinematic"};
         const bool narrow = I::GetWindowWidth() < 570;
+        // Anchor the style selector at its usual right inset. Give the longest
+        // dimension label enough room on both Segoe UI and wider system fonts.
+        const auto padding = I::GetStyle().FramePadding;
+        const float gap = I::GetStyle().ItemSpacing.x;
+        const float styleWidth = narrow ? 116.f : 127.f;
+        const float dimensionWidth =
+            std::max(narrow ? 62.f : 70.f, I::CalcTextSize(dimensions[int(Dimension::Layered)]).x +
+                                               I::GetFrameHeight() + padding.x + 4);
+        const float dimensionX =
+            I::GetWindowWidth() - (narrow ? 10.f : 11.f) - styleWidth - gap - dimensionWidth;
         I::BeginDisabled(simulating || playing || writer);
+        if (narrow) {
+            float tabRoom = dimensionX - I::GetCursorPosX() - gap - 4; // Two 2 px gaps between tabs.
+            for (auto tab : tabs)
+                tabRoom -= I::CalcTextSize(tab).x;
+            I::PushStyleVar(ImGuiStyleVar_FramePadding,
+                            {std::clamp(std::floor(tabRoom / 6), 0.f, padding.x), padding.y});
+        }
         for (int i = 0; i < 3; i++) {
             if (i)
                 I::SameLine(0, 2);
             if (button(tabs[i], narrow ? 0 : 86, i == workspace ? 1 : 0, 29))
                 switchWorkspace(i);
         }
-        I::SameLine(I::GetWindowWidth() - (narrow ? 195 : 215));
+        if (narrow)
+            I::PopStyleVar();
+        I::SameLine(dimensionX);
         auto d = scene.dimension;
-        if (choice("##dimension", d, dimensions, narrow ? 62 : 70))
+        if (choice("##dimension", d, dimensions, dimensionWidth))
             changeDimension(d);
         hint("Dimension   •   XY, layered XY or full XYZ");
         I::SameLine();
-        if (choice("##style", scene.style, styles, narrow ? 116 : 127))
-            commit("Shading changed");
-        hint("Visual style   •   Independent of scene dimension");
+        styleSelector(styleWidth);
         I::EndDisabled();
     }
     const auto pos = I::GetWindowPos();

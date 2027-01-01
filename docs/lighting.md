@@ -10,6 +10,18 @@ Open [the three-light setup](checks/lighting.meridian) to compare a matte receiv
 4. Assign a shared surface to edit instances together. Color and emissive maps are sampled in sRGB. Normal and packed occlusion, roughness and metallic maps are data. A texture can be used in both roles, with separate views. Alpha may be opaque, cut out or blended. An alpha cutout rejected by the shader also leaves the ID target unchanged.
 5. Fog blends in scene-linear color with transmission `exp(-density × distance)`. The bloom threshold is the brightest linear RGB channel before camera exposure. A value of zero for bloom intensity releases all effect surfaces. The 2D view is unlit. Its temporary perspective lighting preview leaves the scene and camera keys unchanged.
 
+## Cinematic contact shading
+
+In 2.5D and 3D, **Cinematic** estimates how much of the environment is blocked near opaque surfaces and cutouts. To see what it contributes, turn off **Cast shadows**, keep **Ambient** above zero and move a box just above a lit plane. Lower **Ambient** to zero to disable the effect. The directional and local lights still have their own shadow controls.
+
+The renderer stores the diffuse and reflected environment light reaching each visible surface after material occlusion and fog transmission. It estimates nearby occlusion from the current view's depth and subtracts up to 48% of that stored contribution. This preserves emission, unlit artwork, direct lighting and fog color up to HDR rounding. An opaque unlit object can still block light on the floor. Alpha-blended layers draw afterward. Use a cutout material when the solid parts should write contact depth.
+
+Twelve depth samples cover three distances in four quadrants. Each pixel can share estimates with the two adjacent pixels in its raster quad. A depth difference of four centimetres or more prevents that sharing. The small screen-space neighborhood cannot see hidden or offscreen geometry. Thin objects, isolated edges and motion at reduced internal resolution can still show bands. This is a local approximation to ambient occlusion.
+
+The contact pass draws a triangle at the far plane with a greater-than test against the read-only scene depth. Empty background pixels fail this test before the pixel shader runs. The same texture supplies the depth samples. This adds no second depth image. See the [contact quality and timing checks](qa-contact.md).
+
+Run [the matched lighting check](../tools/check-contact.py) with a 0.14 command launcher, the new command launcher, an unused output directory and either `--hardware` or `--warp`. It saves paired studio renders, step heights, edge profiles and a machine-readable report. The [independent renderer checks](../tests/qa-contact.cpp) also cover mixed lighting, color preservation, transparency, focus, bloom and render target use.
+
 ## Cost controls
 
 For distance `d`, radius `a` and range `R`, punctual attenuation is `max(0, 1 - (d/R)^4)^2 / max(d², a²)`. A spot uses a smooth interpolation between the outer and inner cone cosines. Source intensity is a relative renderer control. No photometric calibration to real fixtures is assumed.
@@ -18,7 +30,9 @@ The CPU projects a conservative box for each of up to 128 enabled local lights. 
 
 Shadow requests are ranked by distance to the eye, then by ID. Sixteen faces are available. A spot costs one and a point costs six. If an entire request cannot fit, the light stays on without its shadows. Objects outside the camera view can still cast. Local faces use 256², 512² or 768² depth texels depending on style, with comparisons clamped inside the atlas cell. The sun uses a separate 1024², 2048² or 3072² map. The [slope correction](shading.md) applies to the sun. Thin geometry at grazing angles, local shadow acne and visible edges of the finite maps remain possible.
 
-Color, depth and object ID share a 96 MiB working budget. The flat 2D pass paints in layer order and releases the depth texture unless an enabled imported model needs it for its own parts. The retro modes use 16-bit floats for all four color channels and explicit final byte rounding. Other modes use packed unsigned R11G11B10 floats. In perspective views outside the retro modes, enabled bloom uses at most six half-resolution levels rounded up, terminating at 1 × 1. The first pass removes the threshold while preserving hue. Coarser levels are blended back with weight 0.68, leaving 0.32 at the finer level. A uniform signal has unit filter gain before intensity. The output transform is performed once after this composition. Bloom does not change picking.
+Color, depth, IDs, indirect lighting and the [exposure accumulator](exposure.md#gpu-work-and-storage) share a 96 MiB working budget. The flat 2D pass paints in layer order and releases the depth texture unless an enabled imported model needs it for its own parts. The retro modes use 16-bit floats for all four color channels and explicit final byte rounding. Other modes use packed unsigned R11G11B10 floats. Single-view Cinematic contact adds four bytes per internal pixel. Sampled Cinematic exports use that space in place of the pick buffer.
+
+In 2.5D and 3D outside the retro modes, enabled bloom uses at most six half-resolution levels rounded up, terminating at 1 × 1. The first pass removes the threshold while preserving hue. Coarser levels are blended back with weight 0.68, leaving 0.32 at the finer level. A uniform signal has unit filter gain before intensity. The output transform is performed once after this composition. Bloom does not change picking.
 
 ## Renderer telemetry
 
@@ -31,7 +45,7 @@ Color, depth and object ID share a 96 MiB working budget. The flat 2D pass paint
 | `lightGridBytes`, `shadowAtlasBytes` | Logical local tile and depth-map storage |
 | `bloomPasses`, `bloomBytes` | Effect passes and retained level payload |
 | `exposureSamples`, `accumulationBytes` | Scene samples in this exposure and the single RGBA32F surface used to [average them](exposure.md). A sharp image uses zero accumulation bytes |
-| `targetBytes` | Color, ID, depth, final output, both shadow maps, bloom and exposure accumulation combined. Avoid adding the individual counters again |
+| `targetBytes` | Color, ID, depth, indirect light, final output, both shadow maps, bloom and exposure accumulation combined. Avoid adding the individual counters again |
 | `uploadBytes`, `animatedBytes`, `posesEvaluated` | Instance stream bytes, animated vertex uploads and pose sampling calls |
 | `assetBytes`, `rigBytes`, `skyBytes` | Tracked asset payload and specific rig and environment counters. These can overlap |
 | `assetLoads`, `mapLoads`, `skyLoads`, `materialUpdates` | Resource work in this frame, useful for checking repeated draws and invalidations |

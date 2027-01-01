@@ -27,7 +27,7 @@ Each sample updates camera and transform tracks, sprite cells, imported animatio
 
 ## GPU work and storage
 
-Each view uses the existing color, object ID and depth targets. The accumulation shader applies cinematic contact shading and cartoon outlines using that sample's own depth and IDs. It also resolves supersampling before writing into one additive RGBA32F surface. Each time contributes `1 / count` divided equally between its views. For three times with 8, 1 and 1 views, the first eight views each receive 1/24 and the others each receive 1/3. The GPU performs bloom extraction, exposure, tone mapping and any retro palette conversion once on the mean. The host reads back one final RGBA8 image.
+Each view evaluates [Cinematic contact shading](lighting.md#cinematic-contact-shading) on opaque and cutout surfaces before drawing translucent layers. Cartoon outlines use that view's own IDs. The accumulation shader resolves supersampling before writing into one additive RGBA32F surface. Each time contributes `1 / count` divided equally between its views. For three times with 8, 1 and 1 views, the first eight views each receive 1/24 and the others each receive 1/3. The GPU performs bloom extraction, exposure, tone mapping and any retro palette conversion once on the mean. The host reads back one final RGBA8 image.
 
 The additive shader and blend state are created only for an exposure with multiple views. This mode requires a renderable, blendable and sampleable RGBA32F format. On unsupported devices, use the sharp path with one instant and zero aperture. A subsequent ordinary or single-view draw releases the accumulation texture. Its size is independent of the number of samples.
 
@@ -42,7 +42,9 @@ The additive shader and blend state are created only for an exposure with multip
 | `width`, `height` | Internal scene resolution. The requested output dimensions are preserved. |
 | Geometry and asset counters | Values for the last instant. Its camera counts use the union of the sampled views. All pupil views at that time share camera draw packets, shadow maps and animated streams. |
 
-The renderer limits the combined internal scene color, IDs, optional depth and accumulation payload to 96 MiB. For internal area `P`, requested area `Q` and base cost `b` bytes per internal pixel, it budgets `bP + 16 min(P,Q)`. Actual accumulator dimensions use the minimum on each axis. For example, 1920 × 1080 output at 1.5× internal scale with depth and packed HDR uses 2,880 × 1,620 × 12 bytes plus 1,920 × 1,080 × 16 bytes, about 85.03 MiB. At higher resolutions the renderer can reduce internal scale to fit. Output, readback staging, assets, bloom, shadow maps, driver padding and transient allocations sit outside that 96 MiB limit.
+The renderer limits the combined internal scene color, IDs, optional depth, indirect lighting and accumulation payload to 96 MiB. For internal area `P`, requested area `Q` and base cost `b` bytes per internal pixel, a multi-view exposure budgets `bP + 16 min(P,Q)`. Actual accumulator dimensions use the minimum on each axis. A single view uses only `bP`.
+
+For example, at 1920 × 1080 output and 1.5× internal scale, a single Cinematic view with ambient contact keeps color, depth, IDs and indirect light in 2,880 × 1,620 × 16 bytes, about 71.19 MiB. A sampled exposure drops IDs and uses 2,880 × 1,620 × 12 bytes plus 1,920 × 1,080 × 16 bytes, about 85.03 MiB. At higher resolutions the renderer can reduce internal scale to fit. Output, readback staging, assets, bloom, shadow maps, driver padding and transient allocations sit outside that 96 MiB limit.
 
 This is a finite, uniform global shutter. There is no rolling shutter or simulation interpolation. Subpixel edges, the precision of the individual HDR targets and hardware sampling can produce differences between adapters.
 

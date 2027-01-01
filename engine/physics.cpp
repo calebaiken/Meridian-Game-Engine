@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <numeric>
 
 namespace meridian {
 namespace {
@@ -445,6 +446,167 @@ void Physics::finishContacts() {
     contacts.resize(distinct);
 }
 
+namespace {
+using dynamics::V;
+using dynamics::xyz;
+
+bool validCast(Vec3 origin, double magnitude, float maxDistance) {
+    return magnitude > 0 && std::isfinite(magnitude) && maxDistance >= 0 && xyz(origin).representable();
+}
+
+// Preserve authored quarter turns exactly. A tiny trigonometric residual
+// would turn motion along a face into a crossing far down that face. Keep
+// the regular Euler calculation for every other angle, even adjacent floats.
+dynamics::Basis castFrame(Vec3 rotation, int dim) {
+    const auto trig = [](double degrees) -> std::array<double, 2> {
+        const double angle = std::abs(degrees) > 180 ? std::remainder(degrees, 360.) : degrees;
+        if (angle == 0)
+            return {0, 1};
+        if (std::abs(angle) == 90)
+            return {dynamics::sign(angle), 0};
+        if (std::abs(angle) == 180)
+            return {0, -1};
+        const double radians = degrees * dynamics::rad;
+        return {std::sin(radians), std::cos(radians)};
+    };
+    // Same local axes and Z, X, Y order as dynamics::Basis::from.
+    const auto [sx, cx] = trig(dim == 3 ? rotation.x : 0);
+    const auto [sy, cy] = trig(dim == 3 ? rotation.y : 0);
+    const auto [sz, cz] = trig(rotation.z);
+    dynamics::Basis frame;
+    frame.a[0] = {cy * cz + sy * sx * sz, cx * sz, -sy * cz + cy * sx * sz};
+    frame.a[1] = {-cy * sz + sy * sx * cz, cx * cz, sy * sz + cy * sx * cz};
+    frame.a[2] = {sy * cx, -sx, cy * cx};
+    return frame;
+}
+
+// Remove common factors from the binary32 significands before evaluating
+// the discriminant. Exactly collinear inputs then differ at most by powers
+// of two. Divide each component directly so this reduction is exact.
+V reducedDirection(V raw) {
+    if (!raw.representable())
+        return {};
+    uint32_t factor = 0;
+    for (int i = 0; i < 3 && factor != 1; ++i) {
+        int exponent;
+        const double mantissa = std::frexp(std::abs(raw[i]), &exponent);
+        factor = std::gcd(factor, uint32_t(mantissa * 0x1p24));
+    }
+    if (factor > 1)
+        for (int i = 0; i < 3; ++i)
+            raw[i] /= factor;
+    return raw;
+}
+
+V closestPoint(V p, V half, int dim) {
+    V q;
+    for (int i = 0; i < dim; ++i)
+        q[i] = std::clamp(p[i], -half[i], half[i]);
+    return q;
+}
+
+// Near tangency, the two terms of the discriminant can round to the
+// opposite order. Recover the low parts of products and sums only there.
+// The threshold selects a calculation, never an extra collision margin.
+constexpr double cancellation = 16 * std::numeric_limits<double>::epsilon();
+double additionError(double a, double b) {
+    const double sum = a + b;
+    return std::abs(a) >= std::abs(b) ? (a - sum) + b : (b - sum) + a;
+}
+double squaredLengthError(V v) {
+    const double x = v.x * v.x, y = v.y * v.y, z = v.z * v.z;
+    return std::fma(v.x, v.x, -x) + std::fma(v.y, v.y, -y) + std::fma(v.z, v.z, -z) + additionError(x, y) +
+           additionError(x + y, z);
+}
+double radialGap(double radius, V offset) {
+    const double r2 = radius * radius;
+    const double gap = r2 - norm2(offset);
+    if (std::abs(gap) > cancellation * r2)
+        return gap;
+    return gap + std::fma(radius, radius, -r2) - squaredLengthError(offset);
+}
+double grazingGap(V offset, V rate, V perpendicular, double radius, double speed2) {
+    const double r2 = radius * radius;
+    double gap = std::fma(r2, speed2, -norm2(perpendicular)) + std::fma(radius, radius, -r2) * speed2 +
+                 squaredLengthError(rate) * r2 - squaredLengthError(perpendicular);
+    // For each cross product component c with residual e, the leading
+    // correction to c squared is 2ce.
+    for (int i = 0; i < 3; ++i) {
+        const int j = (i + 1) % 3, k = (i + 2) % 3;
+        const double a = offset[j] * rate[k], b = offset[k] * rate[j];
+        const double error =
+            std::fma(offset[j], rate[k], -a) - std::fma(offset[k], rate[j], -b) + additionError(a, -b);
+        gap -= 2 * perpendicular[i] * error;
+    }
+    return gap;
+}
+
+// Distance to a box is piecewise quadratic along a line. Each time the
+// center crosses a face plane, a different face, edge or corner can be
+// nearest. Unlike a solver impact, a query includes exact touches without
+// a resting-contact tolerance. A sphere target is a box of zero extent.
+std::optional<double> roundedEntry(V p, V v, V half, double radius, int dim, double lo, double hi) {
+    std::array<double, 8> times{lo, hi};
+    int count = 2;
+    for (int i = 0; i < dim; ++i) {
+        if (v[i] == 0 || half[i] == 0)
+            continue;
+        for (double side : {-half[i], half[i]}) {
+            const double t = (side - p[i]) / v[i];
+            if (t > lo && t < hi)
+                times[count++] = t;
+        }
+    }
+    std::sort(times.begin(), times.begin() + count);
+    for (int k = 1; k < count; ++k) {
+        const double a = times[k - 1], b = times[k];
+        if (a == b)
+            continue;
+        const V mid = p + v * (.5 * (a + b));
+        V offset, rate;
+        int movingAxes = 0, axis = 0;
+        for (int i = 0; i < dim; ++i) {
+            if (half[i] == 0 || std::abs(mid[i]) > half[i]) {
+                offset[i] = p[i] - dynamics::sign(mid[i]) * half[i];
+                rate[i] = v[i];
+                if (v[i] != 0) {
+                    ++movingAxes;
+                    axis = i;
+                }
+            }
+        }
+        if (!movingAxes)
+            continue;
+        double enter;
+        if (movingAxes == 1) {
+            // A face or an axial pass. Solve the remaining coordinate
+            // directly to retain small gaps and inclusive range endpoints.
+            const double position = offset[axis];
+            offset[axis] = 0;
+            const double gap = radialGap(radius, offset);
+            if (gap < 0)
+                continue;
+            enter = (-std::copysign(std::sqrt(gap), rate[axis]) - position) / rate[axis];
+        } else {
+            // Use the cross product for perpendicular distance. Keeping the
+            // common speed factor avoids dividing away exact grazing contacts.
+            const double speed2 = norm2(rate);
+            const V perpendicular = cross(offset, rate);
+            const double scaledRadius2 = radius * radius * speed2;
+            double gap = scaledRadius2 - norm2(perpendicular);
+            if (std::abs(gap) <= cancellation * scaledRadius2)
+                gap = grazingGap(offset, rate, perpendicular, radius, speed2);
+            if (gap < 0)
+                continue;
+            enter = (-dot(offset, rate) - std::sqrt(gap)) / speed2;
+        }
+        if (enter >= a && enter <= b)
+            return enter;
+    }
+    return {};
+}
+} // namespace
+
 std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction,
                                        float maxDistance) const {
     return raycast(scene, origin, direction, maxDistance, {});
@@ -452,15 +614,12 @@ std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 dir
 
 std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction, float maxDistance,
                                        QueryFilter filter) const {
-    using dynamics::V;
-    using dynamics::xyz;
     const int dim = dimensions(scene);
     const V raw = xyz(direction, dim);
     const double magnitude = std::hypot(raw.x, raw.y, raw.z);
-    if (!(magnitude > 0) || !std::isfinite(magnitude) || !(maxDistance >= 0) || !xyz(origin).representable())
+    if (!validCast(origin, magnitude, maxDistance))
         return {};
-    // Do not cast the reciprocal back to float. Very small, nonzero input
-    // vectors have valid directions even when their reciprocal overflows float.
+    // Keep the reciprocal in double for directions below the normal float range.
     const V ray = raw * (1 / magnitude);
     std::optional<RayHit> nearest;
     double limit = maxDistance;
@@ -486,7 +645,7 @@ std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 dir
                 normal = (delta + ray * distance) * (1 / half.x);
             }
         } else {
-            const auto frame = e.rotateBody ? dynamics::Basis::from(e.rotation, dim) : dynamics::Basis{};
+            const auto frame = e.rotateBody ? castFrame(e.rotation, dim) : dynamics::Basis{};
             const V local = frame.local(delta), unitRay = frame.local(ray);
             double far = limit;
             for (int i = 0; i < dim; ++i) {
@@ -516,6 +675,110 @@ std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 dir
         limit = distance;
         nearest =
             RayHit{e.id, (xyz(origin) + ray * distance).floats(), normal.floats(), float(distance), e.sensor};
+    }
+    return nearest;
+}
+
+std::optional<SphereCastHit> Physics::sphereCast(const Scene& scene, Vec3 origin, Vec3 direction,
+                                                 float maxDistance, float radius, QueryFilter filter) const {
+    if (radius == 0) {
+        auto hit = raycast(scene, origin, direction, maxDistance, filter);
+        if (!hit)
+            return {};
+        return SphereCastHit{hit->id,       hit->point,  hit->point,        hit->normal,
+                             hit->distance, hit->sensor, hit->distance == 0};
+    }
+    const int dim = dimensions(scene);
+    const V raw = reducedDirection(xyz(direction, dim)), start = xyz(origin, dim);
+    // A reduced binary32 heading has ample exponent range for a direct
+    // square in binary64. Scaling the norm by the largest component can
+    // round exact lengths such as sqrt(220² + 21²) above the endpoint.
+    const double magnitude = dynamics::length(raw);
+    if (!validCast(origin, magnitude, maxDistance) || !(radius > 0) || !std::isfinite(radius))
+        return {};
+    // Parameterize by metres along the dominant world axis. Multiplying
+    // local lengths by scale lets the quadratic use the original direction
+    // without rounding its components during normalization.
+    int major = 0;
+    for (int i = 1; i < dim; ++i)
+        if (std::abs(raw[i]) > std::abs(raw[major]))
+            major = i;
+    const double scale = std::abs(raw[major]), sign = dynamics::sign(raw[major]);
+
+    std::optional<SphereCastHit> nearest;
+    double limit = std::min(maxDistance, std::numeric_limits<float>::max());
+    for (const auto& e : scene.entities) {
+        if (!filter.accepts(e, e.sensor))
+            continue;
+        const bool sphere = e.collider == Collider::Sphere;
+        const V size = xyz(halfSize(e, dim)), half = sphere ? V{} : size * scale;
+        const double targetRadius = sphere ? size.x : 0, reach = targetRadius + radius;
+        const V target = xyz(e.position, dim);
+        V relative = start - target;
+        // Rebase long casts on the plane through the target perpendicular
+        // to the dominant world axis. Products of raw float coordinates
+        // fit in doubles, preserving small offsets even on distant rays.
+        const double span = 2 * (sphere ? reach : size.x + size.y + size.z + reach);
+        double base = 0;
+        if (std::abs(relative[major]) > span) {
+            base = -relative[major] * sign;
+            if (base < 0 || base > limit + span)
+                continue;
+            for (int i = 0; i < dim; ++i) {
+                const auto intercept = [&](V x) { return x[i] * raw[major] - x[major] * raw[i]; };
+                relative[i] = (intercept(start) - intercept(target)) * sign;
+            }
+        } else
+            relative = relative * scale;
+        // Every other coordinate changes by at most the travel along the
+        // dominant axis. Reject distant lines before constructing the basis.
+        const double bound = (base ? span : 2 * span) * scale;
+        if (std::abs(relative.x) > bound || std::abs(relative.y) > bound || std::abs(relative.z) > bound)
+            continue;
+        const auto frame = e.rotateBody && !sphere ? castFrame(e.rotation, dim) : dynamics::Basis{};
+        V p = frame.local(relative);
+        const V v = frame.local(raw);
+        V point = closestPoint(p, half, dim);
+        const double r = reach * scale;
+        const bool initial = base == 0 && radialGap(r, p - point) >= 0;
+        double distance = 0;
+        if (!initial) {
+            const auto time = roundedEntry(p, v, half, r, dim, base ? -span : 0, base ? span : 2 * span);
+            if (!time)
+                continue;
+            // Keep a rational heading such as 24:7 exact through the
+            // multiply. Rounding 25/24 first can push a hit past its limit.
+            distance = (base + *time) * magnitude / scale;
+            p += v * *time;
+            point = closestPoint(p, half, dim);
+        }
+        if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
+            continue;
+        const double separation = length(p - point);
+        V normal;
+        if (separation > 0)
+            normal = (p - point) * (1 / separation);
+        else if (sphere)
+            normal = -v * (1 / magnitude);
+        else {
+            // Inside the box. Break equal-depth ties by local axis order.
+            int face = 0;
+            for (int i = 1; i < dim; ++i)
+                if (half[i] - std::abs(p[i]) < half[face] - std::abs(p[face]))
+                    face = i;
+            normal[face] = dynamics::sign(p[face]);
+            point[face] = normal[face] * half[face];
+        }
+        V center = initial ? start : target + frame.world(p) * (1 / scale);
+        V surface = target + frame.world(point * (1 / scale) + normal * targetRadius);
+        if (dim == 2)
+            center.z = surface.z = origin.z;
+        if (!center.representable() || !surface.representable())
+            continue;
+        limit = distance;
+        nearest = SphereCastHit{
+            e.id,     center.floats(), surface.floats(), frame.world(normal).floats(), float(distance),
+            e.sensor, initial};
     }
     return nearest;
 }

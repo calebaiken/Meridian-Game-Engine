@@ -90,7 +90,10 @@ struct Device {
             e.count == 1 ? 0ull : 16ull * std::min(width, stats.width) * std::min(height, stats.height);
         check(stats.exposureSamples == uint32_t(e.count) && stats.accumulationBytes == bytes,
               "Unexpected sample count or accumulation footprint");
-        const int perPixel = s.style <= Style::Pixel32 ? 16 : 12; // All fixtures use a 3D depth buffer.
+        // Every fixture has depth. A single Cinematic view keeps both the
+        // indirect light buffer and IDs. Sampled views reuse the ID budget.
+        const bool contactAndId = s.style == Style::Cinematic && s.environment.ambient > 0 && e.count == 1;
+        const int perPixel = s.style <= Style::Pixel32 || contactAndId ? 16 : 12;
         const auto internal = uint64_t(stats.width) * stats.height * perPixel;
         check(internal + bytes <= 96ull * 1024 * 1024 &&
                   stats.targetBytes == internal + bytes + uint64_t(width) * height * 4 + stats.bloomBytes,
@@ -378,29 +381,61 @@ double inverseFilmic(int n) {
     const double y = decode(n), a = 2.51 - 2.43 * y, b = .03 - .59 * y;
     return (std::sqrt(b * b + .56 * a * y) - b) / (2 * a);
 }
-void contact(Device& d) {
+void contact(Device& d, bool emitting) {
     auto s = base(Style::Cinematic);
-    // Identical radiance on both sheets. Only the depth step produces contrast.
-    s.entities[0].color = {1, 1, 1};
-    s.entities[0].emission = s.entities[1].emission = .375f;
+    // Equal radiance and matching normals on both sheets. Only ambient
+    // lighting should reveal the depth step in the color buffer.
+    s.environment.ambient = emitting ? 0.f : 1.f;
+    for (auto& sheet : s.entities) {
+        sheet.color = emitting ? Vec3{1, 1, 1} : Vec3{.5f, .5f, .5f};
+        sheet.emission = emitting ? .375f : 0.f;
+        sheet.roughness = .8f;
+        sheet.metallic = 0;
+    }
     auto& plate = s.entities[1];
     plate.size = {2, 2, .01f};
     plate.position.y = .18f;
     key(plate, .25f, 0);
     key(plate, .75f, 32);
     const auto plan = ShutterPlan(s, 1, {1, 0});
-    const auto on = d.expose(s, plan.at(.25)), off = d.expose(s, plan.at(.75));
-    const auto pair = d.expose(s, ShutterPlan(s, 1, {2, 360}).at(.5));
-    int contrast = 0, peak = 0;
+    const auto on = d.expose(s, plan.at(.25));
+    check(d.renderer.pick(s, .5f, .5f) == 9, "Missing center plate at the first instant");
+    const auto off = d.expose(s, plan.at(.75));
+    check(d.renderer.pick(s, .5f, .5f) == 8, "Center plate remained at the second instant");
+    auto times = ShutterPlan(s, 1, {2, 360}).at(.5);
+    check(times.count == 2 && times.times[0] == .25 && times.times[1] == .75, "Mismatched plate instants");
+    const auto pair = d.expose(s, times);
+    std::swap(times.times[0], times.times[1]);
+    check(d.expose(s, times).data == pair.data, "Plate exposure depends on the final depth buffer");
+    if (emitting) {
+        const int expected = code(.375, s.style);
+        gray(on, expected, 1);
+        gray(off, expected, 1);
+        gray(pair, expected, 1);
+    }
+    int contrast = 0, peak = 0, change = 0;
     for (int j = 0; j < h; ++j)
         for (int i = 0; i < w; ++i) {
-            const int a = on.at(i, j, 1), b = off.at(i, j, 1);
-            contrast += b - a >= 8;
-            const int expected = code((inverseFilmic(a) + inverseFilmic(b)) * .5, s.style);
-            peak = std::max(peak, std::abs(expected - pair.at(i, j, 1)));
+            // The plate spans [80,112) x [48,80). Count only exposed floor
+            // beyond its filter footprint, never differences on the plate.
+            if (i < 79 || i >= 113 || j < 47 || j >= 81)
+                contrast += off.at(i, j, 1) - on.at(i, j, 1) >= 8;
+            for (int k = 0; k < 3; ++k) {
+                const int a = on.at(i, j, k), b = off.at(i, j, k);
+                const int expected = code((inverseFilmic(a) + inverseFilmic(b)) * .5, s.style);
+                peak = std::max(peak, std::abs(expected - pair.at(i, j, k)));
+                change = std::max({change, std::abs(a - b), std::abs(pair.at(i, j, k) - b)});
+            }
+            if (on.at(i, j, 3) != 255 || off.at(i, j, 3) != 255 || pair.at(i, j, 3) != 255)
+                throw std::runtime_error("Nonopaque contact exposure");
         }
-    std::cout << "  Contact pixels with eight-code contrast " << contrast << " peak error " << peak << '\n';
-    check(contrast >= 10 && peak <= 2, "Contact shading missing or applied after accumulation");
+    std::cout << "  Floor pixels with eight-code contrast " << contrast << " peak error " << peak
+              << " maximum RGB change " << change << '\n';
+    check(peak <= 2, "Contact shading applied after accumulation");
+    if (emitting)
+        check(change <= 1, "Contact shading changed equal emission");
+    else
+        check(contrast >= 10, "Missing ambient contact shading on the receiver");
 }
 void resets(Device& d) {
     for (auto style :
@@ -459,7 +494,8 @@ int main(int argc, char** argv) {
         group("Post-integration palette", [&] { palette(d); });
         group("Camera motion and object cut", [&] { continuity(d); });
         group("Moving cartoon borders", [&] { ink(d); });
-        group("Instant contact shading", [&] { contact(d); });
+        group("Emission-only plate motion", [&] { contact(d, true); });
+        group("Instant ambient contact shading", [&] { contact(d, false); });
         group("Legacy path restoration", [&] { resets(d); });
         group("Invalid final time", [&] { invalidLastSample(d); });
         std::cout << "Shutter QA ran " << checks << " checks in " << draws

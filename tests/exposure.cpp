@@ -203,24 +203,56 @@ void motion(Renderer& r, Fixtures& files) {
               << '\n';
 }
 
-void silhouettes(Renderer& r, Style style) {
+void silhouettes(Renderer& r, Style style, bool unlit = true) {
     auto s = base(Dimension::Space, style);
     const bool filmic = style == Style::Cinematic;
     if (filmic)
         s.renderScale = 2.f / 3.f; // Exactly one internal pixel per output pixel.
     auto& mat = s.materials.emplace_back();
     mat.id = 7;
-    mat.unlit = true;
+    mat.unlit = unlit;
     const Vec3 gray{.5f, .5f, .5f};
     box(s, {0, -.05f, 0}, {12, .1f, 12}, gray).material = 7;
     auto& step = box(s, {0, .08f, 0}, {1.2f, .16f, 1.2f}, gray);
     step.material = 7;
     moveX(step, -1, 1);
-    const auto a = instant(r, s, 0), b = instant(r, s, 1);
+    if (filmic)
+        for (auto& e : s.entities) {
+            e.roughness = .8f;
+            e.metallic = 0;
+        }
+    Pixels clear;
+    if (filmic && unlit) {
+        step.enabled = false;
+        clear = instant(r, s, 0);
+        step.enabled = true;
+    }
+    const auto a = instant(r, s, 0);
+    if (filmic)
+        expect(r.pick(s, 1.f / 3, .5f) == 2 && r.pick(s, 2.f / 3, .5f) == 1, "Missing left step");
+    const auto b = instant(r, s, 1);
+    if (filmic)
+        expect(r.pick(s, 1.f / 3, .5f) == 1 && r.pick(s, 2.f / 3, .5f) == 2, "Missing right step");
     expose(r, s, {{0, 1}, 2});
     const auto integrated = r.pixels();
     expose(r, s, {{1, 0}, 2});
     expect(integrated == r.pixels(), "Stationary silhouette inherited from the final tap");
+    if (filmic && unlit) {
+        // The step is visible in the ID buffer. Equal unlit gray must hide
+        // its entire silhouette in both sharp frames and in the exposure.
+        int change = 0;
+        for (size_t i = 0; i < clear.size(); ++i) {
+            const int ref = clear[i];
+            change = std::max(
+                {change, std::abs(a.at(i) - ref), std::abs(b.at(i) - ref), std::abs(integrated.at(i) - ref)});
+            if (i % 4 == 3 && (ref != 255 || a[i] != 255 || b[i] != 255 || integrated[i] != 255))
+                throw std::runtime_error("Nonopaque moving step");
+        }
+        std::cout << "Unlit moving step maximum change " << change << '\n';
+        expect(clear.size() == size_t(w) * h * 4 && std::abs(int(clear[0]) - 128) <= 2 && change <= 1,
+               "Contact shading darkened the unlit moving step");
+        return;
+    }
     int measured = 0, peak = 0;
     for (size_t i = 0; i < a.size(); i += 4) {
         if (std::abs(int(a[i]) - b[i]) < 8)
@@ -408,6 +440,7 @@ int wmain(int argc, wchar_t** argv) {
         pulse(r, files);
         motion(r, files);
         silhouettes(r, Style::Cinematic);
+        silhouettes(r, Style::Cinematic, false);
         silhouettes(r, Style::Cartoon);
         bloom(r);
         budget(r);

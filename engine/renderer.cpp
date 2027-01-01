@@ -82,7 +82,7 @@ int localMapSize(Style style) {
 struct Target {
     ComPtr<ID3D11Texture2D> texture;
     ComPtr<ID3D11RenderTargetView> rtv;
-    ComPtr<ID3D11DepthStencilView> dsv;
+    ComPtr<ID3D11DepthStencilView> dsv, readOnly;
     ComPtr<ID3D11ShaderResourceView> srv;
     int width = 0, height = 0;
     DXGI_FORMAT format = DXGI_FORMAT_UNKNOWN;
@@ -198,7 +198,7 @@ struct Renderer::State : d3d::DeviceContext {
     d3d::Sky sky;
     d3d::LightGrid lights;
     ComPtr<ID3D11VertexShader> meshVS, shadowVS, fullscreenVS;
-    ComPtr<ID3D11PixelShader> surfacePS, shadowPS, backdropPS, finishPS, accumulatePS;
+    ComPtr<ID3D11PixelShader> surfacePS, shadowPS, backdropPS, finishPS, accumulatePS, contactPS;
     ComPtr<ID3D11PixelShader> bloomExtractPS, bloomReducePS, bloomExpandPS;
     ComPtr<ID3D11InputLayout> layout;
     ComPtr<ID3D11Buffer> frameBuffer, instanceBuffer;
@@ -208,9 +208,9 @@ struct Renderer::State : d3d::DeviceContext {
     uint64_t frameIndex = 0;
     bool retroPass = false, ready = false;
     ComPtr<ID3D11RasterizerState> doubleSided, frontOnly, shadowRaster;
-    ComPtr<ID3D11DepthStencilState> depthTest;
-    ComPtr<ID3D11BlendState> blend, additive;
-    Target color, ids, depth, shadow, localShadow, output, accumulation;
+    ComPtr<ID3D11DepthStencilState> depthTest, covered;
+    ComPtr<ID3D11BlendState> blend, additive, subtract;
+    Target color, ids, depth, shadow, localShadow, output, accumulation, indirect;
     static constexpr unsigned maxBloomLevels = 6;
     Target bloom[maxBloomLevels];
     ComPtr<ID3D11Texture2D> idRead, colorRead;
@@ -223,6 +223,7 @@ struct Renderer::State : d3d::DeviceContext {
     detail::PoseLookup poseLookup;
     std::vector<GpuVertex> packed;
     std::vector<Batch> surfaces, casters, localCasters;
+    size_t opaqueEnd = 0;
     std::vector<Ordered> transparent;
     std::string warning;
     RenderStats stats;
@@ -301,6 +302,9 @@ struct Renderer::State : d3d::DeviceContext {
         ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
         ds.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
         check(device->CreateDepthStencilState(&ds, &depthTest), "depth state");
+        ds.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+        ds.DepthFunc = D3D11_COMPARISON_GREATER;
+        check(device->CreateDepthStencilState(&ds, &covered), "coverage test");
         D3D11_BLEND_DESC blendDesc{};
         blendDesc.IndependentBlendEnable = TRUE;
         auto& rt = blendDesc.RenderTarget[0];
@@ -313,6 +317,8 @@ struct Renderer::State : d3d::DeviceContext {
         rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
         rt.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         blendDesc.RenderTarget[1].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED;
+        blendDesc.RenderTarget[2].RenderTargetWriteMask =
+            D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
         check(device->CreateBlendState(&blendDesc, &blend), "sprite blending");
         idRead = staging(1, 1, DXGI_FORMAT_R32_UINT);
     }
@@ -650,7 +656,7 @@ struct Renderer::State : d3d::DeviceContext {
         lights.prepare(*this, scene, frame.vp, stats, lens);
         if (stats.localLights)
             frame.flags |= 8u;
-        if (scene.dimension != Dimension::Flat && scene.style >= Style::Realistic) {
+        if (scene.dimension != Dimension::Flat && Style(frame.style) >= Style::Realistic) {
             if (sky.bind(*this, scene.environment, stats, warning))
                 frame.flags |= 32u | (scene.environment.showSky ? 64u : 0u);
         } else {
@@ -915,6 +921,7 @@ struct Renderer::State : d3d::DeviceContext {
             poseWorkspace.clear();
         stats.poseScratchBytes = poseWorkspace.bytes();
         // Sorted cards have to be packed in actual back-to-front order.
+        opaqueEnd = surfaces.size();
         std::stable_sort(transparent.begin(), transparent.end(),
                          [](auto& a, auto& b) { return a.depth > b.depth; });
         for (auto& item : transparent)
@@ -924,7 +931,7 @@ struct Renderer::State : d3d::DeviceContext {
         stats.shadowDraws = uint32_t(casters.size());
         uploadInstances();
     }
-    Frame constants(const Scene& scene, bool grid, uint32_t selected, bool shadows) const {
+    Frame constants(const Scene& scene, Style style, bool grid, uint32_t selected, bool shadows) const {
         Frame f{};
         const auto cam = effectiveCamera(scene.dimension, scene.camera);
         const auto view = activeView(scene.dimension, scene.camera);
@@ -968,7 +975,7 @@ struct Renderer::State : d3d::DeviceContext {
         auto lightView = XMMatrixLookToLH(target + sun * (3.f * reach), -sun, upFor(sun));
         if (fixed && shadows) {
             // Keep the sun texels on the world as the orthographic camera pans.
-            const float texel = 2 * radius / sunMapSize(scene.style);
+            const float texel = 2 * radius / sunMapSize(style);
             auto& origin = lightView.r[3];
             origin = XMVectorSetX(origin, std::round(XMVectorGetX(origin) / texel) * texel);
             origin = XMVectorSetY(origin, std::round(XMVectorGetY(origin) / texel) * texel);
@@ -980,12 +987,12 @@ struct Renderer::State : d3d::DeviceContext {
         f.sunIntensity.w = env.intensity;
         f.sunlight = {linear(env.sunColor.x), linear(env.sunColor.y), linear(env.sunColor.z), 0};
         f.fog = {linear(env.fogColor.x), linear(env.fogColor.y), linear(env.fogColor.z), env.fog};
-        const bool allowBloom = scene.dimension != Dimension::Flat && scene.style > Style::Pixel32;
+        const bool allowBloom = scene.dimension != Dimension::Flat && style > Style::Pixel32;
         f.post = {allowBloom ? env.bloom : 0.f, env.threshold, 0, 0};
         f.backgroundAmbient = {env.background.x, env.background.y, env.background.z, env.ambient};
         f.resolution = {float(color.width), float(color.height), float(output.width), float(output.height)};
         f.dimension = uint32_t(scene.dimension);
-        f.style = uint32_t(scene.style);
+        f.style = uint32_t(style);
         f.selected = selected;
         f.flags = (grid ? 1 : 0) | (shadows ? 2 : 0);
         return f;
@@ -1038,14 +1045,15 @@ struct Renderer::State : d3d::DeviceContext {
             if (bloom[i].texture)
                 bloom[i] = {};
     }
-    void drawMeshes(bool casting, uint32_t faceBit = 0, ID3D11RenderTargetView** flatTargets = nullptr) {
+    void drawMeshes(std::span<const Batch> batches, bool casting, uint32_t faceBit = 0,
+                    ID3D11RenderTargetView** flatTargets = nullptr) {
         bool volume = false, model = false;
         dc->IASetInputLayout(layout.Get());
         dc->VSSetShader(casting ? shadowVS.Get() : meshVS.Get(), nullptr, 0);
         dc->PSSetShader(casting ? shadowPS.Get() : surfacePS.Get(), nullptr, 0);
         const UINT stride = sizeof(GpuVertex), perInstance = sizeof(Instance), offset = 0;
         dc->IASetVertexBuffers(1, 1, instanceBuffer.GetAddressOf(), &perInstance, &offset);
-        for (const auto& batch : faceBit ? localCasters : casting ? casters : surfaces) {
+        for (const auto& batch : batches) {
             if (faceBit) {
                 if (!(batch.faces & faceBit))
                     continue;
@@ -1101,7 +1109,7 @@ struct Renderer::State : d3d::DeviceContext {
             dc->RSSetViewports(1, &rect);
             pass.lightVP = lights.projection(face);
             upload(frameBuffer.Get(), pass);
-            drawMeshes(true, 1u << face);
+            drawMeshes(localCasters, true, 1u << face);
         }
         frame.flags |= 16u;
         upload(frameBuffer.Get(), frame);
@@ -1136,10 +1144,29 @@ struct Renderer::State : d3d::DeviceContext {
         dc->OMSetRenderTargets(0, nullptr, nullptr);
         dc->PSSetShaderResources(0, UINT(std::size(empty)), empty);
     }
-    uint64_t prepareTargets(const Scene& scene, int width, int height, bool multiple) {
+    void ensureContact() {
+        if (!subtract) {
+            D3D11_BLEND_DESC desc{};
+            auto& rt = desc.RenderTarget[0];
+            rt.BlendEnable = TRUE;
+            rt.SrcBlend = rt.DestBlend = D3D11_BLEND_ONE;
+            rt.BlendOp = D3D11_BLEND_OP_REV_SUBTRACT;
+            rt.SrcBlendAlpha = D3D11_BLEND_ZERO;
+            rt.DestBlendAlpha = D3D11_BLEND_ONE;
+            rt.BlendOpAlpha = D3D11_BLEND_OP_ADD;
+            rt.RenderTargetWriteMask =
+                D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
+            check(device->CreateBlendState(&desc, &subtract), "contact blending");
+        }
+        if (!contactPS)
+            check(device->CreatePixelShader(shaders::contactPS, sizeof(shaders::contactPS), nullptr,
+                                            &contactPS),
+                  "contact shader");
+    }
+    uint64_t prepareTargets(const Scene& scene, Style style, int width, int height, bool multiple) {
         ready = false;
-        const bool retro = scene.style <= Style::Pixel32;
-        const bool cinema = scene.style == Style::Cinematic;
+        const bool retro = style <= Style::Pixel32;
+        const bool cinema = style == Style::Cinematic;
         // Equal RGB precision keeps neutral colors on the same palette step.
         // Flat cards and built-in solids do not need a depth texture.
         const auto sceneFormat = retro ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R11G11B10_FLOAT;
@@ -1149,7 +1176,12 @@ struct Renderer::State : d3d::DeviceContext {
                 return e.enabled && e.shape == Shape::Model &&
                        (e.light.kind == LightKind::Off || !e.light.hideMesh);
             });
-        const int bytesPerPixel = (retro ? 8 : 4) + 4 + (needsDepth ? 4 : 0);
+        const bool contact = cinema && !flat && scene.environment.ambient > 0;
+        // A sampled Cinematic exposure has no picking or cartoon contours.
+        // Reuse the ID budget for indirect radiance across all its views.
+        const bool needsIds = !(multiple && contact);
+        const int bytesPerPixel =
+            (retro ? 8 : 4) + (needsIds ? 4 : 0) + (needsDepth ? 4 : 0) + (contact ? 4 : 0);
         constexpr int budget = 96 * 1024 * 1024;
         int maxPixels = budget / bytesPerPixel;
         if (multiple) {
@@ -1164,7 +1196,7 @@ struct Renderer::State : d3d::DeviceContext {
             accumulation = {};
         float scale = std::clamp(scene.renderScale, .25f, 2.f) * (cinema ? 1.5f : 1.f);
         if (retro)
-            scale *= std::min(1.f, (scene.style == Style::Pixel16 ? 180.f : 360.f) / height);
+            scale *= std::min(1.f, (style == Style::Pixel16 ? 180.f : 360.f) / height);
         scale = std::min(
             {scale, 8192.f / std::max(width, height), std::sqrt(float(maxPixels) / (float(width) * height))});
         int w = std::max(1, int(std::lround(width * scale))),
@@ -1182,11 +1214,26 @@ struct Renderer::State : d3d::DeviceContext {
             colorRead.Reset();
         resize(output, width, height, colorFormat);
         resize(color, w, h, sceneFormat);
-        resize(ids, w, h, DXGI_FORMAT_R32_UINT);
+        if (needsIds)
+            resize(ids, w, h, DXGI_FORMAT_R32_UINT);
+        else
+            ids = {};
+        if (contact) {
+            ensureContact();
+            resize(indirect, w, h, DXGI_FORMAT_R11G11B10_FLOAT);
+        } else
+            indirect = {};
         if (!needsDepth)
             depth = {};
         else
             resize(depth, w, h, depthFormat);
+        if (contact && !depth.readOnly) {
+            D3D11_DEPTH_STENCIL_VIEW_DESC d{};
+            depth.dsv->GetDesc(&d);
+            d.Flags = D3D11_DSV_READ_ONLY_DEPTH;
+            check(device->CreateDepthStencilView(depth.texture.Get(), &d, &depth.readOnly),
+                  "read-only scene depth");
+        }
         if (multiple) {
             resize(accumulation, std::min(width, w), std::min(height, h), accumulationFormat);
             constexpr float zero[4]{};
@@ -1195,13 +1242,13 @@ struct Renderer::State : d3d::DeviceContext {
         retroPass = retro;
         return uint64_t(width) * height * 4 + uint64_t(w) * h * bytesPerPixel;
     }
-    Frame drawSample(const Scene& scene, bool grid, uint32_t selected,
+    Frame drawSample(const Scene& scene, Style style, bool grid, uint32_t selected,
                      const std::unordered_set<uint32_t>* group, bool exporting, float weight,
                      const BoxTaper* selectedTaper = nullptr, int lenses = 1, int timeIndex = 0,
                      int timeCount = 1) {
         const bool flat = scene.dimension == Dimension::Flat;
         const bool wantShadows = scene.environment.shadows && !flat && !scene.entities.empty();
-        Frame frame = constants(scene, grid, selected, wantShadows);
+        Frame frame = constants(scene, style, grid, selected, wantShadows);
         frame.post.z = weight;
         std::optional<LensPattern> pattern;
         LensProjection lens{};
@@ -1220,7 +1267,7 @@ struct Renderer::State : d3d::DeviceContext {
             return frame;
         const bool shadows = stats.shadowDraws != 0;
         if (shadows) {
-            const int n = sunMapSize(scene.style);
+            const int n = sunMapSize(style);
             resize(shadow, n, n, depthFormat);
         } else {
             shadow = {};
@@ -1243,7 +1290,7 @@ struct Renderer::State : d3d::DeviceContext {
             dc->RSSetState(shadowRaster.Get());
             dc->OMSetRenderTargets(0, nullptr, shadow.dsv.Get());
             dc->ClearDepthStencilView(shadow.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
-            drawMeshes(true);
+            drawMeshes(casters, true);
         }
         drawLocalShadows(frame);
         if (lens.samples.empty()) {
@@ -1276,16 +1323,42 @@ struct Renderer::State : d3d::DeviceContext {
         if (frame.flags & 16u)
             dc->PSSetShaderResources(11, 1, localShadow.srv.GetAddressOf());
         fullscreen(backdropPS.Get());
-        ID3D11RenderTargetView* targets[] = {color.rtv.Get(), ids.rtv.Get()};
+        ID3D11RenderTargetView* targets[] = {color.rtv.Get(), ids.rtv.Get(), indirect.rtv.Get()};
+        const bool correct = indirect.rtv && opaqueEnd;
         // Flat mode follows scene order for both blending and object IDs. A
         // retained 3D depth must not prevent a later XY layer from drawing.
-        dc->OMSetRenderTargets(2, targets, flat ? nullptr : depth.dsv.Get());
+        dc->OMSetRenderTargets(correct ? 3 : 2, targets, flat ? nullptr : depth.dsv.Get());
         constexpr float zero[4]{};
-        dc->ClearRenderTargetView(ids.rtv.Get(), zero);
+        if (ids.rtv)
+            dc->ClearRenderTargetView(ids.rtv.Get(), zero);
+        if (correct)
+            dc->ClearRenderTargetView(indirect.rtv.Get(), zero);
         if (!flat)
             dc->ClearDepthStencilView(depth.dsv.Get(), D3D11_CLEAR_DEPTH, 1, 0);
         dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
-        drawMeshes(false, 0, flat ? targets : nullptr);
+        if (correct) {
+            const std::span<const Batch> batches{surfaces};
+            drawMeshes(batches.first(opaqueEnd), false);
+            // Keep the shadow, local light and environment bindings intact
+            // across the fullscreen pass and any following lens samples.
+            // The fullscreen triangle lies at the clear plane. Reject
+            // untouched sky in early Z while reading the same depth map.
+            dc->OMSetDepthStencilState(covered.Get(), 0);
+            dc->OMSetRenderTargets(1, targets, depth.readOnly.Get());
+            dc->OMSetBlendState(subtract.Get(), nullptr, 0xffffffff);
+            ID3D11ShaderResourceView* inputs[] = {indirect.srv.Get(), nullptr, depth.srv.Get()};
+            dc->PSSetShaderResources(2, 3, inputs);
+            fullscreen(contactPS.Get());
+            ID3D11ShaderResourceView* empty[3]{};
+            dc->PSSetShaderResources(2, 3, empty);
+            dc->OMSetDepthStencilState(depthTest.Get(), 0);
+            if (opaqueEnd < batches.size()) {
+                dc->OMSetRenderTargets(2, targets, depth.dsv.Get());
+                dc->OMSetBlendState(blend.Get(), nullptr, 0xffffffff);
+                drawMeshes(batches.subspan(opaqueEnd), false);
+            }
+        } else
+            drawMeshes(surfaces, false, 0, flat ? targets : nullptr);
         dc->OMSetBlendState(nullptr, nullptr, 0xffffffff);
     }
     void accumulate(bool lastView) {
@@ -1319,14 +1392,14 @@ struct Renderer::State : d3d::DeviceContext {
         unbindTargets();
         ready = true;
     }
-    void draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
+    void draw(const Scene& scene, Style style, int width, int height, bool grid, uint32_t selected,
               const std::unordered_set<uint32_t>* group, const BoxTaper* selectedTaper) {
         checkViewport(width, height);
         if (profiler)
             profiler->begin();
         try {
-            const auto bytes = prepareTargets(scene, width, height, false);
-            const auto frame = drawSample(scene, grid, selected, group, false, 0, selectedTaper);
+            const auto bytes = prepareTargets(scene, style, width, height, false);
+            const auto frame = drawSample(scene, style, grid, selected, group, false, 0, selectedTaper);
             stats.exposurePoses = stats.posesEvaluated;
             stats.exposureAnimatedBytes = stats.animatedBytes;
             finish(frame, color, bytes);
@@ -1375,7 +1448,7 @@ struct Renderer::State : d3d::DeviceContext {
             throw std::invalid_argument("Exposure exceeds the 256-view limit.");
         const bool multiple = totalViews > 1;
         try {
-            const auto bytes = prepareTargets(scene, width, height, multiple);
+            const auto bytes = prepareTargets(scene, scene.style, width, height, multiple);
             Frame frame{};
             uint64_t poses = 0, animatedBytes = 0;
             for (int i = 0; i < exposure.count; ++i) {
@@ -1385,8 +1458,8 @@ struct Renderer::State : d3d::DeviceContext {
                 }
                 // Equal time weights even when the iris closes during a shot.
                 const float weight = multiple ? 1.f / (exposure.count * counts[i]) : 0.f;
-                frame =
-                    drawSample(scene, false, 0, nullptr, true, weight, nullptr, counts[i], i, exposure.count);
+                frame = drawSample(scene, scene.style, false, 0, nullptr, true, weight, nullptr, counts[i], i,
+                                   exposure.count);
                 if (!warning.empty()) {
                     abandonExposure();
                     return;
@@ -1472,10 +1545,12 @@ void Renderer::primeModel(const std::string& path, const Model& decoded) {
     state->assets.insert_or_assign(AssetKey{Shape::Model, 0, path}, std::move(ready));
 }
 void Renderer::draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
-                    const std::unordered_set<uint32_t>* group, const BoxTaper* selectedTaper) {
+                    const std::unordered_set<uint32_t>* group, const BoxTaper* selectedTaper,
+                    std::optional<Style> styleOverride) {
     if (!state)
         throw std::runtime_error("Renderer::init must be called before drawing");
-    state->draw(scene, width, height, grid, selected, group, selectedTaper);
+    state->draw(scene, styleOverride.value_or(scene.style), width, height, grid, selected, group,
+                selectedTaper);
 }
 void Renderer::drawExposure(Scene& scratch, int width, int height, const Exposure& exposure) {
     if (!state)
@@ -1524,7 +1599,8 @@ RenderStats Renderer::stats() const {
     return state ? state->stats : RenderStats{};
 }
 uint32_t Renderer::pick(const Scene& scene, float nx, float ny) const {
-    if (!view() || state->stats.exposureViews != 1 || !(nx >= 0 && nx < 1 && ny >= 0 && ny < 1))
+    if (!view() || !state->ids.texture || state->stats.exposureViews != 1 ||
+        !(nx >= 0 && nx < 1 && ny >= 0 && ny < 1))
         return 0;
     auto& r = *state;
     UINT x = UINT(nx * r.ids.width), y = UINT(ny * r.ids.height);

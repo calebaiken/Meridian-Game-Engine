@@ -1,6 +1,7 @@
 #include "engine/d3d11/render_device.hpp"
 #include "engine/shutter.hpp"
 #include "rig-fixtures.hpp"
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <string_view>
@@ -138,6 +139,87 @@ void compare(const Capture& sharp, const Capture& blurred) {
     expect(sharp.pixels != blurred.pixels, "No optical effect on out-of-focus triangles");
 }
 
+// The unlit triangle moves over an ambient-only floor. Its projected edges
+// follow the analytic joint weights and morph, independent of the CPU sampler.
+// A material key then removes the same geometry from both depth and color.
+void maskedContact(Renderer& renderer, rigchecks::Temp& files) {
+    auto b = triangle();
+    b.doc["materials"][0]["alphaMode"] = "MASK";
+    const int clock = b.floats({0, .875f}, 1);
+    const int red = b.floats({1, 0, 0, 1, 1, 0, 0, 0}, 4);
+    b.doc["animations"][mixed]["samplers"].back() = {
+        {"input", clock}, {"output", red}, {"interpolation", "STEP"}};
+    auto s = setup(files.write(std::move(b)));
+    s.style = Style::Cinematic;
+    s.renderScale = 2.f / 3;
+    s.camera.view = CameraView::TopDown;
+    s.camera.span = 4;
+    s.environment.intensity = 0;
+    s.environment.ambient = 1;
+    s.entities.resize(2);
+    auto& model = s.entities[0];
+    model.position = {0, .16f, 0};
+    model.rotation.x = 90;
+    model.size = {1.5f, 1.5f, 1};
+    auto& floor = s.entities[1];
+    floor = Entity{};
+    floor.id = 1;
+    floor.position.y = -.05f;
+    floor.size = {8, .1f, 8};
+    floor.color = {.5f, .5f, .5f};
+    floor.metallic = 0;
+    floor.roughness = .8f;
+    auto frame = [&](double t) {
+        s.sampleTime = t;
+        validate(s);
+        renderer.draw(s, width, height, false);
+        expect(renderer.warning().empty(), "Failed to render animated contact");
+        return Capture{renderer.stats(), renderer.pixels()};
+    };
+    model.enabled = false;
+    const auto clear = frame(0);
+    model.enabled = true;
+    auto visible = [&](double u) {
+        const auto view = frame(u);
+        expect(view.stats.width == width && view.stats.height == height && !view.stats.shadowDraws,
+               "Unexpected shadow or resolution in the skinned contact check");
+        constexpr double scale = 1.5 * height / 4;
+        const double x1 = 1 + u / 4, y1 = u, y2 = 1 + 191 * u / 255;
+        int painted = 0, marked = 0, wrong = 0, distant = 0;
+        for (int j = 0; j < height; ++j)
+            for (int i = 0; i < width; ++i) {
+                // Coordinates in model units from vertex zero. The other two
+                // vertices are (x1,y1) and (0,y2) after deformation.
+                const double x = .5 + (i + .5 - .5 * width) / scale;
+                const double y = .5 - (j + .5 - .5 * height) / scale;
+                const double d =
+                    scale * std::min({x, (x1 * y - y1 * x) / std::hypot(x1, y1),
+                                      (x1 * (y2 - y) - (y2 - y1) * x) / std::hypot(x1, y2 - y1)});
+                const bool litRed = view.code(i, j, 0) > 240 && view.code(i, j, 1) < 8;
+                if (std::abs(d) > 1 && litRed != (d > 0))
+                    ++wrong;
+                painted += litRed;
+                const int drop = clear.code(i, j, 1) - view.code(i, j, 1);
+                if (d <= -2 && d >= -8 && drop >= 4)
+                    ++marked;
+                if (d < -24 && std::abs(drop) > 1)
+                    ++distant;
+            }
+        std::cout << "Animated mask at " << u << " visible " << painted << " contact " << marked
+                  << " wrong coverage " << wrong << " distant changes " << distant << '\n';
+        expect(!wrong && painted > 2000, "Coverage does not match the skinned and morphed triangle");
+        expect(marked > 200 && !distant, "Ambient contact missed or outlived the deformed silhouette");
+        return view;
+    };
+    const auto rest = visible(0);
+    const auto moved = visible(.75);
+    expect(rest.pixels != moved.pixels, "Skinned silhouette did not move");
+    const auto hidden = frame(.875);
+    expect(hidden.pixels == clear.pixels && renderer.pick(s, .5f, .5f) == floor.id,
+           "A discarded animated mask left color, contact or an ID behind");
+    expect(frame(.75).pixels == moved.pixels, "Reverse seek did not restore the contact image");
+}
+
 void moving(Renderer& renderer, Scene scene) {
     for (int clip : {mixed, tint}) {
         for (auto& e : scene.entities)
@@ -250,8 +332,8 @@ void nonDyadic(Renderer& renderer, rigchecks::Temp& files) {
     b.doc["accessors"][times]["min"] = {0};
     b.doc["accessors"][times]["max"] = {1};
     const int colors = b.floats({0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1}, 4);
-    b.doc["animations"][mixed]["samplers"].back() =
-        {{"input", times}, {"output", colors}, {"interpolation", "STEP"}};
+    b.doc["animations"][mixed]["samplers"].back() = {
+        {"input", times}, {"output", colors}, {"interpolation", "STEP"}};
     Scene s = setup(files.write(std::move(b)));
     s.sampleTime = t;
     s.entities[0].position.x = -4;
@@ -467,6 +549,7 @@ int main(int argc, char** argv) {
         shadowOnly(gpu.renderer, scene);
         nonDyadic(gpu.renderer, files);
         dormantStreams(gpu.renderer, scene);
+        maskedContact(gpu.renderer, files);
         std::cout << rigchecks::checks << " aperture pose checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << "After " << rigchecks::checks << " aperture pose checks, " << e.what() << '\n';

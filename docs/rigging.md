@@ -88,6 +88,14 @@ Deforming animation requires bounds even for an instance outside the camera. If 
 
 Dormant vertex streams share the 64 MiB grace budget for idle assets and last at most 120 additional scene preparations. This budget excludes live geometry, driver overhead and the retained rig used to compute bounds. An exposure with multiple temporal samples can perform several preparations for one output frame.
 
+### Cinematic contact on animated surfaces
+
+In 0.15, [Cinematic contact shading](lighting.md#cinematic-contact-shading) follows the visible pose in each camera view. A skinned or morphed mesh contributes depth at its deformed silhouette. For a `MASK` material, the same alpha test that reveals the surface determines where it can block ambient light. This includes alpha from an animated [base color factor](color-animation.md). A discarded texel leaves the surface behind it visible.
+
+An opaque unlit object can block ambient light on a neighboring floor while its own painted color stays unchanged. Direct lights, emission and the color added by fog retain their contributions within HDR precision. A `BLEND` layer composites over the shaded scene without leaving a solid contact footprint. Each view resolves contact before transparency, shutter averaging and bloom.
+
+The [contact controls](qa-exposure.md#cinematic-contact-controls-for-015) use moving plates and steps to isolate lighting and timing. The [animated mask test](../tests/qa-lens-poses.cpp) also combines a two-joint GLB, a morph and a material alpha key. At 0 and 0.75 seconds, analytic edges agree with the visible triangle outside a one-pixel margin. At 0.875 seconds the mask disappears, the floor matches the image without the mesh and picking returns the floor. Seeking back restores the earlier frame byte for byte. These checks passed on AMD and WARP. The estimate can only use geometry visible in the current view.
+
 ### Shared key times
 
 The importer groups each clip's tracks by the GLB input accessor that holds their key times. It can reorder interleaved channels because each writes a different property on a node or material. Clip indices stay in file order. Each fresh pose performs one interval search per distinct input accessor. Two different accessors containing equal times still get separate searches.

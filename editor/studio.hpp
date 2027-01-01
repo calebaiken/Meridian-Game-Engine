@@ -100,6 +100,7 @@ class Studio {
         Scene data;
         uint64_t revision;
         size_t bytes;
+        bool styleOnly = false;
     };
     std::deque<Snapshot> history, future;
     size_t historyBytes = 0;
@@ -114,6 +115,8 @@ class Studio {
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
     bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
     bool showActions = false, showProject = false, lensExpanded = false;
+    bool styleMenuOpen = false;
+    std::optional<Style> stylePreview;
     uint64_t profilePin = 0, profileSerial = 0;
     int profileWindow = 0, profileScale = 4, profilePolls = 0;
     struct TaperDraft {
@@ -222,7 +225,8 @@ class Studio {
     double playStart = 0;
     std::unique_ptr<MovieWriter> writer;
     std::string moviePath;
-    void commit(const char* label = "Modified");
+    void commit(const char* label = "Modified", std::optional<Style> style = {});
+    void recordStyle(std::deque<Snapshot>&, Style);
     void pushSnapshot(std::deque<Snapshot>&, Scene&&);
     void rememberFile();
     void zoomChanged();
@@ -335,6 +339,7 @@ class Studio {
     void previewLighting();
     void surfaceControls(Entity&);
     void timeline();
+    void styleSelector(float width);
     void drawViewport(int w, int h);
     void viewportFailed(const char* reason);
     void retryPanel(ImVec2 origin, int width, int height);

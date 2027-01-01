@@ -11,6 +11,7 @@
 #include "engine/installation.hpp"
 #include "engine/input_map.hpp"
 #include "engine/input_trace.hpp"
+#include "engine/physics.hpp"
 #include "engine/responses.hpp"
 #include "engine/package.hpp"
 #include "engine/d3d11/render_device.hpp"
@@ -25,6 +26,7 @@
 #include <algorithm>
 #include <charconv>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <unordered_set>
 #include <vector>
@@ -34,12 +36,18 @@ using namespace meridian;
 using json = nlohmann::json;
 using std::string;
 constexpr unsigned maxTicks = 1'000'000;
+// Match the scene's world-coordinate limit. Four times that covers the
+// longest diagonal between legal origins and even the largest box corners.
+constexpr double castExtent = 1'000'000, castTravel = 4 * castExtent;
+constexpr double castDirection = std::numeric_limits<float>::max();
 
 json usage() {
     return {"meridian-cli schema",
             "meridian-cli new [2D|2.5D|3D] [--view free|isometric|topDown] [--out new-file]",
             "meridian-cli validate scene-file",
             "meridian-cli inspect scene-file",
+            "meridian-cli cast scene-file --origin X Y Z --direction X Y Z --distance METRES "
+            "[--radius METRES] [--category BITS] [--mask BITS] [--ignore ID] [--only all|solids|sensors]",
             "meridian-cli inspect-model model.glb [--clip INDEX [--time SECONDS]]",
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
@@ -96,6 +104,28 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"cast",
+         {{"units", "m"},
+          {"required", {"origin", "direction", "distance"}},
+          {"maxAbsOrigin", castExtent},
+          {"maxAbsDirection", castDirection},
+          {"minDistance", 0},
+          {"maxDistance", castTravel},
+          {"minRadius", 0},
+          {"maxRadius", castExtent},
+          {"defaultRadius", 0},
+          {"minCategory", 1},
+          {"maxCategory", allCategories},
+          {"defaultCategory", QueryFilter{}.category},
+          {"minMask", 0},
+          {"maxMask", allCategories},
+          {"defaultMask", QueryFilter{}.mask},
+          {"minIgnore", 1},
+          {"maxIgnore", 0x7fffffffu},
+          {"defaultIgnore", nullptr},
+          {"only", {"all", "solids", "sensors"}},
+          {"defaultOnly", "all"},
+          {"planar", "Cast in XY, retain origin Z and require a nonzero XY direction."}}},
         {"profile",
          {{"minFrames", 1},
           {"maxFrames", profileCapacity},
@@ -248,12 +278,13 @@ json report(const Scene& s) {
             {"audioClips", s.audio.size()}};
 }
 
-template <class T> T number(const string& arg, T lo, T hi) {
+template <class T> T number(const string& arg, T lo, T hi, const string& option = {}) {
     T v{};
     const auto end = arg.data() + arg.size();
     auto parsed = std::from_chars(arg.data(), end, v);
     if (parsed.ec != std::errc{} || parsed.ptr != end || !(v >= lo && v <= hi))
-        throw std::runtime_error("Invalid numeric parameter: " + arg);
+        throw std::runtime_error(
+            (option.empty() ? "Invalid numeric parameter: " : "Invalid value for " + option + ": ") + arg);
     return v;
 }
 
@@ -261,6 +292,96 @@ const string& optionValue(const std::vector<string>& args, size_t& i) {
     if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
         throw std::runtime_error("Missing value for " + args[i]);
     return args[++i];
+}
+
+json castScene(const std::vector<string>& args) {
+    if (args.size() < 2 || args[1].empty() || args[1].starts_with("--"))
+        throw std::runtime_error("Cast requires an input scene");
+    Vec3 origin{}, direction{};
+    float distance = 0, radius = 0;
+    QueryFilter filter;
+    string only = "all";
+    std::unordered_set<string> seen;
+    for (size_t i = 2; i < args.size(); ++i) {
+        const auto& option = args[i];
+        if (!seen.insert(option).second)
+            throw std::runtime_error("Repeated cast option: " + option);
+        // Validate before narrowing. A tiny positive radius must never silently become a ray.
+        auto scalar = [&](double lo, double hi) {
+            if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+                throw std::runtime_error("Missing numeric component for " + option);
+            const double value = number(args[++i], lo, hi, option);
+            const float rounded = float(value);
+            if (value != 0 && rounded == 0)
+                throw std::runtime_error("Value too small for " + option);
+            return rounded;
+        };
+        if (option == "--origin" || option == "--direction") {
+            const bool position = option == "--origin";
+            const double limit = position ? castExtent : castDirection;
+            auto& v = position ? origin : direction;
+            for (int axis = 0; axis < 3; ++axis)
+                v[axis] = scalar(-limit, limit);
+        } else if (option == "--distance")
+            distance = scalar(0, castTravel);
+        else if (option == "--radius")
+            radius = scalar(0, castExtent);
+        else if (option == "--category")
+            filter.category = number(optionValue(args, i), 1u, allCategories, option);
+        else if (option == "--mask")
+            filter.mask = number(optionValue(args, i), 0u, allCategories, option);
+        else if (option == "--ignore")
+            filter.ignore = number(optionValue(args, i), 1u, 0x7fffffffu, option);
+        else if (option == "--only") {
+            only = optionValue(args, i);
+            if (only != "all" && only != "solids" && only != "sensors")
+                throw std::runtime_error("Use --only all, solids or sensors");
+            filter.includeSolids = only != "sensors";
+            filter.includeSensors = only != "solids";
+        } else
+            throw std::runtime_error("Unknown cast option: " + option);
+    }
+    for (const auto* option : {"--origin", "--direction", "--distance"})
+        if (!seen.contains(option))
+            throw std::runtime_error(string("Missing required cast option: ") + option);
+    const auto scene = loadScene(args[1]);
+    const bool planar = scene.dimension != Dimension::Space;
+    if (direction.x == 0 && direction.y == 0 && (planar || direction.z == 0))
+        throw std::runtime_error(planar ? "Cast requires a nonzero XY direction in 2D and 2.5D"
+                                        : "Cast requires a nonzero direction");
+    const auto hit = Physics{}.sphereCast(scene, origin, direction, distance, radius, filter);
+    auto vector = [](Vec3 v) {
+        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+            throw std::runtime_error("Nonfinite cast vector");
+        return json::array({v.x, v.y, v.z});
+    };
+    json result = {{"ok", true},
+                   {"dimension", !planar                              ? "3D"
+                                 : scene.dimension == Dimension::Flat ? "2D"
+                                                                      : "2.5D"},
+                   {"units", "m"},
+                   {"query",
+                    {{"origin", vector(origin)},
+                     {"direction", vector(direction)},
+                     {"distance", distance},
+                     {"radius", radius},
+                     {"category", filter.category},
+                     {"mask", filter.mask},
+                     {"ignore", filter.ignore ? json(filter.ignore) : json(nullptr)},
+                     {"only", only}}},
+                   {"hit", nullptr}};
+    if (hit) {
+        if (!(hit->distance >= 0 && hit->distance <= distance))
+            throw std::runtime_error("Invalid cast hit distance");
+        result["hit"] = {{"id", hit->id},
+                         {"distance", hit->distance},
+                         {"center", vector(hit->center)},
+                         {"point", vector(hit->point)},
+                         {"normal", vector(hit->normal)},
+                         {"sensor", hit->sensor},
+                         {"initialOverlap", hit->initialOverlap}};
+    }
+    return result;
 }
 
 json inspectModel(const std::vector<string>& args) {
@@ -686,6 +807,8 @@ json run(std::vector<string> args) {
     if (args.empty() || args[0] == "--help" || args[0] == "-h")
         return {{"ok", true}, {"usage", usage()}};
     const auto command = args.front();
+    if (command == "cast")
+        return castScene(args);
     if (command == "inspect-model")
         return inspectModel(args);
     if (command == "package")

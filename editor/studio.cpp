@@ -136,20 +136,37 @@ void Studio::pushSnapshot(std::deque<Snapshot>& stack, Scene&& before) {
         stack.pop_front();
     }
 }
-void Studio::commit(const char* label) {
+void Studio::recordStyle(std::deque<Snapshot>& stack, Style next) {
+    // A style change never moves the playhead. Record only its old value, so
+    // even a later undo at a different time keeps the pose currently being edited.
+    Scene previous;
+    previous.style = scene.style;
+    pushSnapshot(stack, std::move(previous));
+    stack.back().styleOnly = true;
+    base.style = scene.style = next;
+    if (workspace == 2)
+        motion.style = next;
+}
+void Studio::commit(const char* label, std::optional<Style> style) {
+    if (style && *style == scene.style)
+        return;
     if (taperEdit.entity)
         previewTaper(); // A visibility, lock or selection change can invalidate its owner.
     lastZoom = -1;
     for (auto& s : future)
         historyBytes -= s.bytes;
     future.clear();
-    pushSnapshot(history, std::move(base));
-    base = scene;
+    if (style)
+        recordStyle(history, *style);
+    else {
+        pushSnapshot(history, std::move(base));
+        base = scene;
+    }
     revision = ++nextRevision;
     repaint = dirty = true;
     liveEdit = false;
     status = label;
-    if (workspace == 2)
+    if (workspace == 2 && !style)
         seek(time);
 }
 void Studio::zoomChanged() {
@@ -179,34 +196,38 @@ void Studio::undo(bool redo) {
     auto& dst = redo ? history : future;
     if (src.empty())
         return;
-    cancelTaper();
     auto next = std::move(src.back());
     historyBytes -= next.bytes;
     src.pop_back();
-    pushSnapshot(dst, std::move(scene));
+    if (next.styleOnly)
+        recordStyle(dst, next.data.style);
+    else {
+        cancelTaper();
+        pushSnapshot(dst, std::move(scene));
+        scene = std::move(next.data);
+        if (fieldSelection && !selectedField())
+            fieldSelection = 0;
+        base = scene;
+        time = std::min(time, double(scene.duration));
+        clipIndex = -1;
+        if (!chosen.empty()) {
+            std::unordered_set<uint32_t> kept;
+            uint32_t last = 0;
+            for (auto& e : scene.entities)
+                if (chosen.contains(e.id))
+                    kept.insert(last = e.id);
+            chosen = std::move(kept);
+            if (!chosen.contains(selection))
+                selection = last;
+            anchor = selection;
+        }
+        if (workspace == 2)
+            seek(time);
+    }
     revision = next.revision;
-    scene = std::move(next.data);
-    if (fieldSelection && !selectedField())
-        fieldSelection = 0;
-    base = scene;
     dirty = revision != savedRevision;
     lastZoom = -1;
     repaint = true;
-    time = std::min(time, double(scene.duration));
-    clipIndex = -1;
-    if (!chosen.empty()) {
-        std::unordered_set<uint32_t> kept;
-        uint32_t last = 0;
-        for (auto& e : scene.entities)
-            if (chosen.contains(e.id))
-                kept.insert(last = e.id);
-        chosen = std::move(kept);
-        if (!chosen.contains(selection))
-            selection = last;
-        anchor = selection;
-    }
-    if (workspace == 2)
-        seek(time);
     status = redo ? "Redone" : "Undone";
 }
 void Studio::rememberFile() {
@@ -223,6 +244,8 @@ void Studio::rememberFile() {
 }
 void Studio::loaded(Scene s, const std::string& name) {
     cancelTaper();
+    styleMenuOpen = false;
+    stylePreview.reset();
     lensExpanded = false;
     renderer.clearAssets();
     rigPath.clear();
@@ -267,7 +290,7 @@ void Studio::loaded(Scene s, const std::string& name) {
         togglePerformance(true);
 }
 void Studio::open(const std::string& file) {
-    if (file.empty() || showProject || project.active || actionEdit.active)
+    if (file.empty() || styleMenuOpen || showProject || project.active || actionEdit.active)
         return;
     try {
         if (mayClose())
@@ -586,7 +609,8 @@ Media& Studio::audio() {
     return *media;
 }
 void Studio::import(const std::string& file) {
-    if (file.empty() || simulating || playing || writer || showProject || project.active || actionEdit.active)
+    if (file.empty() || simulating || playing || writer || styleMenuOpen || showProject || project.active ||
+        actionEdit.active)
         return;
     // A shell drop can arrive outside the ImGui event loop. Keep a pending
     // sheet draft intact instead of switching scenes or changing its revision.
@@ -911,7 +935,7 @@ void Studio::exportPNG() {
 void Studio::actions() {
     auto& io = I::GetIO();
     // The command palette closes one frame before its requested modal opens.
-    if (showProject || project.active || actionEdit.active || io.WantTextInput ||
+    if (styleMenuOpen || showProject || project.active || actionEdit.active || io.WantTextInput ||
         I::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) || writer)
         return;
     auto pressed = [](ImGuiKey k) { return I::IsKeyPressed(k, false); };

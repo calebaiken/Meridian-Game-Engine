@@ -51,6 +51,15 @@ struct RayHit {
     bool sensor = false;
 };
 
+struct SphereCastHit {
+    uint32_t id;
+    Vec3 center;                                 // Probe center at first contact, in world metres.
+    Vec3 point;                                  // Nearest point on the target surface.
+    Vec3 normal;                                 // Outward target normal. A zero-radius cast follows raycast.
+    float distance;                              // Center travel in metres, independent of direction scale.
+    bool sensor = false, initialOverlap = false; // Includes initial tangency.
+};
+
 class Physics {
   public:
     Physics();
@@ -69,6 +78,11 @@ class Physics {
                                                 float maxDistance) const;
     [[nodiscard]] std::optional<RayHit> raycast(const Scene&, Vec3 origin, Vec3 direction, float maxDistance,
                                                 QueryFilter filter) const;
+    // Cast a sphere against frozen colliders. Planar scenes cast an XY disk
+    // and retain origin.z. Range and radius are in metres. Zero radius is a ray.
+    [[nodiscard]] std::optional<SphereCastHit> sphereCast(const Scene&, Vec3 origin, Vec3 direction,
+                                                          float maxDistance, float radius,
+                                                          QueryFilter filter = {}) const;
     // Read geometry at current transforms or inspect the last completed tick.
     // Both queries filter the other entity and use the pair's sensor status.
     [[nodiscard]] std::vector<Contact> overlaps(const Scene&, uint32_t id, QueryFilter filter = {}) const;
