@@ -24,6 +24,7 @@
 #include "engine/runtime.hpp"
 #include "vendor/json.hpp"
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <iostream>
 #include <limits>
@@ -40,6 +41,9 @@ constexpr unsigned maxTicks = 1'000'000;
 // longest diagonal between legal origins and even the largest box corners.
 constexpr double castExtent = 1'000'000, castTravel = 4 * castExtent;
 constexpr double castDirection = std::numeric_limits<float>::max();
+constexpr size_t maxCastQueries = 4096, maxCastBytes = 2 * 1024 * 1024;
+constexpr std::array castFields{"origin",   "direction", "distance", "radius",
+                                "category", "mask",      "ignore",   "only"};
 
 json usage() {
     return {"meridian-cli schema",
@@ -48,6 +52,7 @@ json usage() {
             "meridian-cli inspect scene-file",
             "meridian-cli cast scene-file --origin X Y Z --direction X Y Z --distance METRES "
             "[--radius METRES] [--category BITS] [--mask BITS] [--ignore ID] [--only all|solids|sensors]",
+            "meridian-cli cast scene-file --queries queries.json",
             "meridian-cli inspect-model model.glb [--clip INDEX [--time SECONDS]]",
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
@@ -104,6 +109,14 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"sunDiameter",
+         {{"units", "degrees"},
+          {"minimum", 0},
+          {"maximum", maxSunDiameter},
+          {"default", Environment{}.sunDiameter},
+          {"styles", {"realistic", "cinematic"}},
+          {"maxRadiusTexels", 24},
+          {"description", "Full angular diameter. Zero keeps the default directional shadow filter."}}},
         {"cast",
          {{"units", "m"},
           {"required", {"origin", "direction", "distance"}},
@@ -125,6 +138,17 @@ json schema() {
           {"defaultIgnore", nullptr},
           {"only", {"all", "solids", "sensors"}},
           {"defaultOnly", "all"},
+          {"batch",
+           {{"option", "--queries"},
+            {"input", "array"},
+            {"fields", castFields},
+            {"vectorLength", 3},
+            {"minQueries", 0},
+            {"maxQueries", maxCastQueries},
+            {"maxBytes", maxCastBytes},
+            {"ignoreNullable", true},
+            {"indexBase", 0},
+            {"output", "hits[i] is the first hit for queries[i], or null on a miss."}}},
           {"planar", "Cast in XY, retain origin Z and require a nonzero XY direction."}}},
         {"profile",
          {{"minFrames", 1},
@@ -294,92 +318,234 @@ const string& optionValue(const std::vector<string>& args, size_t& i) {
     return args[++i];
 }
 
+void checkCastField(const json& item, const string& field) {
+    if (std::find(castFields.begin(), castFields.end(), field) == castFields.end())
+        throw std::runtime_error("Unknown cast field: " + field.substr(0, 64));
+    if (item.contains(field))
+        throw std::runtime_error("Repeated cast field: " + field);
+}
+
+// Both command line values and JSON rows follow this conversion. Check the
+// range before narrowing so that a tiny positive radius cannot become a ray.
+SphereCastQuery castQuery(const json& item, bool planar) {
+    SphereCastQuery q;
+    for (const auto* field : {"origin", "direction", "distance"})
+        if (!item.contains(field))
+            throw std::runtime_error(string("Missing required cast field: ") + field);
+    auto scalar = [](const json& value, double lo, double hi, const char* field) {
+        if (!value.is_number())
+            throw std::runtime_error(string("Expected a number for ") + field);
+        const double x = value.get<double>();
+        if (!(x >= lo && x <= hi) || (x != 0 && float(x) == 0))
+            throw std::runtime_error(string("Out of range: ") + field);
+        return float(x);
+    };
+    auto vector = [&](const char* field, double limit) {
+        const auto& v = item.at(field);
+        if (!v.is_array() || v.size() != 3)
+            throw std::runtime_error(string("Expected three components for ") + field);
+        return Vec3{scalar(v[0], -limit, limit, field), scalar(v[1], -limit, limit, field),
+                    scalar(v[2], -limit, limit, field)};
+    };
+    q.origin = vector("origin", castExtent);
+    q.direction = vector("direction", castDirection);
+    if (q.direction.x == 0 && q.direction.y == 0 && (planar || q.direction.z == 0))
+        throw std::runtime_error(planar ? "Cast requires a nonzero XY direction in 2D and 2.5D"
+                                        : "Cast requires a nonzero direction");
+    q.maxDistance = scalar(item.at("distance"), 0, castTravel, "distance");
+    if (item.contains("radius"))
+        q.radius = scalar(item.at("radius"), 0, castExtent, "radius");
+    auto integer = [&](const char* field, uint32_t minimum, uint32_t& target) {
+        if (!item.contains(field))
+            return;
+        const auto& value = item.at(field);
+        if (!value.is_number_unsigned() || value.get<uint64_t>() < minimum ||
+            value.get<uint64_t>() > allCategories)
+            throw std::runtime_error(string("Invalid 31-bit integer for ") + field);
+        target = value.get<uint32_t>();
+    };
+    integer("category", 1, q.filter.category);
+    integer("mask", 0, q.filter.mask);
+    if (item.contains("ignore") && !item.at("ignore").is_null())
+        integer("ignore", 1, q.filter.ignore);
+    if (item.contains("only")) {
+        const auto& only = item.at("only");
+        if (only != "all" && only != "solids" && only != "sensors")
+            throw std::runtime_error("Use --only all, solids or sensors");
+        q.filter.includeSolids = only != "sensors";
+        q.filter.includeSensors = only != "solids";
+    }
+    return q;
+}
+
+SphereCastQuery castArguments(const std::vector<string>& args, bool planar) {
+    json item = json::object();
+    for (size_t i = 2; i < args.size(); ++i) {
+        const auto& option = args[i];
+        if (!option.starts_with("--"))
+            throw std::runtime_error("Expected a named cast option");
+        const auto field = option.substr(2);
+        checkCastField(item, field);
+        if (field == "origin" || field == "direction") {
+            auto& v = item[field] = json::array();
+            for (int axis = 0; axis < 3; ++axis) {
+                if (i + 1 == args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
+                    throw std::runtime_error("Missing numeric component for " + option);
+                v.push_back(number(args[++i], -castDirection, castDirection, option));
+            }
+        } else if (field == "distance" || field == "radius")
+            item[field] = number(optionValue(args, i), 0., castTravel, option);
+        else if (field == "only")
+            item[field] = optionValue(args, i);
+        else
+            item[field] = number(optionValue(args, i), 0u, allCategories, option);
+    }
+    return castQuery(item, planar);
+}
+
+// Preserve duplicate keys and bound nesting and array lengths during parsing.
+// Only one unvalidated row is resident alongside the native query vector.
+struct CastReader final : json::json_sax_t {
+    explicit CastReader(bool planar) : planar(planar) {}
+    const bool planar;
+    bool root = false, vector = false;
+    json item;
+    string_t field;
+    std::vector<SphereCastQuery> queries;
+
+    bool start_array(size_t) override {
+        if (!root)
+            root = true;
+        else if (!vector && item.is_object() && (field == "origin" || field == "direction")) {
+            vector = true;
+            item[field] = json::array();
+        } else
+            throw std::runtime_error("Unexpected nested array");
+        return true;
+    }
+    bool end_array() override {
+        vector = false;
+        return true;
+    }
+    bool start_object(size_t) override {
+        if (!root || !item.is_null())
+            throw std::runtime_error("Expected a JSON array of flat cast objects");
+        if (queries.size() >= maxCastQueries)
+            throw std::runtime_error("Too many casts, maximum 4096");
+        item = json::object();
+        return true;
+    }
+    bool key(string_t& name) override {
+        checkCastField(item, name);
+        field = name;
+        return true;
+    }
+    bool end_object() override {
+        queries.push_back(castQuery(item, planar));
+        item = nullptr;
+        return true;
+    }
+    bool value(json data) {
+        if (!item.is_object())
+            throw std::runtime_error("Expected a cast object");
+        if (vector) {
+            auto& v = item[field];
+            if (v.size() == 3)
+                throw std::runtime_error("Too many components for " + field);
+            v.push_back(std::move(data));
+        } else
+            item[field] = std::move(data);
+        return true;
+    }
+    bool null() override { return value(nullptr); }
+    bool boolean(bool x) override { return value(x); }
+    bool string(string_t& x) override { return value(std::move(x)); }
+    bool number_integer(number_integer_t x) override { return value(x); }
+    bool number_unsigned(number_unsigned_t x) override { return value(x); }
+    bool number_float(number_float_t x, const string_t& token) override {
+        // The JSON lexer can underflow to zero before castQuery sees the value.
+        if (x == 0 && token.find_first_of("123456789") < token.find_first_of("eE"))
+            throw std::runtime_error("Number too small for " + field);
+        return value(x);
+    }
+    bool binary(binary_t&) override { throw std::runtime_error("Unexpected binary value"); }
+    bool parse_error(size_t byte, const std::string&, const json::exception&) override {
+        throw std::runtime_error("Invalid JSON at byte " + std::to_string(byte));
+    }
+};
+
+std::vector<SphereCastQuery> castFile(const string& name, bool planar) {
+    const auto bytes = readBytes(name, maxCastBytes);
+    if (std::find(bytes.begin(), bytes.end(), 0) != bytes.end())
+        throw std::runtime_error("Cast queries contain a raw NUL byte");
+    CastReader reader(planar);
+    try {
+        if (!json::sax_parse(bytes.begin(), bytes.end(), &reader))
+            throw std::runtime_error("Invalid cast queries");
+    } catch (const std::runtime_error& e) {
+        throw std::runtime_error("queries[" + std::to_string(reader.queries.size()) + "]: " + e.what());
+    }
+    return std::move(reader.queries);
+}
+
+json castVector(Vec3 v) {
+    if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
+        throw std::runtime_error("Nonfinite cast vector");
+    return json::array({v.x, v.y, v.z});
+}
+
+json castHit(const std::optional<SphereCastHit>& hit, float distance) {
+    if (!hit)
+        return nullptr;
+    if (!(hit->distance >= 0 && hit->distance <= distance))
+        throw std::runtime_error("Invalid cast hit distance");
+    return {{"id", hit->id},
+            {"distance", hit->distance},
+            {"center", castVector(hit->center)},
+            {"point", castVector(hit->point)},
+            {"normal", castVector(hit->normal)},
+            {"sensor", hit->sensor},
+            {"initialOverlap", hit->initialOverlap}};
+}
+
 json castScene(const std::vector<string>& args) {
     if (args.size() < 2 || args[1].empty() || args[1].starts_with("--"))
         throw std::runtime_error("Cast requires an input scene");
-    Vec3 origin{}, direction{};
-    float distance = 0, radius = 0;
-    QueryFilter filter;
-    string only = "all";
-    std::unordered_set<string> seen;
-    for (size_t i = 2; i < args.size(); ++i) {
-        const auto& option = args[i];
-        if (!seen.insert(option).second)
-            throw std::runtime_error("Repeated cast option: " + option);
-        // Validate before narrowing. A tiny positive radius must never silently become a ray.
-        auto scalar = [&](double lo, double hi) {
-            if (i + 1 >= args.size() || args[i + 1].empty() || args[i + 1].starts_with("--"))
-                throw std::runtime_error("Missing numeric component for " + option);
-            const double value = number(args[++i], lo, hi, option);
-            const float rounded = float(value);
-            if (value != 0 && rounded == 0)
-                throw std::runtime_error("Value too small for " + option);
-            return rounded;
-        };
-        if (option == "--origin" || option == "--direction") {
-            const bool position = option == "--origin";
-            const double limit = position ? castExtent : castDirection;
-            auto& v = position ? origin : direction;
-            for (int axis = 0; axis < 3; ++axis)
-                v[axis] = scalar(-limit, limit);
-        } else if (option == "--distance")
-            distance = scalar(0, castTravel);
-        else if (option == "--radius")
-            radius = scalar(0, castExtent);
-        else if (option == "--category")
-            filter.category = number(optionValue(args, i), 1u, allCategories, option);
-        else if (option == "--mask")
-            filter.mask = number(optionValue(args, i), 0u, allCategories, option);
-        else if (option == "--ignore")
-            filter.ignore = number(optionValue(args, i), 1u, 0x7fffffffu, option);
-        else if (option == "--only") {
-            only = optionValue(args, i);
-            if (only != "all" && only != "solids" && only != "sensors")
-                throw std::runtime_error("Use --only all, solids or sensors");
-            filter.includeSolids = only != "sensors";
-            filter.includeSensors = only != "solids";
-        } else
-            throw std::runtime_error("Unknown cast option: " + option);
-    }
-    for (const auto* option : {"--origin", "--direction", "--distance"})
-        if (!seen.contains(option))
-            throw std::runtime_error(string("Missing required cast option: ") + option);
+    const bool batch = std::find(args.begin() + 2, args.end(), "--queries") != args.end();
+    if (batch && (args.size() != 4 || args[2] != "--queries" || args[3].empty() || args[3].starts_with("--")))
+        throw std::runtime_error("Use --queries FILE without other cast options");
     const auto scene = loadScene(args[1]);
     const bool planar = scene.dimension != Dimension::Space;
-    if (direction.x == 0 && direction.y == 0 && (planar || direction.z == 0))
-        throw std::runtime_error(planar ? "Cast requires a nonzero XY direction in 2D and 2.5D"
-                                        : "Cast requires a nonzero direction");
-    const auto hit = Physics{}.sphereCast(scene, origin, direction, distance, radius, filter);
-    auto vector = [](Vec3 v) {
-        if (!std::isfinite(v.x) || !std::isfinite(v.y) || !std::isfinite(v.z))
-            throw std::runtime_error("Nonfinite cast vector");
-        return json::array({v.x, v.y, v.z});
-    };
-    json result = {{"ok", true},
-                   {"dimension", !planar                              ? "3D"
-                                 : scene.dimension == Dimension::Flat ? "2D"
-                                                                      : "2.5D"},
-                   {"units", "m"},
-                   {"query",
-                    {{"origin", vector(origin)},
-                     {"direction", vector(direction)},
-                     {"distance", distance},
-                     {"radius", radius},
-                     {"category", filter.category},
-                     {"mask", filter.mask},
-                     {"ignore", filter.ignore ? json(filter.ignore) : json(nullptr)},
-                     {"only", only}}},
-                   {"hit", nullptr}};
-    if (hit) {
-        if (!(hit->distance >= 0 && hit->distance <= distance))
-            throw std::runtime_error("Invalid cast hit distance");
-        result["hit"] = {{"id", hit->id},
-                         {"distance", hit->distance},
-                         {"center", vector(hit->center)},
-                         {"point", vector(hit->point)},
-                         {"normal", vector(hit->normal)},
-                         {"sensor", hit->sensor},
-                         {"initialOverlap", hit->initialOverlap}};
+    const auto dimension = !planar ? "3D" : scene.dimension == Dimension::Flat ? "2D" : "2.5D";
+    json result = {{"ok", true}, {"dimension", dimension}, {"units", "m"}};
+    const Physics physics;
+    if (batch) {
+        const auto queries = castFile(args[3], planar);
+        std::vector<std::optional<SphereCastHit>> hits(queries.size());
+        physics.sphereCastBatch(scene, queries, hits);
+        auto& output = result["hits"] = json::array();
+        size_t count = 0;
+        for (size_t i = 0; i < hits.size(); ++i) {
+            output.push_back(castHit(hits[i], queries[i].maxDistance));
+            count += hits[i].has_value();
+        }
+        result["queryCount"] = queries.size();
+        result["hitCount"] = count;
+    } else {
+        const auto q = castArguments(args, planar);
+        const auto& f = q.filter;
+        result["query"] = {{"origin", castVector(q.origin)},
+                           {"direction", castVector(q.direction)},
+                           {"distance", q.maxDistance},
+                           {"radius", q.radius},
+                           {"category", f.category},
+                           {"mask", f.mask},
+                           {"ignore", f.ignore ? json(f.ignore) : json(nullptr)},
+                           {"only", !f.includeSensors  ? "solids"
+                                    : !f.includeSolids ? "sensors"
+                                                       : "all"}};
+        result["hit"] = castHit(physics.sphereCast(scene, q.origin, q.direction, q.maxDistance, q.radius, f),
+                                q.maxDistance);
     }
     return result;
 }
@@ -971,7 +1137,8 @@ int meridianCommand(int argc, wchar_t** argv) {
         for (int i = 1; i < argc; ++i)
             args.push_back(meridian::utf8(argv[i]));
         // Escape non-ASCII even when the caller uses a legacy Windows console code page.
-        const int indent = !args.empty() && args.front() == "profile" ? -1 : 2;
+        const bool batch = args.size() == 4 && args[0] == "cast" && args[2] == "--queries";
+        const int indent = batch || (!args.empty() && args.front() == "profile") ? -1 : 2;
         return sendJSON(false, run(std::move(args)).dump(indent, ' ', true) + "\n") ? 0 : 1;
     } catch (const std::exception& e) {
         const json error = {{"ok", false}, {"error", e.what()}};

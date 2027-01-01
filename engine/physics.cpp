@@ -4,6 +4,7 @@
 #include <cmath>
 #include <limits>
 #include <numeric>
+#include <stdexcept>
 
 namespace meridian {
 namespace {
@@ -605,6 +606,222 @@ std::optional<double> roundedEntry(V p, V v, V half, double radius, int dim, dou
     }
     return {};
 }
+
+using CastResult = std::optional<SphereCastHit>;
+
+// Per-entity geometry lives for one visit. Compute a rotated frame only
+// when the first probe needs it and share it with the rest of this block.
+struct CastTarget {
+    const Entity& entity;
+    int dim;
+    V position, half;
+    std::optional<dynamics::Basis> orientation;
+
+    CastTarget(const Entity& e, int dimensionCount)
+        : entity(e), dim(dimensionCount), position(xyz(e.position, dim)), half(xyz(halfSize(e, dim))) {}
+
+    const dynamics::Basis& frame() {
+        static constexpr dynamics::Basis identity{};
+        if (!entity.rotateBody || entity.collider == Collider::Sphere)
+            return identity;
+        if (!orientation)
+            orientation = castFrame(entity.rotation, dim);
+        return *orientation;
+    }
+};
+
+// Keep the nearest distance in double until every candidate has been
+// visited. Distinct targets can produce the same public float distance.
+struct PreparedCast {
+    V start, raw;
+    double magnitude, limit, scale = 0, sign = 0;
+    int major = 0;
+
+    bool prepare(const SphereCastQuery& query, int dim) {
+        start = xyz(query.origin, dim);
+        raw = xyz(query.direction, dim);
+        if (query.radius == 0) {
+            magnitude = std::hypot(raw.x, raw.y, raw.z);
+            if (!validCast(query.origin, magnitude, query.maxDistance))
+                return false;
+            // Keep the reciprocal in double for directions below the normal float range.
+            raw = raw * (1 / magnitude);
+            limit = query.maxDistance;
+            return true;
+        }
+
+        raw = reducedDirection(raw);
+        // A reduced binary32 heading has ample exponent range for a direct
+        // square in binary64. Scaling the norm by the largest component can
+        // round exact lengths such as sqrt(220² + 21²) above the endpoint.
+        magnitude = dynamics::length(raw);
+        if (!validCast(query.origin, magnitude, query.maxDistance) || !(query.radius > 0) ||
+            !std::isfinite(query.radius))
+            return false;
+        // Parameterize by metres along the dominant world axis. Multiplying
+        // local lengths by scale lets the quadratic use the original direction
+        // without rounding its components during normalization.
+        major = 0;
+        for (int i = 1; i < dim; ++i)
+            if (std::abs(raw[i]) > std::abs(raw[major]))
+                major = i;
+        scale = std::abs(raw[major]);
+        sign = dynamics::sign(raw[major]);
+        limit = std::min(query.maxDistance, std::numeric_limits<float>::max());
+        return true;
+    }
+
+    void traceRay(CastTarget& target, Vec3 origin, CastResult& nearest);
+    void traceSphere(CastTarget& body, Vec3 origin, float radius, CastResult& nearest);
+};
+
+void PreparedCast::traceRay(CastTarget& target, Vec3 origin, CastResult& nearest) {
+    const auto& e = target.entity;
+    const int dim = target.dim;
+    const V ray = raw;
+    const V delta = start - target.position;
+    const V half = target.half;
+    V normal = -ray; // Origin inside the volume.
+    double distance = 0;
+    if (e.collider == Collider::Sphere) {
+        const double r2 = half.x * half.x;
+        if (dynamics::norm2(delta) > r2) {
+            const double projection = -dynamics::dot(delta, ray);
+            if (projection < 0)
+                return;
+            // Subtract projected vectors before squaring to retain accuracy
+            // for distant spheres and nearly tangent rays.
+            const double disc = r2 - dynamics::norm2(delta + ray * projection);
+            if (disc < 0)
+                return;
+            distance = projection - std::sqrt(disc);
+            normal = (delta + ray * distance) * (1 / half.x);
+        }
+    } else {
+        const auto& frame = target.frame();
+        const V local = frame.local(delta), unitRay = frame.local(ray);
+        double far = limit;
+        for (int i = 0; i < dim; ++i) {
+            // Even a shallow ray can cross the slab within its range.
+            if (unitRay[i] == 0) {
+                if (std::abs(local[i]) > half[i]) {
+                    far = -1;
+                    break;
+                }
+                continue;
+            }
+            const double nearA = (-half[i] - local[i]) / unitRay[i],
+                         nearB = (half[i] - local[i]) / unitRay[i];
+            if (std::min(nearA, nearB) > distance) {
+                distance = std::min(nearA, nearB);
+                normal = frame.a[i] * -dynamics::sign(unitRay[i]);
+            }
+            far = std::min(far, std::max(nearA, nearB));
+            if (far < distance)
+                break;
+        }
+        if (far < distance)
+            return;
+    }
+    if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
+        return;
+    limit = distance;
+    const Vec3 point = (xyz(origin) + ray * distance).floats();
+    const float travel = float(distance);
+    nearest = SphereCastHit{e.id, point, point, normal.floats(), travel, e.sensor, travel == 0};
+}
+
+void PreparedCast::traceSphere(CastTarget& body, Vec3 origin, float radius, CastResult& nearest) {
+    const auto& e = body.entity;
+    const int dim = body.dim;
+    const bool sphere = e.collider == Collider::Sphere;
+    const V size = body.half, half = sphere ? V{} : size * scale;
+    const double targetRadius = sphere ? size.x : 0, reach = targetRadius + radius;
+    const V target = body.position;
+    V relative = start - target;
+    // Rebase long casts on the plane through the target perpendicular
+    // to the dominant world axis. Products of raw float coordinates
+    // fit in doubles, preserving small offsets even on distant rays.
+    const double span = 2 * (sphere ? reach : size.x + size.y + size.z + reach);
+    double base = 0;
+    if (std::abs(relative[major]) > span) {
+        base = -relative[major] * sign;
+        if (base < 0 || base > limit + span)
+            return;
+        for (int i = 0; i < dim; ++i) {
+            const auto intercept = [&](V x) { return x[i] * raw[major] - x[major] * raw[i]; };
+            relative[i] = (intercept(start) - intercept(target)) * sign;
+        }
+    } else
+        relative = relative * scale;
+    // Every other coordinate changes by at most the travel along the
+    // dominant axis. Reject distant lines before constructing the basis.
+    const double bound = (base ? span : 2 * span) * scale;
+    if (std::abs(relative.x) > bound || std::abs(relative.y) > bound || std::abs(relative.z) > bound)
+        return;
+    const auto& frame = body.frame();
+    V p = frame.local(relative);
+    const V v = frame.local(raw);
+    V point = closestPoint(p, half, dim);
+    const double r = reach * scale;
+    const bool initial = base == 0 && radialGap(r, p - point) >= 0;
+    double distance = 0;
+    if (!initial) {
+        const auto time = roundedEntry(p, v, half, r, dim, base ? -span : 0, base ? span : 2 * span);
+        if (!time)
+            return;
+        // Keep a rational heading such as 24:7 exact through the
+        // multiply. Rounding 25/24 first can push a hit past its limit.
+        distance = (base + *time) * magnitude / scale;
+        p += v * *time;
+        point = closestPoint(p, half, dim);
+    }
+    if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
+        return;
+    const double separation = length(p - point);
+    V normal;
+    if (separation > 0)
+        normal = (p - point) * (1 / separation);
+    else if (sphere)
+        normal = -v * (1 / magnitude);
+    else {
+        // Inside the box. Break equal-depth ties by local axis order.
+        int face = 0;
+        for (int i = 1; i < dim; ++i)
+            if (half[i] - std::abs(p[i]) < half[face] - std::abs(p[face]))
+                face = i;
+        normal[face] = dynamics::sign(p[face]);
+        point[face] = normal[face] * half[face];
+    }
+    V center = initial ? start : target + frame.world(p) * (1 / scale);
+    V surface = target + frame.world(point * (1 / scale) + normal * targetRadius);
+    if (dim == 2)
+        center.z = surface.z = origin.z;
+    if (!center.representable() || !surface.representable())
+        return;
+    limit = distance;
+    nearest = SphereCastHit{
+        e.id,     center.floats(), surface.floats(), frame.world(normal).floats(), float(distance),
+        e.sensor, initial};
+}
+
+template <bool ray> CastResult castOne(const Scene& scene, const SphereCastQuery& query) {
+    const int dim = dimensions(scene);
+    PreparedCast cast;
+    if (!cast.prepare(query, dim))
+        return {};
+    CastResult nearest;
+    for (const auto& e : scene.entities) {
+        if (!active(e) || !query.filter.accepts(e, e.sensor))
+            continue;
+        CastTarget target(e, dim);
+        if constexpr (ray)
+            cast.traceRay(target, query.origin, nearest);
+        else
+            cast.traceSphere(target, query.origin, query.radius, nearest);
+    }
+    return nearest;
+}
 } // namespace
 
 std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction,
@@ -614,173 +831,73 @@ std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 dir
 
 std::optional<RayHit> Physics::raycast(const Scene& scene, Vec3 origin, Vec3 direction, float maxDistance,
                                        QueryFilter filter) const {
-    const int dim = dimensions(scene);
-    const V raw = xyz(direction, dim);
-    const double magnitude = std::hypot(raw.x, raw.y, raw.z);
-    if (!validCast(origin, magnitude, maxDistance))
+    const auto hit = castOne<true>(scene, {origin, direction, maxDistance, 0, filter});
+    if (!hit)
         return {};
-    // Keep the reciprocal in double for directions below the normal float range.
-    const V ray = raw * (1 / magnitude);
-    std::optional<RayHit> nearest;
-    double limit = maxDistance;
-    for (const auto& e : scene.entities) {
-        if (!filter.accepts(e, e.sensor))
-            continue;
-        const V delta = xyz(origin, dim) - xyz(e.position, dim);
-        const V half = xyz(halfSize(e, dim));
-        V normal = -ray; // Origin inside the volume.
-        double distance = 0;
-        if (e.collider == Collider::Sphere) {
-            const double r2 = half.x * half.x;
-            if (dynamics::norm2(delta) > r2) {
-                const double projection = -dynamics::dot(delta, ray);
-                if (projection < 0)
-                    continue;
-                // Subtract projected vectors before squaring to retain accuracy
-                // for distant spheres and nearly tangent rays.
-                const double disc = r2 - dynamics::norm2(delta + ray * projection);
-                if (disc < 0)
-                    continue;
-                distance = projection - std::sqrt(disc);
-                normal = (delta + ray * distance) * (1 / half.x);
-            }
-        } else {
-            const auto frame = e.rotateBody ? castFrame(e.rotation, dim) : dynamics::Basis{};
-            const V local = frame.local(delta), unitRay = frame.local(ray);
-            double far = limit;
-            for (int i = 0; i < dim; ++i) {
-                // Even a shallow ray can cross the slab within its range.
-                if (unitRay[i] == 0) {
-                    if (std::abs(local[i]) > half[i]) {
-                        far = -1;
-                        break;
-                    }
-                    continue;
-                }
-                const double nearA = (-half[i] - local[i]) / unitRay[i],
-                             nearB = (half[i] - local[i]) / unitRay[i];
-                if (std::min(nearA, nearB) > distance) {
-                    distance = std::min(nearA, nearB);
-                    normal = frame.a[i] * -dynamics::sign(unitRay[i]);
-                }
-                far = std::min(far, std::max(nearA, nearB));
-                if (far < distance)
-                    break;
-            }
-            if (far < distance)
-                continue;
-        }
-        if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
-            continue;
-        limit = distance;
-        nearest =
-            RayHit{e.id, (xyz(origin) + ray * distance).floats(), normal.floats(), float(distance), e.sensor};
-    }
-    return nearest;
+    return RayHit{hit->id, hit->point, hit->normal, hit->distance, hit->sensor};
 }
 
 std::optional<SphereCastHit> Physics::sphereCast(const Scene& scene, Vec3 origin, Vec3 direction,
                                                  float maxDistance, float radius, QueryFilter filter) const {
-    if (radius == 0) {
-        auto hit = raycast(scene, origin, direction, maxDistance, filter);
-        if (!hit)
-            return {};
-        return SphereCastHit{hit->id,       hit->point,  hit->point,        hit->normal,
-                             hit->distance, hit->sensor, hit->distance == 0};
-    }
-    const int dim = dimensions(scene);
-    const V raw = reducedDirection(xyz(direction, dim)), start = xyz(origin, dim);
-    // A reduced binary32 heading has ample exponent range for a direct
-    // square in binary64. Scaling the norm by the largest component can
-    // round exact lengths such as sqrt(220² + 21²) above the endpoint.
-    const double magnitude = dynamics::length(raw);
-    if (!validCast(origin, magnitude, maxDistance) || !(radius > 0) || !std::isfinite(radius))
-        return {};
-    // Parameterize by metres along the dominant world axis. Multiplying
-    // local lengths by scale lets the quadratic use the original direction
-    // without rounding its components during normalization.
-    int major = 0;
-    for (int i = 1; i < dim; ++i)
-        if (std::abs(raw[i]) > std::abs(raw[major]))
-            major = i;
-    const double scale = std::abs(raw[major]), sign = dynamics::sign(raw[major]);
+    const SphereCastQuery query{origin, direction, maxDistance, radius, filter};
+    return radius == 0 ? castOne<true>(scene, query) : castOne<false>(scene, query);
+}
 
-    std::optional<SphereCastHit> nearest;
-    double limit = std::min(maxDistance, std::numeric_limits<float>::max());
-    for (const auto& e : scene.entities) {
-        if (!filter.accepts(e, e.sensor))
-            continue;
-        const bool sphere = e.collider == Collider::Sphere;
-        const V size = xyz(halfSize(e, dim)), half = sphere ? V{} : size * scale;
-        const double targetRadius = sphere ? size.x : 0, reach = targetRadius + radius;
-        const V target = xyz(e.position, dim);
-        V relative = start - target;
-        // Rebase long casts on the plane through the target perpendicular
-        // to the dominant world axis. Products of raw float coordinates
-        // fit in doubles, preserving small offsets even on distant rays.
-        const double span = 2 * (sphere ? reach : size.x + size.y + size.z + reach);
-        double base = 0;
-        if (std::abs(relative[major]) > span) {
-            base = -relative[major] * sign;
-            if (base < 0 || base > limit + span)
-                continue;
-            for (int i = 0; i < dim; ++i) {
-                const auto intercept = [&](V x) { return x[i] * raw[major] - x[major] * raw[i]; };
-                relative[i] = (intercept(start) - intercept(target)) * sign;
-            }
-        } else
-            relative = relative * scale;
-        // Every other coordinate changes by at most the travel along the
-        // dominant axis. Reject distant lines before constructing the basis.
-        const double bound = (base ? span : 2 * span) * scale;
-        if (std::abs(relative.x) > bound || std::abs(relative.y) > bound || std::abs(relative.z) > bound)
-            continue;
-        const auto frame = e.rotateBody && !sphere ? castFrame(e.rotation, dim) : dynamics::Basis{};
-        V p = frame.local(relative);
-        const V v = frame.local(raw);
-        V point = closestPoint(p, half, dim);
-        const double r = reach * scale;
-        const bool initial = base == 0 && radialGap(r, p - point) >= 0;
-        double distance = 0;
-        if (!initial) {
-            const auto time = roundedEntry(p, v, half, r, dim, base ? -span : 0, base ? span : 2 * span);
-            if (!time)
-                continue;
-            // Keep a rational heading such as 24:7 exact through the
-            // multiply. Rounding 25/24 first can push a hit past its limit.
-            distance = (base + *time) * magnitude / scale;
-            p += v * *time;
-            point = closestPoint(p, half, dim);
+void Physics::sphereCastBatch(const Scene& scene, std::span<const SphereCastQuery> queries,
+                              std::span<std::optional<SphereCastHit>> hits) const {
+    if (queries.size() != hits.size())
+        throw std::invalid_argument("sphereCastBatch requires one output per query");
+    if (queries.size() <= 1) {
+        if (!queries.empty()) {
+            const auto& q = queries.front();
+            hits.front() = sphereCast(scene, q.origin, q.direction, q.maxDistance, q.radius, q.filter);
         }
-        if (distance > limit || (nearest && distance == limit && e.id > nearest->id))
-            continue;
-        const double separation = length(p - point);
-        V normal;
-        if (separation > 0)
-            normal = (p - point) * (1 / separation);
-        else if (sphere)
-            normal = -v * (1 / magnitude);
-        else {
-            // Inside the box. Break equal-depth ties by local axis order.
-            int face = 0;
-            for (int i = 1; i < dim; ++i)
-                if (half[i] - std::abs(p[i]) < half[face] - std::abs(p[face]))
-                    face = i;
-            normal[face] = dynamics::sign(p[face]);
-            point[face] = normal[face] * half[face];
-        }
-        V center = initial ? start : target + frame.world(p) * (1 / scale);
-        V surface = target + frame.world(point * (1 / scale) + normal * targetRadius);
-        if (dim == 2)
-            center.z = surface.z = origin.z;
-        if (!center.representable() || !surface.representable())
-            continue;
-        limit = distance;
-        nearest = SphereCastHit{
-            e.id,     center.floats(), surface.floats(), frame.world(normal).floats(), float(distance),
-            e.sensor, initial};
+        return;
     }
-    return nearest;
+
+    // Group rays and spheres separately within bounded stack storage. The
+    // slot index preserves caller order while invalid probes drop out.
+    constexpr std::size_t blockSize = 32;
+    std::array<PreparedCast, blockSize> block;
+    std::array<std::size_t, blockSize> slots;
+    const int dim = dimensions(scene);
+    while (!queries.empty()) {
+        const auto count = std::min(queries.size(), blockSize);
+        std::size_t rayEnd = 0, sphereBegin = count;
+        for (std::size_t i = 0; i < count; ++i) {
+            hits[i].reset();
+            const auto& query = queries[i];
+            const bool ray = query.radius == 0;
+            // At most i packed slots so far, hence rayEnd < sphereBegin.
+            const std::size_t slot = ray ? rayEnd : sphereBegin - 1;
+            if (!block[slot].prepare(query, dim))
+                continue;
+            slots[slot] = i;
+            if (ray)
+                ++rayEnd;
+            else
+                --sphereBegin;
+        }
+        if (rayEnd || sphereBegin < count) {
+            for (const auto& e : scene.entities) {
+                if (!active(e))
+                    continue;
+                CastTarget target(e, dim);
+                for (std::size_t k = 0; k < rayEnd; ++k) {
+                    const auto i = slots[k];
+                    if (queries[i].filter.accepts(e, e.sensor))
+                        block[k].traceRay(target, queries[i].origin, hits[i]);
+                }
+                for (std::size_t k = sphereBegin; k < count; ++k) {
+                    const auto i = slots[k];
+                    if (queries[i].filter.accepts(e, e.sensor))
+                        block[k].traceSphere(target, queries[i].origin, queries[i].radius, hits[i]);
+                }
+            }
+        }
+        queries = queries.subspan(count);
+        hits = hits.subspan(count);
+    }
 }
 
 std::vector<Contact> Physics::overlaps(const Scene& scene, uint32_t id, QueryFilter filter) const {

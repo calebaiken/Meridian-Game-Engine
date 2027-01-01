@@ -556,6 +556,36 @@ void Studio::settings() {
     changed(vec("Sun direction", env.sun, .01f, -10, 10));
     if (I::Checkbox("Cast shadows", &env.shadows))
         commit("Shadows changed");
+    if (scene.dimension != Dimension::Flat &&
+        (scene.style == Style::Realistic || scene.style == Style::Cinematic)) {
+        // Keep a full degree value beside the checkbox or move the whole pair
+        // to the next row when the inspector or the active font needs more room.
+        constexpr auto caption = "Sun diameter";
+        const auto& layout = I::GetStyle();
+        const float fieldWidth = I::CalcTextSize("5.00°").x + 2 * layout.FramePadding.x + 6;
+        const float gap = std::max(layout.ItemSpacing.x, .8f * I::GetFontSize());
+        if (I::GetItemRectSize().x + gap + I::CalcTextSize(caption).x + layout.ItemSpacing.x + fieldWidth <=
+            width())
+            I::SameLine(0, gap);
+        I::PushID(caption);
+        I::AlignTextToFramePadding();
+        txt(muted, caption);
+        const bool overLabel = I::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled);
+        I::SameLine();
+        I::SetNextItemWidth(-1);
+        I::BeginDisabled(!env.shadows);
+        FieldBorder border;
+        changed(I::DragFloat("##value", &env.sunDiameter, .01f, 0, maxSunDiameter, "%.2f°",
+                             ImGuiSliderFlags_AlwaysClamp));
+        I::EndDisabled();
+        if (!I::IsItemActive() && (overLabel || I::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) ||
+                                   (I::IsItemFocused() && I::GetIO().NavVisible)))
+            I::SetTooltip("Full angular diameter of the sun, 0° to 5°.\n"
+                          "Try 0.53° for daylight. Larger angles soften shadow edges.\n"
+                          "0° uses the default shadow filter.\n%s",
+                          env.shadows ? "Ctrl + click to enter degrees." : "Enable Cast shadows to edit.");
+        I::PopID();
+    }
     lightingControls(nullptr);
 }
 void Studio::setIndividualOrigins(bool enabled) {

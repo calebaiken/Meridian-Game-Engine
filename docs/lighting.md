@@ -10,6 +10,16 @@ Open [the three-light setup](checks/lighting.meridian) to compare a matte receiv
 4. Assign a shared surface to edit instances together. Color and emissive maps are sampled in sRGB. Normal and packed occlusion, roughness and metallic maps are data. A texture can be used in both roles, with separate views. Alpha may be opaque, cut out or blended. An alpha cutout rejected by the shader also leaves the ID target unchanged.
 5. Fog blends in scene-linear color with transmission `exp(-density × distance)`. The bloom threshold is the brightest linear RGB channel before camera exposure. A value of zero for bloom intensity releases all effect surfaces. The 2D view is unlit. Its temporary perspective lighting preview leaves the scene and camera keys unchanged.
 
+## Sun diameter
+
+Open **Scene camera** in a 2.5D or 3D scene. Choose **Realistic** or **Cinematic**, enable **Cast shadows** and adjust **Sun diameter**. Try 0.53° for a daylight study. Raise an object off a light-colored floor and watch the edge become softer as the shadow moves away from the object. A nearby contact can stay sharp even at 5°. The control changes the directional shadow, leaving sky, direct-light intensity, highlights and the point and spot lights alone.
+
+The scene stores the **full** angle in degrees as `environment.sunDiameter`. Values range from 0 to 5 inclusive. Missing or zero uses the original 3 × 3 filter. The editor omits zero on save and retains a nonzero value when switching to a style that ignores it. For the exact machine-readable limits, use `meridian-cli schema` and read `sunDiameter`.
+
+The filter estimates the penumbra radius as the blocker distance along the light direction multiplied by the tangent of half the angle. It reuses the existing shadow map. Where a wider filter can contribute, 13 depth probes estimate blocker distance and a fixed 24-point disk measures visibility. A smooth transition between 1.75 and 2.75 shadow texels limits discontinuities near contact. Receivers outside the projected casters and their filter margins skip the search.
+
+The radius is limited to 24 shadow texels and shrinks near the map border. At long distances a thin caster can fall between probes, overlapping objects can return a shared depth estimate, and wide edges can show bands. Increasing output resolution does not change the number of samples or the size of the shadow map. Use 0° to check the original silhouette or reduce GPU cost.
+
 ## Cinematic contact shading
 
 In 2.5D and 3D, **Cinematic** estimates how much of the environment is blocked near opaque surfaces and cutouts. To see what it contributes, turn off **Cast shadows**, keep **Ambient** above zero and move a box just above a lit plane. Lower **Ambient** to zero to disable the effect. The directional and local lights still have their own shadow controls.

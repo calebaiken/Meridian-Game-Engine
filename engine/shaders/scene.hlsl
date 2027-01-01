@@ -4,11 +4,12 @@ cbuffer Frame : register(b0) {
     float4 eyeExposure, sunIntensity, backgroundAmbient;
     float4 resolution; // source XY, destination ZW
     float4 projection; // _11, _22, _33, _43
-    float4 sunlight, fog;
-    float4 post; // bloom intensity, scene threshold, multi-tap shutter weight, reserved
+    float4 sunlight, fog; // sunlight.w maps sun depth differences to penumbra radii in UV
+    float4 post; // bloom intensity, threshold, shutter weight, nearest caster depth
     float4 cameraAxis; // world forward, w=1 for fixed orthographic 3D and 2.5D
     float4 pupil; // NDC shift XY, focus depth, reserved
     float4 eyeOffset; // world-space displacement relative to the central eye
+    float4 sunBounds; // conservative light-space XY bounds, including the filter
     uint dimension, style, selected, flags;
 };
 static const uint Flat=0, Space=2, Pixel32=1, Cartoon=3, Realistic=4, Cinematic=5;
@@ -127,15 +128,18 @@ void shadowPS(Surface i, bool front:SV_IsFrontFace) {
     if(alphaMode!=0)clip(baseColor(i).a-(alphaMode==1?materialParams.w:.38));
 }
 
+#include "sun.hlsli"
+
 // Project the geometric receiver plane into the orthographic sun map.
 // Its slope is independent of smooth normals and normal-map perturbations.
-float visibility(float3 p) {
+float visibility(float3 p,float nl) {
     if(!(flags&2)) return 1;
     float3 light=mul(float4(p,1),lightVP).xyz;
     float3 plane=cross(ddx(light),ddy(light));
     float2 uv=light.xy*float2(.5,-.5)+.5;
     float edge=max(abs(light.x),abs(light.y));
-    if(edge>=1 || light.z<=0 || light.z>=1) return 1;
+    [branch] if(nl<=0 || edge>=1 || light.z<=0 || light.z>=1 ||
+                any(light.xy<sunBounds.xy) || any(light.xy>sunBounds.zw)) return 1;
     uint w,h;
     shadowMap.GetDimensions(w,h);
     float2 texel=1.0/float2(w,h);
@@ -156,7 +160,9 @@ float visibility(float3 p) {
             v+=shadowMap.SampleCmpLevelZero(shadowSampler,uv+offset*texel,z+dot(offset,slope));
         }
     }
-    return lerp(v/9,1,smoothstep(.84,1,edge));
+    float hard=v/9;
+    [branch] if(sunlight.w>0) hard=softSunVisibility(uv,z,slope,texel,hard);
+    return lerp(hard,1,smoothstep(.84,1,edge));
 }
 float3 toDisplay(float3 c) {
     return lerp(12.92*c,1.055*pow(max(c,0),1/2.4)-.055,step(.0031308,c));
@@ -248,7 +254,7 @@ Shaded surfacePS(Surface i, bool front:SV_IsFrontFace) {
         }
         if(dot(v,i.normal)<0)n=-n;
         float nl=saturate(dot(n,sunIntensity.xyz));
-        float lit=visibility(i.wp);
+        float lit=visibility(i.wp,nl);
         float3 color;
         float rough=i.tint.w,metal=i.metalEmission.x;
         if(style>=Realistic) {
@@ -325,7 +331,7 @@ float4 backdropPS(Fullscreen input):SV_Target {
     ink=lerp(ink,ground?float3(.25,.46,.73):float3(.31,.67,.52),axis.x*.81);
     ink=lerp(ink,float3(.76,.31,.39),axis.y*.86);
     if(ground) {
-        float sunlightVisibility=visibility(hit);
+        float sunlightVisibility=visibility(hit,1);
         if(t>0) ink*=.69+.31*sunlightVisibility;
     }
     float3 paint=displayLinearToScene(fromDisplay(ink));

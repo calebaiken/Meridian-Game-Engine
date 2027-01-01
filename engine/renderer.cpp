@@ -37,7 +37,7 @@ using namespace d3d;
 struct Frame {
     XMFLOAT4X4 vp, invVP, lightVP;
     XMFLOAT4 eyeExposure, sunIntensity, backgroundAmbient, resolution, projection;
-    XMFLOAT4 sunlight, fog, post, cameraAxis, pupil, eyeOffset;
+    XMFLOAT4 sunlight, fog, post, cameraAxis, pupil, eyeOffset, sunBounds;
     uint32_t dimension, style, selected, flags;
 };
 // Per-instance stream. The last column of an affine row-vector transform is
@@ -56,7 +56,7 @@ struct GpuVertex {
     PackedVector::XMSHORTN4 normal, tangent;
     float u, v, u1, v1;
 };
-static_assert(sizeof(Frame) == 384 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
+static_assert(sizeof(Frame) == 400 && sizeof(Instance) == 96 && sizeof(GpuVertex) == 48);
 
 static_assert(offsetof(Instance, id) == 60 && offsetof(Instance, flags) == 88);
 
@@ -705,6 +705,7 @@ struct Renderer::State : d3d::DeviceContext {
             ++surfaces.back().count;
             return uint32_t(surfaces.size() - 1);
         };
+        auto nearest = XMVectorReplicate(1.f), farthest = XMVectorReplicate(-1.f);
         const auto visibility = [&](const Entity& e, FXMMATRIX bounds) {
             const auto clip = bounds * cameraVP;
             const bool visible =
@@ -713,7 +714,20 @@ struct Renderer::State : d3d::DeviceContext {
                     : std::any_of(lens.samples.begin(), lens.samples.end(), [&](const LensSample& sample) {
                           return intersects(lens.project(clip, sample), depthTolerance);
                       });
-            const bool caster = e.castShadow && (frame.flags & 2) && intersects(bounds * lightVP);
+            bool caster = false;
+            if (e.castShadow && (frame.flags & 2)) {
+                const auto sun = bounds * lightVP;
+                caster = intersects(sun);
+                if (caster) {
+                    // The directional light uses an orthographic projection.
+                    // Include every candidate, even outside the camera. A
+                    // pose lookahead may conservatively include the same box twice.
+                    const auto extent =
+                        (XMVectorAbs(sun.r[0]) + XMVectorAbs(sun.r[1]) + XMVectorAbs(sun.r[2])) * .50002f;
+                    nearest = XMVectorMin(nearest, sun.r[3] - extent);
+                    farthest = XMVectorMax(farthest, sun.r[3] + extent);
+                }
+            }
             uint32_t faces = 0;
             if (e.castShadow) {
                 for (unsigned j = 0; j < lights.faces(); ++j) {
@@ -929,6 +943,15 @@ struct Renderer::State : d3d::DeviceContext {
         library.finish(stats);
         stats.draws = uint32_t(surfaces.size());
         stats.shadowDraws = uint32_t(casters.size());
+        if (stats.shadowDraws) {
+            // Include PCF support and subpixel rounding in light NDC. Never
+            // shrink to camera-visible casters or to the hard-shadow outline.
+            const float pad =
+                .002f + 2 * (frame.sunlight.w > 0 ? 26.f : 3.f) / sunMapSize(Style(frame.style));
+            frame.sunBounds = {XMVectorGetX(nearest) - pad, XMVectorGetY(nearest) - pad,
+                               XMVectorGetX(farthest) + pad, XMVectorGetY(farthest) + pad};
+            frame.post.w = XMVectorGetZ(nearest) - .002f;
+        }
         uploadInstances();
     }
     Frame constants(const Scene& scene, Style style, bool grid, uint32_t selected, bool shadows) const {
@@ -986,6 +1009,12 @@ struct Renderer::State : d3d::DeviceContext {
         XMStoreFloat4(&f.sunIntensity, sun);
         f.sunIntensity.w = env.intensity;
         f.sunlight = {linear(env.sunColor.x), linear(env.sunColor.y), linear(env.sunColor.z), 0};
+        if (shadows && style >= Style::Realistic && env.sunDiameter > 0) {
+            // The sun's depth interval is 6 * reach - near and its world-space
+            // width is 2 * radius. Convert a depth difference to a UV radius.
+            f.sunlight.w =
+                std::tan(XMConvertToRadians(.5f * env.sunDiameter)) * (6 * reach - .02f) / (2 * radius);
+        }
         f.fog = {linear(env.fogColor.x), linear(env.fogColor.y), linear(env.fogColor.z), env.fog};
         const bool allowBloom = scene.dimension != Dimension::Flat && style > Style::Pixel32;
         f.post = {allowBloom ? env.bloom : 0.f, env.threshold, 0, 0};

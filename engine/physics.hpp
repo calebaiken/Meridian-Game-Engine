@@ -5,6 +5,7 @@
 #include <cstddef>
 #include <memory>
 #include <optional>
+#include <span>
 
 namespace meridian {
 constexpr uint32_t allCategories = 0x7fffffffu;
@@ -60,6 +61,12 @@ struct SphereCastHit {
     bool sensor = false, initialOverlap = false; // Includes initial tangency.
 };
 
+struct SphereCastQuery {
+    Vec3 origin{}, direction{};
+    float maxDistance = 0, radius = 0;
+    QueryFilter filter{};
+};
+
 class Physics {
   public:
     Physics();
@@ -83,6 +90,11 @@ class Physics {
     [[nodiscard]] std::optional<SphereCastHit> sphereCast(const Scene&, Vec3 origin, Vec3 direction,
                                                           float maxDistance, float radius,
                                                           QueryFilter filter = {}) const;
+    // One scalar-equivalent result per query in input order. Misses and
+    // invalid queries clear their slot. Unequal lengths throw std::invalid_argument
+    // before writing any output. Matching spans need no heap storage.
+    void sphereCastBatch(const Scene&, std::span<const SphereCastQuery> queries,
+                         std::span<std::optional<SphereCastHit>> hits) const;
     // Read geometry at current transforms or inspect the last completed tick.
     // Both queries filter the other entity and use the pair's sensor status.
     [[nodiscard]] std::vector<Contact> overlaps(const Scene&, uint32_t id, QueryFilter filter = {}) const;

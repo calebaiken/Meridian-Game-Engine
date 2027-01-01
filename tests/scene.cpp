@@ -51,6 +51,30 @@ static void fieldDocuments() {
     reject(boundary + ",{\"id\":65}]}");
 }
 
+static void sunDocuments() {
+    const auto original = parseScene(R"({"version":1,"entities":[]})");
+    expect(original.environment.sunDiameter == 0, "Unexpected legacy sun diameter");
+    expect(serializeScene(original).find("\"sunDiameter\"") != std::string::npos,
+           "Expanded scene must support a sun diameter patch");
+    expect(sceneDocument(Scene(original)).find("\"sunDiameter\"") == std::string::npos,
+           "Zero diameter changed a legacy scene document");
+    const auto document = [](const char* value) {
+        return std::string(R"({"version":1,"entities":[],"environment":{"sunDiameter":)") + value + "}}";
+    };
+    for (const char* value : {"0", "0.53", "5", "1.25e-2"}) {
+        const Scene input = parseScene(document(value));
+        const float angle = std::stof(value);
+        expect(input.environment.sunDiameter == angle, "Wrong sun diameter");
+        expect(parseScene(sceneDocument(Scene(input))).environment.sunDiameter == angle,
+               "Sun diameter lost on compact save");
+        expect(parseScene(serializeScene(input)).environment.sunDiameter == angle,
+               "Sun diameter lost on expanded save");
+    }
+    for (const char* value :
+         {"-0.0001", "-1e-60", "1e-60", "5.00000001", "1e60", "null", "true", R"("0.53")", "{}", "[]"})
+        reject(document(value));
+}
+
 static void transformTracks() {
     Entity moving;
     moving.id = 1;
@@ -135,6 +159,7 @@ static void glb(const fs::path& path) {
 }
 int main() {
     try {
+        sunDocuments();
         transformTracks();
         Scene s;
         for (auto d : {Dimension::Flat, Dimension::Layered, Dimension::Space}) {

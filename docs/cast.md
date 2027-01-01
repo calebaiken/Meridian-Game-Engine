@@ -57,6 +57,47 @@ Place the scene path immediately after `cast`. Options can follow in any order, 
 
 Filters and IDs use unsigned decimal integers. The command rejects nonfinite quantities, values outside the stated bounds and nonzero values that would round to zero in the native float API. The echoed `query` shows the accepted single-precision values before direction normalization and planar projection.
 
+## Batch queries
+
+Use `--queries FILE` to test several clearances against the same saved scene. Each array element uses the same keys as the scalar report's `query` object. The command loads the scene once and preserves the order of hits, misses and repeated requests.
+
+For the box above, save this array as `clearance.json`.
+
+```json
+[
+  {"origin": [0, 0, 0], "direction": [3, 0, 0], "distance": 10, "radius": 0.5},
+  {"origin": [0, 0, 0], "direction": [1, 0, 0], "distance": 3}
+]
+```
+
+```text
+meridian-cli cast probe.meridian --queries clearance.json
+```
+
+The first probe reaches the box and the second falls short. The command writes one compact JSON object. This example adds spacing for readability.
+
+```json
+{
+  "ok": true,
+  "dimension": "3D",
+  "units": "m",
+  "queryCount": 2,
+  "hitCount": 1,
+  "hits": [
+    {
+      "id": 9, "distance": 3.5, "center": [3.5, 0, 0], "point": [4, 0, 0],
+      "normal": [-1, 0, 0], "sensor": false, "initialOverlap": false
+    },
+    null
+  ]
+}
+```
+
+- Supply a UTF-8 JSON array of 0 to 4,096 objects. The 2,097,152-byte limit includes whitespace. An empty array returns zero counts and an empty `hits` array.
+- Each row requires `origin`, `direction` and `distance`. Vectors are arrays of three numbers. Supply `radius` as a number, `category`, `mask` and `ignore` as unsigned integers, and `only` as a string. The scalar bounds and defaults apply. For `ignore`, JSON `null` is equivalent to omission. No other field accepts `null`.
+- Pass `--queries` by itself after the scene path. Duplicate or unknown keys and extra command options are errors. The command validates the whole file before performing any casts. A bad row fails the entire command with empty stdout and a diagnostic such as `queries[3]: Invalid 31-bit integer for mask` on stderr. Indices start at zero.
+- Pair `hits[i]` with input row `i`, including `null` misses. `queryCount` is the array length and `hitCount` counts entries with a hit. Inspect `schema.cast.batch` for the limits, accepted keys and indexing convention.
+
 ## Reading contacts
 
 Only enabled physics bodies participate, including static and kinematic bodies. The collider defines contact geometry independently of the rendered mesh. A candidate must pass both bit tests. The query category must intersect the target mask, and the target category must intersect the query mask. For equal travel distances, the lower entity ID wins.
@@ -67,4 +108,4 @@ For a positive radius, `center` is the probe center at contact, `point` is the n
 
 A zero-radius cast follows the engine raycast. Its `point` equals `center`. When the ray starts inside or on a collider, both positions are the origin and the normal opposes the projected ray direction. A positive-radius probe starting inside a box instead reports the nearest face.
 
-Run `python -B tests/cast-cli.py PATH_TO_MERIDIAN_CLI` to exercise this contract on Windows or Linux without a display.
+Run `python -B tests/cast-cli.py PATH_TO_MERIDIAN_CLI` and `python -B tests/cast-batch-cli.py PATH_TO_MERIDIAN_CLI` to exercise both contracts on Windows or Linux without a display.

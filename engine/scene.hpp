@@ -113,6 +113,7 @@ struct Camera {
     CameraView view = CameraView::Free;
     float apertureMm = 0, focusMeters = 5; // Pupil diameter and axial focus. Zero diameter stays sharp.
 };
+inline constexpr float maxSunDiameter = 5;
 struct Environment {
     Vec3 sun{-0.6f, 0.85f, -0.45f}, background{0.145f, 0.144f, 0.18f};
     float intensity = 3.0f, ambient = 0.45f, exposure = 1;
@@ -123,6 +124,7 @@ struct Environment {
     std::string sky;
     float skyGain = 1, skyYaw = 0;
     bool showSky = true;
+    float sunDiameter = 0; // Full apparent diameter in degrees. Zero keeps the original filter.
 };
 struct PhysicsSettings {
     Vec3 gravity{0, -9.81f, 0};

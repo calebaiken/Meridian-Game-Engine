@@ -78,7 +78,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Camera, position, target, fov, s
                                                 focusMeters)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Environment, sun, background, intensity, ambient, exposure,
                                                 shadows, sunColor, bloom, threshold, fog, fogColor, sky,
-                                                skyGain, skyYaw, showSky)
+                                                skyGain, skyYaw, showSky, sunDiameter)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(PhysicsSettings, gravity, damping, hz, iterations,
                                                 angularDamping, maxSubsteps, continuous)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioClip, path, start, trim, duration, gain)
@@ -215,6 +215,10 @@ static void checkLens(double apertureMm, double focusMeters) {
     require(focusMeters >= minFocusMeters && focusMeters <= maxFocusMeters,
             "camera focusMeters (0.05 to 3500 m)");
 }
+static void checkSunDiameter(double degrees) {
+    require(degrees >= 0 && degrees <= maxSunDiameter && (degrees == 0 || float(degrees) > 0),
+            "environment sunDiameter (0 to 5 degrees)");
+}
 static void check(const Camera& c) {
     require(valid(c.position) && valid(c.target) && range(c.fov, 5, 145) && range(c.span, .01f, 10000),
             "camera or lens");
@@ -239,6 +243,7 @@ void validate(const Scene& s) {
                 p.maxSubsteps >= 1 && p.maxSubsteps <= 128,
             "physics settings");
     const auto& w = s.environment;
+    checkSunDiameter(w.sunDiameter);
     require(valid(w.sun, -10, 10) && std::hypot(w.sun.x, w.sun.y, w.sun.z) > .001f &&
                 valid(w.background, 0, 1) && range(w.exposure, .01f, 10) && range(w.intensity, 0, 100) &&
                 range(w.ambient, 0, 10),
@@ -337,6 +342,8 @@ static void fields(const json& j, const json& defaults) {
             if (k == "camera")
                 checkLens(v.value("apertureMm", Lens{}.apertureMm),
                           v.value("focusMeters", Lens{}.focusMeters));
+            if (k == "environment")
+                checkSunDiameter(v.value("sunDiameter", 0.));
         }
         if (d.is_number_integer())
             require(v.is_number_integer() && v >= std::min(0, d.get<int>()) && v <= 0x7fffffff,
@@ -464,6 +471,8 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
     auto objects = std::exchange(scene.entities, {});
     json header = scene;
     header.erase("entities");
+    if (scene.environment.sunDiameter == 0)
+        header.at("environment").erase("sunDiameter");
     // Preserve the legacy shape of a sharp, default-focus camera on disk.
     const auto compactCamera = [](json& camera) {
         if (camera.at("view") == "free")
