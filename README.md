@@ -4,7 +4,7 @@ A compact C++20 game engine and scene editor for Windows x64 and [Linux x86-64](
 
 ## Launch
 
-[Version 0.15.0](docs/release-0.15.0.md) adds [live style comparison](docs/workbench.md#comparing-visual-styles), [Cinematic contact shading](docs/lighting.md#cinematic-contact-shading) and [sphere casts](docs/cast.md). The Windows x64 package is 4,062,651 bytes installed. The latest tested Ubuntu 24.04 x86-64 build is [0.14.0](docs/release-0.14.0.md). See the [Linux setup and build instructions](docs/linux.md).
+[Version 0.16.0](docs/release-0.16.0.md) adds [distance-sensitive sun shadows](docs/lighting.md#sun-diameter) and [ordered batches of ray and sphere casts](docs/cast.md#batch-queries). The Windows x64 package is 4,145,083 bytes installed. The latest tested Ubuntu 24.04 x86-64 build is [0.14.0](docs/release-0.14.0.md). See the [Linux setup and build instructions](docs/linux.md).
 
 Run the [build and test](#build-and-test) command once on a new checkout, then open `bin/Meridian.exe`. For a portable copy, take the contents of `bin` including licenses. Keep `MeridianPlayer.exe` beside the editor for portable project export. Use `meridian-cli.exe` to control the engine from another program. No installer, account, network service, browser, Node.js or separate engine runtime is needed. Windows supplies Direct3D 11, imaging and Media Foundation codecs. Editor preferences use the Crimson Archive dark palette and local Segoe UI and Georgia fonts.
 

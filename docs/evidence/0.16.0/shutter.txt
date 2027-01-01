@@ -1,0 +1,9 @@
+Meridian 0.16.0 | Windows x64 Release | 2027-01-01 23:40 UTC
+Extracted ZIP in a Unicode folder, tests/shutter.ps1
+
+SHA256 launcher and editor 88C817E7160C985B09D19A40D579572E102D2C5C9F80345F585594413B799663 D0CCF9DCB8A2D3FF6171F480F5C0A55C0D226D51CB8E2CA041D782652D890EEB
+One sample and zero-degree exposure reproduced the legacy PNG byte for byte.
+Linear red measured 188 at half coverage and 137 at quarter coverage. Geometry describes the last tap.
+Timeline ends, explicit camera cuts, view changes and enabled actor cuts clipped the exposure.
+Three H.264/AAC exports preserved six video samples, both timing tables and AAC packet sizes.
+528 shutter checks passed across 60 launches
