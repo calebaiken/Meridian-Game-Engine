@@ -10,9 +10,9 @@ Use an X11 or XWayland desktop with a working Vulkan driver. Install the system 
 sudo apt install libsdl2-2.0-0 libvulkan1 libpng16-16t64 libjpeg-turbo8 \
     libavformat60 libavcodec60 libavutil58 libswresample4 \
     zenity libglib2.0-bin fonts-dejavu-core fonts-liberation2
-sha256sum -c Meridian-0.13.0-linux-x86_64.tar.gz.sha256
-tar -xzf Meridian-0.13.0-linux-x86_64.tar.gz
-cd Meridian-0.13.0-linux-x86_64
+sha256sum -c Meridian-0.14.0-linux-x86_64.tar.gz.sha256
+tar -xzf Meridian-0.14.0-linux-x86_64.tar.gz
+cd Meridian-0.14.0-linux-x86_64
 ./Meridian
 ```
 
@@ -63,7 +63,7 @@ Commit the updated `engine/shaders/portable.dxbc` with its inputs. The runtime d
 
 ## Reproduce desktop and media checks
 
-The desktop tests launch the editor and player in X11, send real key events and capture both windows. The focus check opens a perspective calibration scene, sends **Ctrl+E** and measures the three colored strips in the preview. The [optical test](../tools/check-lens.py) also renders point targets and checks contrast across a decoded 16-frame focus move. See the [0.13 results](release-0.13.0.md) for the measured values.
+The desktop tests launch the editor and player in X11, send real key events and capture both windows. They exercise the Performance pane and check whether closing it restores the viewport. The focus check opens a perspective calibration scene, sends **Ctrl+E** and measures the three colored strips in the preview. The [optical test](../tools/check-lens.py) also renders point targets and checks contrast across a decoded 16-frame focus move. See the [0.14 results](release-0.14.0.md) for the measured values.
 
 Use a fresh build configured with `BUILD_TESTING=ON` and the desktop dependencies above. Preserve any prior `results` and `release` directories outside the build directory before repeating validation. The acceptance harness operates on an extracted archive in a temporary directory. It drives only private Xvfb displays. A second check attempts to set a 60 Hz virtual mode. If the virtual server cannot supply it, `results/refresh.log` records that skip.
 

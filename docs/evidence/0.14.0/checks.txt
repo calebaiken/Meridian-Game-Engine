@@ -1,0 +1,350 @@
+Meridian 0.14.0 | Windows x64 Release | 2027-01-01 21:56 UTC
+Selected native test output. Launch paths and CTest prefixes omitted.
+
+rig
+513 model animation checks passed
+
+editor
+530 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.
+
+qa-workbench
+WARP sky RGB at the viewport center  (197, 96, 197)  (213, 118, 213)  (152, 118, 230)  (35, 107, 42)
+1039 independent workbench checks passed.
+
+qa-lens-render
+Lens image QA on hardware vendor 0x1002 device 0x164c
+Signed defocus, focus, edge visibility and unequal view counts
+  Pattern 0 worst code error 0
+  Pattern 1 worst code error 0
+  Pattern 2 worst code error 0
+  Pattern 0 worst code error 0
+  Pattern 1 worst code error 0
+Flux and second moments
+  L=8 Z=0.25 flux 95.8567 offset -6.13852e-17,4.0769e-16 sigma 8.01501,8.01461 predicted 8
+  L=8 Z=0.5 flux 96 offset 0,0 sigma 0,0 predicted 0
+  L=8 Z=2 flux 95.951 offset -2.83483e-17,-3.98033e-16 sigma 5.8714,5.87187 predicted 6
+  L=17 Z=0.25 flux 96.314 offset -0.00563398,-0.0596311 sigma 8.09462,8.09824 predicted 8
+  L=17 Z=0.5 flux 96 offset 0,0 sigma 0,0 predicted 0
+  L=17 Z=2 flux 96.1899 offset 0.0607778,0.0559661 sigma 5.9936,5.99961 predicted 6
+  L=64 Z=0.25 flux 95.9715 offset -2.02444e-17,-2.70697e-16 sigma 8.03332,8.03117 predicted 8
+  L=64 Z=0.5 flux 96 offset 0,0 sigma 0,0 predicted 0
+  L=64 Z=2 flux 95.8851 offset -6.22354e-17,-3.38677e-16 sigma 6.02991,6.02722 predicted 6
+Near-vertical Free camera on both poles
+  Pole 1 .045 red R/L 255/2 green T/B 255/2
+  Pole 1 .044 red R/L 255/2 green T/B 255/2
+  Pole 1 combined red R/L 255/2 green T/B 255/2
+  Pole -1 .045 red R/L 255/2 green T/B 255/2
+  Pole -1 .044 red R/L 255/2 green T/B 255/2
+  Pole -1 combined red R/L 255/2 green T/B 255/2
+Short horizontal orbit and aperture-only motion
+  Short orbit center, held, opening 255,255,255 eye Z 0,0
+Flat
+Layered isometric
+Top down
+Preflight and recovery
+  Pattern 0 worst code error 0
+Lens image QA ran 176 checks over 34 readbacks. Failed groups 0
+
+qa-lens-poses
+Lens pose reuse on Microsoft Basic Render Driver
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=4 views=16 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=0 targets=1966080
+T=4 L=4 views=16 poses=8 animatedBytes=0 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=0 targets=1966080
+T=1 L=1 views=1 poses=2 animatedBytes=288 targets=983040
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=4 L=8 views=32 poses=2 animatedBytes=288 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=1966080
+T=1 L=1 views=1 poses=2 animatedBytes=288 targets=983040
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=2 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=1 animatedBytes=144 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=1 animatedBytes=144 targets=1966080
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=576 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=6160384
+Offscreen shadow at 73,96 green 199 to 56
+60 Hz hidden A, adjacent B, wrapped A. Warm 0 poses 2 animatedBytes 288
+60 Hz hidden A, adjacent B, wrapped A. Warm 1 poses 0 animatedBytes 0
+Dormant A age 120 assetBytes 662
+Dormant A age 121 assetBytes 518
+Dormant A age 122 assetBytes 374
+815 aperture pose checks passed
+
+qa-physics-storage
+Storage gates enforced, cold first step and 64 further steps, requested C++ allocation bytes
+case entities substeps contacts cold_calls cold_bytes cold_max warm_calls warm_bytes warm_max trace
+locked 10 1 16 15 3936 912 0 0 0 dca13ac615783770
+  +inactive 8202 1 16 15 3936 912 0 0 0 dca13ac615783770
+locked-16 11 16 16 22 47132 15207 0 0 0 2e885b6b59b146e5
+  +inactive 8203 16 16 22 47132 15207 0 0 0 2e885b6b59b146e5
+rigid 10 1 16 40 33888 4032 0 0 0 ae6518961ffe82d2
+  +inactive 8202 1 16 40 33888 4032 0 0 0 ae6518961ffe82d2
+rigid-16 11 16 16 45 70324 15207 0 0 0 a97dd64d8c1be3ff
+  +inactive 8203 16 16 45 70324 15207 0 0 0 a97dd64d8c1be3ff
+rigid-ccd 10 1 16 42 37248 4032 0 0 0 144988313cf0e859
+  +inactive 8202 1 16 42 37248 4032 0 0 0 144988313cf0e859
+visual 8192 1 0 0 0 0 0 0 0 93b7e680fabd461a
+static-rotated 8194 1 0 0 0 0 0 0 0 2bd0e42988105974
+visual-ccd 8192 1 0 0 0 0 0 0 0 93b7e680fabd461a
+static-ccd 8194 1 0 0 0 0 0 0 0 2bd0e42988105974
+swept 3 1 2 11 2736 912 0 0 0 b5542717756232e
+Activation to 256 colliders, initial calls/bytes 1/80, growth 14/76275, shrink 0/0, trace 1fdb0ce2d21e00b7
+Changing scene trace 9579c6516fa4a4eb
+Peak support impulse error 0 N s
+Peak rigid rest residuals 1.21147e-18 m/s and 1.07437e-15 deg/s
+18067 storage QA checks and 0 failures
+
+qa-pose-workspace
+Retained 13734 temporary bytes, fresh calls to new 5, warmed changing phases 0
+Rejected malformed skin, missing rig, invalid clip, nonfinite time and singular interpolation
+Sparse node weight, explicit zero, authored defaults, UV sets and color reset passed
+Retained after model release 3440850, before clear 3445974, after clear 0, after restart 13734 bytes
+Two independent callers sharing one immutable model, 256 warmed poses passed
+Independent pose workspace checks passed
+
+qa-profiler
+Frame timing QA on Microsoft Basic Render Driver
+Skinned triangle scratch bytes 443 -> 0
+Independent query allocation probe: 240 intervals
+Queue depth 1, 32 draws
+Submitted GPU ready=0 pending=1 busy=31 disjoint=0 unavailable=0
+After readback GPU ready=1 pending=0 busy=31 disjoint=0 unavailable=0
+Queue depth 240, 240 draws
+Submitted GPU ready=0 pending=240 busy=0 disjoint=0 unavailable=0
+After readback GPU ready=240 pending=0 busy=0 disjoint=0 unavailable=0
+Submitted GPU ready=0 pending=4 busy=236 disjoint=0 unavailable=0
+After readback GPU ready=4 pending=0 busy=236 disjoint=0 unavailable=0
+240 retained draws, CPU 14.8595 ms, prepare 1.7193 ms, outer clock 14.9161 ms
+10574 profiler checks passed
+
+qa-profile-editor
+Viewport 859 x 719, 1 draws sampled, 5.6437 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+Viewport 859 x 719, 10 draws sampled, 7.2011 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+Draw 11 requested 3 UI wakeups, no extra draws, GPU pending at end 1.
+Viewport 859 x 719, 11 draws sampled, 19.097 ms total CPU, 10 GPU results ready, 24 last-frame triangles.
+Draw 12 requested 1 UI wakeups, no extra draws, GPU pending at end 0.
+Draw 16 requested 1 UI wakeups, no extra draws, GPU pending at end 0.
+Viewport 859 x 719, 16 draws sampled, 21.3731 ms total CPU, 16 GPU results ready, 36 last-frame triangles.
+Viewport 455 x 438, 4 draws sampled, 1.1448 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+Draw 1 requested 3 UI wakeups, no extra draws, GPU pending at end 1.
+Viewport 683 x 657, 1 draws sampled, 0.7668 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+289 independent profiler editor checks passed.
+
+qa-dynamics-accuracy
+Free top 60 Hz, axis error 0.00321036, angular speed vector error 0.00722799 rad/s
+Free top 120 Hz, axis error 0.000803783, angular speed vector error 0.00180907 rad/s
+Free top 240 Hz, axis error 0.000200236, angular speed vector error 0.0004527 rad/s
+153 mechanics checks, 0 failures
+
+compat-warp (separate run, 2027-01-01 22:01 UTC)
+Baseline dbed1fe0f70b3eb9fd22dd36a786cf083304a030bea466451a0b29787113478e
+Candidate fd9f635d344aa09589faaea7699cc6b206695a519a694357243098b0ba264f30
+2D free comparisons so far 6 adapter Microsoft Basic Render Driver
+2.5D isometric comparisons so far 12 adapter Microsoft Basic Render Driver
+3D topDown comparisons so far 18 adapter Microsoft Basic Render Driver
+3D isometric comparisons so far 24 adapter Microsoft Basic Render Driver
+2.5D free comparisons so far 30 adapter Microsoft Basic Render Driver
+3D free comparisons so far 36 adapter Microsoft Basic Render Driver
+36 identical PNG pairs across 72 process launches; 0 mismatches.
+
+compat-hardware (separate run, 2027-01-01 22:00 UTC)
+Baseline dbed1fe0f70b3eb9fd22dd36a786cf083304a030bea466451a0b29787113478e
+Candidate fd9f635d344aa09589faaea7699cc6b206695a519a694357243098b0ba264f30
+2D free comparisons so far 6 adapter AMD Radeon(TM) Graphics
+2.5D isometric comparisons so far 12 adapter AMD Radeon(TM) Graphics
+3D topDown comparisons so far 18 adapter AMD Radeon(TM) Graphics
+3D isometric comparisons so far 24 adapter AMD Radeon(TM) Graphics
+2.5D free comparisons so far 30 adapter AMD Radeon(TM) Graphics
+3D free comparisons so far 36 adapter AMD Radeon(TM) Graphics
+36 identical PNG pairs across 72 process launches; 0 mismatches.
+
+media-check (separate run, 2027-01-01 22:01 UTC)
+Samples per frame 1, 29 H.264 and 47 AAC packets, 48127 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [9, 9, 9, 9, 9]
+Samples per frame 3, 29 H.264 and 47 AAC packets, 48127 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [15, 15, 15, 15, 15]
+Samples per frame 8, 29 H.264 and 47 AAC packets, 48127 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [16, 17, 17, 17, 17]
+Decoded PCM SHA-256 87aa1afebf0a17e1eb9cf390512d533647f5f0ee56d2bd74a4d48ec26722a1d3
+Three distinct decoded videos. Identical stream clocks and decoded stereo audio.
+
+idle (separate run, 2027-01-01 22:02 UTC)
+{
+  "BinaryBytes": 2625536,
+  "ProcessId": 24404,
+  "Host": "Win32 hidden blank editor",
+  "IntervalSeconds": 6.0027823,
+  "CpuSeconds": 0.0,
+  "WorkingSetMiB": 47.39,
+  "PrivateBytesMiB": 31.53
+}
+
+color-amd (separate run, 2027-01-01 22:01 UTC)
+AMD Radeon(TM) Graphics 163238 bytes
+90 H.264 frames at 30 fps, 270 samples, 3240 RGB checks, peak linear channel share error 0.016582.
+
+color-warp (separate run, 2027-01-01 22:01 UTC)
+Microsoft Basic Render Driver 164327 bytes
+90 H.264 frames at 30 fps, 270 samples, 3240 RGB checks, peak linear channel share error 0.009855.
+
+color-probe (separate run, 2027-01-01 22:01 UTC)
+Eight motion and color samples matched, including the hold through 3 s.
+Microsoft Basic Render Driver matched 288 RGB probes on eight frames, tolerance two display codes.
+AnimatedColorsCube 995bb9db5bd011b64bc9fc2235c60e5455e2931e509db5e715b4d20afc5ba71e {"clipCount":1,"clips":[{"channels":3,"colorChannels":1,"duration":3.0,"index":0,"name":"Cube Animation","skippedChannels":0}],"geometryBytes":6336,"meshCount":4,"ok":true,"pose":{"baseColors":[{"baseColorFactor":[0.4099999964237213,0.4099999964237213,0.019999999552965164,1.0],"mesh":0}],"clip":0,"max":[0.5,0.5,0.7071067690849304],"min":[-0.5,-0.5,-0.7071067690849304],"time":0.25},"rigBytes":15898,"size":[8.0,5.0,2.0],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":48,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":96}
+AnisotropyDiscTest 649b47c896f078fa56070f0ddaf07c57d6a7d109324acdd7d9f2d6748d9842ec {"clipCount":0,"clips":[],"geometryBytes":230196,"meshCount":12,"ok":true,"rigBytes":0,"size":[6.300240516662598,2.5940747261047363,0.0010757131967693567],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":2788,"unlistedExtensions":0,"unsupportedExtensions":["KHR_materials_anisotropy"],"vertices":3279}
+NegativeScaleTest ea8c41fd0630f03adcf7a5c06bf86d7b850fa510b6f07cc51eb1fccc205a50f2 {"clipCount":0,"clips":[],"geometryBytes":330168,"meshCount":11,"ok":true,"rigBytes":0,"size":[10.323348045349121,8.907079696655273,0.9999999403953552],"skippedChannels":0,"textureBytes":2097152,"textureCount":2,"triangles":7724,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":3958}
+Verified three Khronos GLBs, import diagnostics and rotated pose bounds.
+
+color-interop (separate run, 2027-01-01 22:01 UTC)
+Eight motion and color samples matched, including the hold through 3 s.
+AMD Radeon(TM) Graphics matched 288 RGB probes on eight frames, tolerance two display codes.
+AnimatedColorsCube 995bb9db5bd011b64bc9fc2235c60e5455e2931e509db5e715b4d20afc5ba71e {"clipCount":1,"clips":[{"channels":3,"colorChannels":1,"duration":3.0,"index":0,"name":"Cube Animation","skippedChannels":0}],"geometryBytes":6336,"meshCount":4,"ok":true,"pose":{"baseColors":[{"baseColorFactor":[0.4099999964237213,0.4099999964237213,0.019999999552965164,1.0],"mesh":0}],"clip":0,"max":[0.5,0.5,0.7071067690849304],"min":[-0.5,-0.5,-0.7071067690849304],"time":0.25},"rigBytes":15898,"size":[8.0,5.0,2.0],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":48,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":96}
+AnisotropyDiscTest 649b47c896f078fa56070f0ddaf07c57d6a7d109324acdd7d9f2d6748d9842ec {"clipCount":0,"clips":[],"geometryBytes":230196,"meshCount":12,"ok":true,"rigBytes":0,"size":[6.300240516662598,2.5940747261047363,0.0010757131967693567],"skippedChannels":0,"textureBytes":0,"textureCount":0,"triangles":2788,"unlistedExtensions":0,"unsupportedExtensions":["KHR_materials_anisotropy"],"vertices":3279}
+NegativeScaleTest ea8c41fd0630f03adcf7a5c06bf86d7b850fa510b6f07cc51eb1fccc205a50f2 {"clipCount":0,"clips":[],"geometryBytes":330168,"meshCount":11,"ok":true,"rigBytes":0,"size":[10.323348045349121,8.907079696655273,0.9999999403953552],"skippedChannels":0,"textureBytes":2097152,"textureCount":2,"triangles":7724,"unlistedExtensions":0,"unsupportedExtensions":[],"vertices":3958}
+Verified three Khronos GLBs, import diagnostics and rotated pose bounds.
+
+views (separate run, 2027-01-01 21:59 UTC)
+2D   free       peak center error 0.0000 px, 16 to 16 segments
+2.5D free       peak center error 0.0716 px, 16 to 16 segments
+2.5D isometric  peak center error 0.0783 px, 16 to 16 segments
+3D   free       peak center error 0.0716 px, 16 to 16 segments
+3D   isometric  peak center error 0.0740 px, 16 to 16 segments
+3D   topDown    peak center error 0.0000 px, 16 to 16 segments
+
+headless (separate run, 2027-01-01 21:59 UTC)
+12 display-free launches passed. UTF-8 paths, schema, edits, ticks and error output verified.
+
+lens-cli (separate run, 2027-01-01 21:59 UTC)
+29 schema, scene and validation calls passed
+Sharp, aperture, camera cut, view budget and animation counters passed
+45 lens CLI calls passed. Movie reported 6 frames, 12 times, 24 views.
+
+profile-hardware (separate run, 2027-01-01 21:59 UTC)
+36 profile CLI checks passed on AMD Radeon(TM) Graphics. 240-frame GPU states {'busy': 0, 'disjoint': 0, 'pending': 0, 'ready': 240, 'unavailable': 0}
+
+profile-warp (separate run, 2027-01-01 21:59 UTC)
+36 profile CLI checks passed on Microsoft Basic Render Driver. 240-frame GPU states {'busy': 0, 'disjoint': 0, 'pending': 0, 'ready': 240, 'unavailable': 0}
+
+fourth-qa-lens-poses-hardware (separate run, 2027-01-01 21:48 UTC)
+Lens pose reuse on AMD Radeon(TM) Graphics
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=4 views=16 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=0 targets=1966080
+T=4 L=4 views=16 poses=8 animatedBytes=0 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=0 targets=1966080
+T=1 L=1 views=1 poses=2 animatedBytes=288 targets=983040
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=4 L=8 views=32 poses=2 animatedBytes=288 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=1966080
+T=1 L=1 views=1 poses=2 animatedBytes=288 targets=983040
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=2 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=1 animatedBytes=144 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=1 animatedBytes=144 targets=1966080
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=576 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=6160384
+Offscreen shadow at 73,96 green 199 to 56
+60 Hz hidden A, adjacent B, wrapped A. Warm 0 poses 2 animatedBytes 288
+60 Hz hidden A, adjacent B, wrapped A. Warm 1 poses 0 animatedBytes 0
+Dormant A age 120 assetBytes 662
+Dormant A age 121 assetBytes 518
+Dormant A age 122 assetBytes 374
+815 aperture pose checks passed
+
+fourth-qa-lens-poses-warp (separate run, 2027-01-01 21:47 UTC)
+Lens pose reuse on Microsoft Basic Render Driver
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=4 views=16 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=0 targets=1966080
+T=4 L=4 views=16 poses=8 animatedBytes=0 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=0 targets=1966080
+T=1 L=1 views=1 poses=2 animatedBytes=288 targets=983040
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=4 L=8 views=32 poses=2 animatedBytes=288 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=1 views=4 poses=8 animatedBytes=1152 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=1966080
+T=1 L=1 views=1 poses=2 animatedBytes=288 targets=983040
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=2 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=1 animatedBytes=144 targets=1966080
+T=1 L=8 views=8 poses=0 animatedBytes=0 targets=1966080
+T=1 L=8 views=8 poses=1 animatedBytes=144 targets=1966080
+T=1 L=8 views=8 poses=2 animatedBytes=288 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=576 targets=1966080
+T=4 L=8 views=32 poses=8 animatedBytes=1152 targets=6160384
+Offscreen shadow at 73,96 green 199 to 56
+60 Hz hidden A, adjacent B, wrapped A. Warm 0 poses 2 animatedBytes 288
+60 Hz hidden A, adjacent B, wrapped A. Warm 1 poses 0 animatedBytes 0
+Dormant A age 120 assetBytes 662
+Dormant A age 121 assetBytes 518
+Dormant A age 122 assetBytes 374
+815 aperture pose checks passed
+
+fourth-qa-profiler-hardware (separate run, 2027-01-01 21:48 UTC)
+Frame timing QA on AMD Radeon(TM) Graphics
+Skinned triangle scratch bytes 443 -> 0
+Independent query allocation probe: 240 intervals
+Queue depth 1, 32 draws
+Submitted GPU ready=0 pending=1 busy=31 disjoint=0 unavailable=0
+After readback GPU ready=1 pending=0 busy=31 disjoint=0 unavailable=0
+Queue depth 240, 240 draws
+Submitted GPU ready=130 pending=110 busy=0 disjoint=0 unavailable=0
+After readback GPU ready=240 pending=0 busy=0 disjoint=0 unavailable=0
+Submitted GPU ready=0 pending=16 busy=224 disjoint=0 unavailable=0
+After readback GPU ready=16 pending=0 busy=224 disjoint=0 unavailable=0
+240 retained draws, CPU 3.1439 ms, prepare 2.3696 ms, outer clock 3.1927 ms
+10716 profiler checks passed
+
+fourth-qa-profiler-warp (separate run, 2027-01-01 21:47 UTC)
+Frame timing QA on Microsoft Basic Render Driver
+Skinned triangle scratch bytes 443 -> 0
+Independent query allocation probe: 240 intervals
+Queue depth 1, 32 draws
+Submitted GPU ready=0 pending=1 busy=31 disjoint=0 unavailable=0
+After readback GPU ready=1 pending=0 busy=31 disjoint=0 unavailable=0
+Queue depth 240, 240 draws
+Submitted GPU ready=0 pending=240 busy=0 disjoint=0 unavailable=0
+After readback GPU ready=240 pending=0 busy=0 disjoint=0 unavailable=0
+Submitted GPU ready=0 pending=3 busy=237 disjoint=0 unavailable=0
+After readback GPU ready=3 pending=0 busy=237 disjoint=0 unavailable=0
+240 retained draws, CPU 11.7408 ms, prepare 1.2863 ms, outer clock 11.784 ms
+10573 profiler checks passed
+
+trace-verified (separate run, 2027-01-01 21:39 UTC)
+44877744 484a7d8410f7e43a109008511888b6ad2ab4515b98566d0dc4f25da38b0aae17
+
+fourth-profile-editor (separate run, 2027-01-01 21:47 UTC)
+Viewport 859 x 719, 1 draws sampled, 5.6336 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+Viewport 859 x 719, 10 draws sampled, 6.5414 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+Draw 11 requested 3 UI wakeups, no extra draws, GPU pending at end 1.
+Viewport 859 x 719, 11 draws sampled, 15.0402 ms total CPU, 10 GPU results ready, 24 last-frame triangles.
+Draw 12 requested 1 UI wakeups, no extra draws, GPU pending at end 0.
+Draw 16 requested 1 UI wakeups, no extra draws, GPU pending at end 0.
+Viewport 859 x 719, 16 draws sampled, 16.5238 ms total CPU, 16 GPU results ready, 36 last-frame triangles.
+Viewport 455 x 438, 4 draws sampled, 0.2979 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+Draw 1 requested 3 UI wakeups, no extra draws, GPU pending at end 1.
+Viewport 683 x 657, 1 draws sampled, 0.5639 ms total CPU, 0 GPU results ready, 36 last-frame triangles.
+294 independent profiler editor checks passed.
+
+fourth-capture (separate run, 2027-01-01 21:52 UTC)
+Performance capture has 60 of 60 GPU timings ready.
+689 editor checks passed. Picking, grouped transforms, undo, palette, keyframes, simulation, safe saves, clean stills and large selections.

@@ -1,0 +1,126 @@
+Meridian 0.14.0 | Ubuntu 24.04 x86-64 | 2027-01-01T22:07:21Z
+Source 9b00eeb8e76a1766acc5fac4bb17131453fc8cd8
+Xvfb, Mesa software Vulkan and dummy audio. Physical hardware not tested.
+
+ 1/50 Test  #1: scene ............................   Passed    1.13 sec
+ 2/50 Test  #2: physics ..........................   Passed    0.31 sec
+ 3/50 Test  #3: fields ...........................   Passed    0.03 sec
+ 4/50 Test  #4: qa-fields ........................   Passed    0.03 sec
+ 5/50 Test  #5: sprites ..........................   Passed    0.04 sec
+ 6/50 Test  #6: runtime ..........................   Passed    0.02 sec
+ 7/50 Test  #7: rig ..............................   Passed    0.07 sec
+ 8/50 Test  #8: layers ...........................   Passed    0.03 sec
+ 9/50 Test  #9: qa-dynamics ......................   Passed    0.03 sec
+10/50 Test #10: qa-sensors .......................   Passed    0.03 sec
+11/50 Test #11: prefilter ........................   Passed    0.79 sec
+12/50 Test #12: qa-prefilter .....................   Passed    0.69 sec
+13/50 Test #13: qa-rotation ......................   Passed    0.03 sec
+14/50 Test #14: playback .........................   Passed    0.03 sec
+15/50 Test #15: qa-playback ......................   Passed    0.03 sec
+16/50 Test #16: qa-transport .....................   Passed    0.03 sec
+17/50 Test #17: input-map ........................   Passed    0.04 sec
+18/50 Test #18: qa-input-map .....................   Passed    0.03 sec
+19/50 Test #19: responses ........................   Passed    0.03 sec
+20/50 Test #20: qa-responses .....................   Passed    0.03 sec
+21/50 Test #21: input-trace ......................   Passed    0.07 sec
+22/50 Test #22: qa-input-trace ...................   Passed    0.05 sec
+23/50 Test #23: qa-camera ........................   Passed    0.04 sec
+24/50 Test #24: shutter ..........................   Passed    0.03 sec
+25/50 Test #25: qa-shutter .......................   Passed    0.04 sec
+26/50 Test #26: lens .............................   Passed    0.04 sec
+27/50 Test #27: qa-lens ..........................   Passed    0.10 sec
+28/50 Test #28: qa-lens-camera ...................   Passed    0.03 sec
+29/50 Test #29: qa-rig-intervals .................   Passed    0.03 sec
+30/50 Test #30: box ..............................   Passed    0.03 sec
+31/50 Test #31: qa-box ...........................   Passed    0.05 sec
+32/50 Test #32: rig-color ........................   Passed    0.05 sec
+33/50 Test #33: qa-color-tracks ..................   Passed    0.05 sec
+34/50 Test #34: qa-color-import ..................   Passed    0.06 sec
+35/50 Test #35: curve-detail .....................   Passed    0.08 sec
+36/50 Test #36: qa-curve-detail ..................   Passed    0.22 sec
+37/50 Test #37: linux-files ......................   Passed    0.06 sec
+38/50 Test #38: linux-images .....................   Passed    0.05 sec
+39/50 Test #39: linux-input ......................   Passed    0.04 sec
+40/50 Test #40: linux-launch .....................   Passed    0.03 sec
+41/50 Test #41: linux-media ......................   Passed    0.41 sec
+42/50 Test #42: qa-physics-storage ...............   Passed    0.08 sec
+43/50 Test #43: qa-pose-workspace ................   Passed    0.09 sec
+44/50 Test #44: qa-lens-poses ....................   Passed    7.96 sec
+45/50 Test #45: qa-lens-render ...................   Passed    0.80 sec
+46/50 Test #46: qa-profiler ......................   Passed    0.50 sec
+47/50 Test #47: linux-package ....................   Passed    0.55 sec
+48/50 Test #48: linux-dialogs ....................   Passed    0.46 sec
+49/50 Test #49: qa-dynamics-accuracy .............   Passed    0.03 sec
+50/50 Test #50: cli-headless .....................   Passed    0.38 sec
+
+100% tests passed, 0 tests failed out of 50
+Total Test time (real) =  15.90 sec
+
+37: 173 Linux file checks passed
+38: Linux image IO passed 349 checks including embedded PNG and JPEG
+39: 282 Linux input checks passed across 47 keys, 12 buttons and live remapping.
+40: 49 Linux player launch checks passed
+41: 308 Linux media checks passed
+47: 244 Linux package checks passed, including five deterministic interventions
+48: 54 Linux dialog checks passed with SDL dummy video and wrapped desktop calls.
+50: 12 display-free launches passed. UTF-8 paths, schema, edits, ticks and error output verified.
+
+Camera landmark checks
+2D   free       peak center error 0.0000 px, 16 to 16 segments
+2.5D free       peak center error 0.0716 px, 16 to 16 segments
+2.5D isometric  peak center error 0.0783 px, 16 to 16 segments
+3D   free       peak center error 0.0716 px, 16 to 16 segments
+3D   isometric  peak center error 0.0740 px, 16 to 16 segments
+3D   topDown    peak center error 0.0000 px, 16 to 16 segments
+
+Exposure, H.264 and AAC
+Samples per frame 1, 29 H.264 and 48 AAC packets, 48128 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [9, 9, 9, 9, 9]
+Samples per frame 3, 29 H.264 and 48 AAC packets, 48128 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [15, 15, 15, 15, 15]
+Samples per frame 8, 29 H.264 and 48 AAC packets, 48128 stereo sample frames, pulse indices [10080, 34560], bar widths in frames 12-16 [16, 17, 17, 17, 17]
+Decoded PCM SHA-256 d12bae9a4ea21f9aa234c5dbbbb41a6d9af06d016ed1591d74bbc8e4e90ad082
+Three distinct decoded videos. Identical stream clocks and decoded stereo audio.
+
+Windows headless CLI comparison
+12 display-free launches passed. UTF-8 paths, schema, edits, ticks and error output verified.
+
+
+lens-cli.log
+29 schema, scene and validation calls passed
+Sharp, aperture, camera cut, view budget and animation counters passed
+45 lens CLI calls passed. Movie reported 6 frames, 12 times, 24 views.
+
+
+optics.log
+sharp.png: 1 raster views, 0.20 s
+near.png: 24 raster views, 1.50 s
+near focus, near/middle/far modulation [0.52116, 0.00635, 0.00051]
+preview.png: 32 raster views, 3.55 s
+middle focus, near/middle/far modulation [0.0062, 0.52183, 0.00625]
+far.png: 24 raster views, 1.47 s
+far focus, near/middle/far modulation [0.00058, 0.00635, 0.52116]
+points.png: 32 raster views, 0.39 s
+Point spread [{"depth_m": 2, "expected_px": 18.945, "inferred_xy_px": [18.729, 18.729], "linear_flux": 15.982}, {"depth_m": 3, "expected_px": 0.0, "inferred_xy_px": [0.0, 0.0], "linear_flux": 16.0}, {"depth_m": 6, "expected_px": 18.945, "inferred_xy_px": [18.729, 18.729], "linear_flux": 15.982}]
+ortho-sharp.png: 1 raster views, 0.18 s
+ortho-open.png: 1 raster views, 0.18 s
+rack.mp4: 256 raster views, 6.16 s
+Decoded 00  0.0000 s  [0.52158, 0.00574, 0.00389]
+Decoded 01  0.0625 s  [0.52169, 0.00574, 0.00389]
+Decoded 02  0.1250 s  [0.52193, 0.00609, 0.00376]
+Decoded 03  0.1875 s  [0.47448, 0.01274, 0.00564]
+Decoded 04  0.2500 s  [0.19301, 0.11479, 0.01117]
+Decoded 05  0.3125 s  [0.04017, 0.37474, 0.01686]
+Decoded 06  0.3750 s  [0.00234, 0.50674, 0.01347]
+Decoded 07  0.4375 s  [0.00517, 0.52228, 0.00717]
+Decoded 08  0.5000 s  [0.00578, 0.52234, 0.00684]
+Decoded 09  0.5625 s  [0.01621, 0.44811, 0.01992]
+Decoded 10  0.6250 s  [0.01308, 0.13672, 0.16208]
+Decoded 11  0.6875 s  [0.00974, 0.02722, 0.42492]
+Decoded 12  0.7500 s  [0.00518, 0.00082, 0.51203]
+Decoded 13  0.8125 s  [0.00385, 0.00491, 0.52173]
+Decoded 14  0.8750 s  [0.00375, 0.0055, 0.52215]
+Decoded 15  0.9375 s  [0.00387, 0.00584, 0.52222]
+Verified stills, projected blur and 16 decoded rack-focus frames in 14.419 s
+
+
+profile-cli.log
+36 profile CLI checks passed on llvmpipe (LLVM 20.1.2, 256 bits). 240-frame GPU states {'busy': 0, 'disjoint': 0, 'pending': 0, 'ready': 240, 'unavailable': 0}

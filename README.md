@@ -4,7 +4,7 @@ A compact C++20 game engine and scene editor for Windows x64 and [Linux x86-64](
 
 ## Launch
 
-[Version 0.13.0](docs/release-0.13.0.md) includes a native editor, player and command line for Windows x64 and Ubuntu 24.04 x86-64. Follow the [Linux setup and build instructions](docs/linux.md). Windows instructions follow.
+[Version 0.14.0](docs/release-0.14.0.md) includes a native editor, player and command line for Windows x64 and Ubuntu 24.04 x86-64. Follow the [Linux setup and build instructions](docs/linux.md). Windows instructions follow.
 
 Run the [build and test](#build-and-test) command once on a new checkout, then open `bin/Meridian.exe`. For a portable copy, take the contents of `bin` including licenses. Keep `MeridianPlayer.exe` beside the editor for portable project export. Use `meridian-cli.exe` to control the engine from another program. No installer, account, network service, browser, Node.js or separate engine runtime is needed. Windows supplies Direct3D 11, imaging and Media Foundation codecs. Editor preferences use the Crimson Archive dark palette and local Segoe UI and Georgia fonts.
 
