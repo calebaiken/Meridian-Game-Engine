@@ -1,0 +1,1255 @@
+{
+  "resolution": [
+    1280,
+    720
+  ],
+  "samples": 48,
+  "warmup": 8,
+  "pairs": 6,
+  "machine": "Shared host, offscreen draw, alternating executable order",
+  "engine": {
+    "baseline": "fd9f635d344aa09589faaea7699cc6b206695a519a694357243098b0ba264f30",
+    "candidate": "2452e3b7075192f92f5b706a8d0e94b713269b324c85e985f13bc6ef58c9ed77"
+  },
+  "studio": "550744f168df39eac30fa348f38f80f06647ef2de5afc1911eeb22853a819de1",
+  "cases": {
+    "studio": {
+      "inputs": "954e6a5202cba4189b7b18129d322c48bfecf870442fb62d4f37498e85c25cae",
+      "runs": [
+        {
+          "baseline": {
+            "gpuMs": [
+              18.28828,
+              22.05048
+            ],
+            "cpuMs": [
+              0.95905,
+              10.9214
+            ],
+            "prepareMs": [
+              0.9184,
+              10.8742
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              18.51366,
+              22.41828
+            ],
+            "cpuMs": [
+              0.32665,
+              6.9339
+            ],
+            "prepareMs": [
+              0.30355,
+              6.8226
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              18.43156,
+              20.95332
+            ],
+            "cpuMs": [
+              0.28195000000000003,
+              2.7386
+            ],
+            "prepareMs": [
+              0.2716,
+              2.7043
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              16.48574,
+              21.22188
+            ],
+            "cpuMs": [
+              0.18515,
+              1.5362
+            ],
+            "prepareMs": [
+              0.1774,
+              1.5001
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              17.164499999999997,
+              20.68096
+            ],
+            "cpuMs": [
+              0.18045,
+              1.6476
+            ],
+            "prepareMs": [
+              0.1676,
+              1.6371
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              45.400915,
+              56.42041
+            ],
+            "cpuMs": [
+              0.37870000000000004,
+              2.1121
+            ],
+            "prepareMs": [
+              0.35405,
+              2.0486
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              33.779935,
+              40.20273
+            ],
+            "cpuMs": [
+              1.2790499999999998,
+              14.4914
+            ],
+            "prepareMs": [
+              1.2156,
+              14.4565
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              17.26106,
+              21.09448
+            ],
+            "cpuMs": [
+              0.271,
+              1.8548
+            ],
+            "prepareMs": [
+              0.25115,
+              1.8209
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              33.11514,
+              45.41888
+            ],
+            "cpuMs": [
+              0.844,
+              12.4214
+            ],
+            "prepareMs": [
+              0.8123499999999999,
+              12.3903
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              35.58449,
+              50.99747
+            ],
+            "cpuMs": [
+              0.6211,
+              9.4698
+            ],
+            "prepareMs": [
+              0.5837,
+              9.4202
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              37.857625,
+              49.88027
+            ],
+            "cpuMs": [
+              0.90375,
+              12.2132
+            ],
+            "prepareMs": [
+              0.8559,
+              12.1721
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              19.77176,
+              22.88376
+            ],
+            "cpuMs": [
+              0.80785,
+              3.186
+            ],
+            "prepareMs": [
+              0.74495,
+              3.1239
+            ]
+          }
+        }
+      ],
+      "baseline": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 312120,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 3,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 31,
+        "internalHeight": 1080,
+        "internalWidth": 1920,
+        "lensSamples": 1,
+        "lightGridBytes": 130560,
+        "lightTileReferences": 8160,
+        "localLights": 1,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 3,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 21,
+        "shadowSize": 3072,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 66318336,
+        "triangles": 101504,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 4992,
+        "visible": 31
+      },
+      "candidate": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 312120,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 3,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 31,
+        "internalHeight": 1080,
+        "internalWidth": 1920,
+        "lensSamples": 1,
+        "lightGridBytes": 130560,
+        "lightTileReferences": 8160,
+        "localLights": 1,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 3,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 21,
+        "shadowSize": 3072,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 74612736,
+        "triangles": 101504,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 4992,
+        "visible": 31
+      },
+      "gpuMs_median": [
+        17.77467,
+        34.682212500000006,
+        1.5163813326857896
+      ],
+      "gpuMs_p95": [
+        21.63618,
+        45.0415,
+        1.5143332987305693
+      ],
+      "cpuMs_median": [
+        0.539425,
+        0.4999,
+        1.3207647461311267
+      ],
+      "cpuMs_p95": [
+        2.5204,
+        8.20185,
+        1.5323179045641862
+      ],
+      "prepareMs_median": [
+        0.49805,
+        0.468875,
+        1.3399697761999567
+      ],
+      "prepareMs_p95": [
+        2.4724,
+        8.1214,
+        1.5270527970951022
+      ]
+    },
+    "off": {
+      "inputs": "6fd4134cbc90c3cb86817b548a57f7e2a2832f8b98f7f5fd59c8d6c73ab1dcef",
+      "runs": [
+        {
+          "baseline": {
+            "gpuMs": [
+              27.63496,
+              32.53572
+            ],
+            "cpuMs": [
+              0.38339999999999996,
+              3.0685
+            ],
+            "prepareMs": [
+              0.35635,
+              3.0221
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              16.46444,
+              21.28076
+            ],
+            "cpuMs": [
+              0.9974000000000001,
+              9.7131
+            ],
+            "prepareMs": [
+              0.9418500000000001,
+              9.6756
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              25.644199999999998,
+              30.54714
+            ],
+            "cpuMs": [
+              0.29510000000000003,
+              2.7204
+            ],
+            "prepareMs": [
+              0.27435,
+              2.673
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              20.0927,
+              23.18216
+            ],
+            "cpuMs": [
+              0.68625,
+              12.8013
+            ],
+            "prepareMs": [
+              0.65615,
+              12.7466
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              18.1019,
+              19.95901
+            ],
+            "cpuMs": [
+              0.21625,
+              2.0806
+            ],
+            "prepareMs": [
+              0.20505,
+              2.0515
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              15.91986,
+              19.62208
+            ],
+            "cpuMs": [
+              0.20195,
+              2.1608
+            ],
+            "prepareMs": [
+              0.19145,
+              2.0893
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              20.119979999999998,
+              25.01848
+            ],
+            "cpuMs": [
+              0.1855,
+              1.4713
+            ],
+            "prepareMs": [
+              0.17225000000000001,
+              1.4328
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              18.44324,
+              25.49068
+            ],
+            "cpuMs": [
+              0.74995,
+              5.8108
+            ],
+            "prepareMs": [
+              0.70465,
+              5.7714
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              19.530079999999998,
+              23.69624
+            ],
+            "cpuMs": [
+              0.26185,
+              5.7694
+            ],
+            "prepareMs": [
+              0.24935,
+              5.7356
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              19.88646,
+              23.41548
+            ],
+            "cpuMs": [
+              0.5565,
+              9.8135
+            ],
+            "prepareMs": [
+              0.5091,
+              9.7808
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              16.6967,
+              19.19344
+            ],
+            "cpuMs": [
+              0.379,
+              2.3977
+            ],
+            "prepareMs": [
+              0.3486,
+              2.3596
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              18.290840000000003,
+              21.96472
+            ],
+            "cpuMs": [
+              0.23225,
+              2.155
+            ],
+            "prepareMs": [
+              0.2193,
+              2.1212
+            ]
+          }
+        }
+      ],
+      "baseline": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 312120,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 3,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 31,
+        "internalHeight": 1080,
+        "internalWidth": 1920,
+        "lensSamples": 1,
+        "lightGridBytes": 130560,
+        "lightTileReferences": 8160,
+        "localLights": 1,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 3,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 21,
+        "shadowSize": 3072,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 66318336,
+        "triangles": 101504,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 4992,
+        "visible": 31
+      },
+      "candidate": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 312120,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 3,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 31,
+        "internalHeight": 1080,
+        "internalWidth": 1920,
+        "lensSamples": 1,
+        "lightGridBytes": 130560,
+        "lightTileReferences": 8160,
+        "localLights": 1,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 3,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 21,
+        "shadowSize": 3072,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 66318336,
+        "triangles": 101504,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 4992,
+        "visible": 31
+      },
+      "gpuMs_median": [
+        18.98666,
+        18.29158,
+        0.965546324263648
+      ],
+      "gpuMs_p95": [
+        23.4392,
+        22.34812,
+        0.9822972423191059
+      ],
+      "cpuMs_median": [
+        0.322625,
+        0.33705,
+        1.2828675249040238
+      ],
+      "cpuMs_p95": [
+        4.41895,
+        2.55905,
+        1.075584191424346
+      ],
+      "prepareMs_median": [
+        0.30285,
+        0.311475,
+        1.2616389983291254
+      ],
+      "prepareMs_p95": [
+        4.37885,
+        2.5163,
+        1.065407377969391
+      ]
+    },
+    "sparse": {
+      "inputs": "18bf04878bbd097c52c64408d69a59957d6cf3efb1144f29228f11e1dc02bbe9",
+      "runs": [
+        {
+          "baseline": {
+            "gpuMs": [
+              2.3430799999999996,
+              6.22048
+            ],
+            "cpuMs": [
+              0.012150000000000001,
+              0.2149
+            ],
+            "prepareMs": [
+              0.00685,
+              0.2023
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              3.09542,
+              4.66456
+            ],
+            "cpuMs": [
+              0.0085,
+              0.0674
+            ],
+            "prepareMs": [
+              0.005050000000000001,
+              0.0633
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              2.57274,
+              6.15456
+            ],
+            "cpuMs": [
+              0.015550000000000001,
+              0.3331
+            ],
+            "prepareMs": [
+              0.0072,
+              0.3089
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              2.5764199999999997,
+              12.55384
+            ],
+            "cpuMs": [
+              0.013000000000000001,
+              0.1213
+            ],
+            "prepareMs": [
+              0.00695,
+              0.1108
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              2.1987,
+              10.94951
+            ],
+            "cpuMs": [
+              0.011949999999999999,
+              0.1811
+            ],
+            "prepareMs": [
+              0.0068,
+              0.1718
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              2.53534,
+              6.71696
+            ],
+            "cpuMs": [
+              0.0124,
+              0.1972
+            ],
+            "prepareMs": [
+              0.0063,
+              0.1858
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              2.35076,
+              6.59028
+            ],
+            "cpuMs": [
+              0.0118,
+              0.0952
+            ],
+            "prepareMs": [
+              0.00595,
+              0.09
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              2.44756,
+              12.85347
+            ],
+            "cpuMs": [
+              0.01935,
+              0.2296
+            ],
+            "prepareMs": [
+              0.01285,
+              0.2016
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              2.79874,
+              5.46994
+            ],
+            "cpuMs": [
+              0.0126,
+              0.1125
+            ],
+            "prepareMs": [
+              0.0068000000000000005,
+              0.1014
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              2.88696,
+              5.68035
+            ],
+            "cpuMs": [
+              0.00785,
+              0.0527
+            ],
+            "prepareMs": [
+              0.0043,
+              0.0464
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              2.46246,
+              6.10552
+            ],
+            "cpuMs": [
+              0.0133,
+              0.1783
+            ],
+            "prepareMs": [
+              0.0072,
+              0.1609
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              2.40164,
+              6.02016
+            ],
+            "cpuMs": [
+              0.0134,
+              0.1266
+            ],
+            "prepareMs": [
+              0.0076,
+              0.1191
+            ]
+          }
+        }
+      ],
+      "baseline": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 28160,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 1,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 1,
+        "internalHeight": 1080,
+        "internalWidth": 1920,
+        "lensSamples": 1,
+        "lightGridBytes": 0,
+        "lightTileReferences": 0,
+        "localLights": 0,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 0,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 0,
+        "shadowSize": 0,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 28569600,
+        "triangles": 512,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 96,
+        "visible": 1
+      },
+      "candidate": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 28160,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 1,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 1,
+        "internalHeight": 1080,
+        "internalWidth": 1920,
+        "lensSamples": 1,
+        "lightGridBytes": 0,
+        "lightTileReferences": 0,
+        "localLights": 0,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 0,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 0,
+        "shadowSize": 0,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 36864000,
+        "triangles": 512,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 96,
+        "visible": 1
+      },
+      "gpuMs_median": [
+        2.4246,
+        2.55404,
+        1.0284228445703394
+      ],
+      "gpuMs_p95": [
+        8.584995,
+        6.13004,
+        0.681659924122832
+      ],
+      "cpuMs_median": [
+        0.0128,
+        0.0121,
+        0.8460628953995455
+      ],
+      "cpuMs_p95": [
+        0.15385,
+        0.13674999999999998,
+        0.7786728020123933
+      ],
+      "prepareMs_median": [
+        0.0069,
+        0.006125,
+        0.8318484328037785
+      ],
+      "prepareMs_p95": [
+        0.14545,
+        0.12545,
+        0.7695418965679554
+      ]
+    },
+    "realistic": {
+      "inputs": "03baf1fbffc774e78cbd85e0e62e6eaca481d9b0bc7af2f5dfb6f66d918989ab",
+      "runs": [
+        {
+          "baseline": {
+            "gpuMs": [
+              6.35262,
+              9.57152
+            ],
+            "cpuMs": [
+              0.24004999999999999,
+              1.1642
+            ],
+            "prepareMs": [
+              0.21915,
+              1.1394
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              7.39958,
+              10.5782
+            ],
+            "cpuMs": [
+              0.2172,
+              0.641
+            ],
+            "prepareMs": [
+              0.20335,
+              0.5883
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              6.5527999999999995,
+              9.7474
+            ],
+            "cpuMs": [
+              0.16415000000000002,
+              0.7271
+            ],
+            "prepareMs": [
+              0.1548,
+              0.7018
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              7.3225,
+              10.52764
+            ],
+            "cpuMs": [
+              0.20915,
+              0.7694
+            ],
+            "prepareMs": [
+              0.19014999999999999,
+              0.7417
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              9.6206,
+              14.94684
+            ],
+            "cpuMs": [
+              0.55855,
+              6.1814
+            ],
+            "prepareMs": [
+              0.5295,
+              6.1395
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              7.93828,
+              11.93068
+            ],
+            "cpuMs": [
+              0.2298,
+              1.1291
+            ],
+            "prepareMs": [
+              0.21625,
+              1.0965
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              10.03236,
+              14.3434
+            ],
+            "cpuMs": [
+              0.22785,
+              1.4189
+            ],
+            "prepareMs": [
+              0.21305000000000002,
+              1.375
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              14.760304999999999,
+              25.31669
+            ],
+            "cpuMs": [
+              0.6049,
+              5.9186
+            ],
+            "prepareMs": [
+              0.5707500000000001,
+              5.867
+            ]
+          }
+        },
+        {
+          "baseline": {
+            "gpuMs": [
+              7.71256,
+              10.8932
+            ],
+            "cpuMs": [
+              0.55925,
+              2.3844
+            ],
+            "prepareMs": [
+              0.53915,
+              2.3466
+            ]
+          },
+          "candidate": {
+            "gpuMs": [
+              6.790279999999999,
+              10.05956
+            ],
+            "cpuMs": [
+              0.14279999999999998,
+              0.6766
+            ],
+            "prepareMs": [
+              0.13295,
+              0.6598
+            ]
+          }
+        },
+        {
+          "candidate": {
+            "gpuMs": [
+              6.32026,
+              9.46764
+            ],
+            "cpuMs": [
+              0.14285,
+              0.3098
+            ],
+            "prepareMs": [
+              0.13140000000000002,
+              0.2917
+            ]
+          },
+          "baseline": {
+            "gpuMs": [
+              7.0741,
+              10.5436
+            ],
+            "cpuMs": [
+              0.13205,
+              0.3704
+            ],
+            "prepareMs": [
+              0.12254999999999999,
+              0.3224
+            ]
+          }
+        }
+      ],
+      "baseline": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 312120,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 3,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 31,
+        "internalHeight": 720,
+        "internalWidth": 1280,
+        "lensSamples": 1,
+        "lightGridBytes": 57600,
+        "lightTileReferences": 3600,
+        "localLights": 1,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 3,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 21,
+        "shadowSize": 2048,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 31522816,
+        "triangles": 101504,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 4992,
+        "visible": 31
+      },
+      "candidate": {
+        "accumulationBytes": 0,
+        "animatedBytes": 0,
+        "assetBytes": 312120,
+        "assetLoads": 0,
+        "bloomBytes": 0,
+        "bloomPasses": 0,
+        "culled": 0,
+        "culledLights": 0,
+        "curves": {
+          "clipped": 0,
+          "maxSegments": 0,
+          "meshes": 0,
+          "minSegments": 0,
+          "saturated": 0
+        },
+        "draws": 3,
+        "exposureAnimatedBytes": 0,
+        "exposurePoses": 0,
+        "exposureSamples": 1,
+        "exposureViews": 1,
+        "instances": 31,
+        "internalHeight": 720,
+        "internalWidth": 1280,
+        "lensSamples": 1,
+        "lightGridBytes": 57600,
+        "lightTileReferences": 3600,
+        "localLights": 1,
+        "mapLoads": 0,
+        "materialUpdates": 0,
+        "poseScratchBytes": 0,
+        "posesEvaluated": 0,
+        "rigBytes": 0,
+        "shadowAtlasBytes": 0,
+        "shadowDraws": 3,
+        "shadowFaceDraws": 0,
+        "shadowFaces": 0,
+        "shadowInstances": 21,
+        "shadowSize": 2048,
+        "skyBytes": 0,
+        "skyLoads": 0,
+        "targetBytes": 31522816,
+        "triangles": 101504,
+        "unshadowedByBudget": 0,
+        "uploadBytes": 4992,
+        "visible": 31
+      },
+      "gpuMs_median": [
+        7.51753,
+        7.09493,
+        0.8869275276294807
+      ],
+      "gpuMs_p95": [
+        10.718399999999999,
+        10.31888,
+        0.9107114436899003
+      ],
+      "cpuMs_median": [
+        0.3993,
+        0.190675,
+        0.5981329234517512
+      ],
+      "cpuMs_p95": [
+        1.7742999999999998,
+        0.70185,
+        0.4171768977884394
+      ],
+      "prepareMs_median": [
+        0.374325,
+        0.17907499999999998,
+        0.6112491455356676
+      ],
+      "prepareMs_p95": [
+        1.7429999999999999,
+        0.6808000000000001,
+        0.39874857092154037
+      ]
+    }
+  },
+  "adapter": "AMD Radeon(TM) Graphics",
+  "units": "Times in milliseconds. Each run lists median and nearest-rank p95 across measured frames. Summary triplets list the median of the baseline runs, median of the candidate runs and median of the paired ratios."
+}

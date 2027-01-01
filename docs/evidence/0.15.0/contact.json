@@ -1,0 +1,489 @@
+{
+  "protocol": "Meridian Cinematic contact 0.15",
+  "limits": {
+    "roughness": {
+      "sphere": 1.5,
+      "wheel": 1.2
+    },
+    "reduction": 0.4,
+    "shadowDrop": 24,
+    "edgeDriftPx": 0.5,
+    "nearDrop": 4,
+    "falloff": 2,
+    "farError": 1,
+    "redError": 1,
+    "parallelRms": {
+      "1x": 1.5,
+      "1.5x": 1.15
+    },
+    "parallelP95": 3,
+    "coverageRatio": 0.75,
+    "coverageRegression": 1
+  },
+  "regions": {
+    "patches": {
+      "sphere": [
+        530,
+        642,
+        580,
+        648
+      ],
+      "wheel": [
+        795,
+        552,
+        936,
+        555
+      ]
+    },
+    "edges": {
+      "sphere": [
+        642,
+        557,
+        660,
+        588
+      ],
+      "wheel": [
+        1150,
+        411,
+        1170,
+        448
+      ]
+    },
+    "card": [
+      452,
+      112,
+      492,
+      300
+    ],
+    "shadowProbes": [
+      [
+        337,
+        595
+      ],
+      [
+        565,
+        637
+      ],
+      [
+        1066,
+        490
+      ]
+    ]
+  },
+  "units": "8-bit output codes, edge positions in pixels, half-open rectangles",
+  "strips": {
+    "near": [
+      2,
+      8
+    ],
+    "middle": [
+      9,
+      14
+    ],
+    "far": [
+      23,
+      31
+    ],
+    "length": 32
+  },
+  "inputs": {
+    "ambient-1.5x-clear.meridian": "3c69c337c3831fc1a7f7833efae62c08847d00ab8a6a39324823b7deef70c3f5",
+    "ambient-1.5x-step.meridian": "8d86350d3d639c8b592678e0b196abb2c96d4e29873c8deae86773f0e9fdbbb5",
+    "ambient-1x-clear.meridian": "ab5c471cd2129ac728c3b37b0d6d5af0ee98bcd7927b0b86190b97775d826d15",
+    "ambient-1x-step.meridian": "7aca11b5b8a452bb80d164c2187d4b324cb816ca1b13391d5045695e7bb85838",
+    "cyan.hdr": "903b0d6bd90e7004c6d3376a15db0be2e292b7af47d2918cb5bf5ac2ee84e91d",
+    "no-ambient.meridian": "bf427b066aa38e14d243bdcef93c0ef25b91640c8cee4af5fed51771d3d62b55",
+    "no-shadow.meridian": "14becc3578deadc08091736840f199220ea0bd385288d3497cf9634331520c1a",
+    "realistic.meridian": "4982f97a73c1e7f0aae045dc316424192982e1c698f6f0ebd756932f436feb05",
+    "slant-1.5x-step.meridian": "6b9bab5431676e7f3d4b8780a2c763f9ae9d9eb3a4fd9c01c16d3903a3e8d75a",
+    "slant-1x-step.meridian": "326a44c0d3769c5e380a109e4c8f222437fc4e02c8911d2be249cdc30e92d305",
+    "split-1.5x-clear.meridian": "48ab7af1461d4d56c246f668c713843c4f89d628ec8ab851a4847a5177ff16fe",
+    "split-1.5x-step.meridian": "28dd2b4982e77801e871babc5c532263a4eb5a1b7d92b2cc841c67c12b125e21",
+    "split-1x-clear.meridian": "f4012ed46063fbce17ec9c7fb0ebd9950052f08fba395ccff6d926b4a2488589",
+    "split-1x-step.meridian": "5d7bd58ecb05b40668f60986f46028d3018e6d0b18b1dfa02970f218ffd2d5a8",
+    "studio.meridian": "a85eb2d4b4e3e3010a6c88794e8053e9fd4f3b9bcc4661d54e8fef0baff06507"
+  },
+  "coveragePixels": 688,
+  "verified": {
+    "hardware": {
+      "baseline": {
+        "sha256": "fd9f635d344aa09589faaea7699cc6b206695a519a694357243098b0ba264f30",
+        "device": {
+          "adapter": "AMD Radeon(TM) Graphics",
+          "backend": "Direct3D 11",
+          "software": false
+        },
+        "studio": {
+          "sphere": {
+            "count": 300,
+            "mean": 108.48666666666666,
+            "dxRms": 3.585685828003181,
+            "dxP95": 7
+          },
+          "wheel": {
+            "count": 423,
+            "mean": 109.9645390070922,
+            "dxRms": 1.985662897587892,
+            "dxP95": 3
+          }
+        },
+        "edges": {
+          "sphere": {
+            "columns": 18,
+            "widthPx": 1.616757902686345,
+            "midpointPx": 572.606363300037
+          },
+          "wheel": {
+            "columns": 20,
+            "widthPx": 1.613871111725814,
+            "midpointPx": 427.61742424242425
+          }
+        },
+        "shadowDrops": [
+          78,
+          73,
+          80
+        ],
+        "cardChanges": 0,
+        "coverageRms": {
+          "1x": 22.14375601004848,
+          "1.5x": 12.5
+        },
+        "frames": {
+          "studio": "86a2ce16424059c17555fd8230788e1bf08d754f54fb2b0dc55a28fe937cbba3",
+          "realistic": "20886cf186e33868057749f35a9994fbcede837f5e1609c5c4275c6baf3567dd",
+          "no-shadow": "4729aaea7683454aa05b4cc2d8cead5464345b9e878a91e8a293c2fe0438e4e9",
+          "no-ambient": "37f26da083a91842b6e2c1fa02de9fdecc46b50c8a278e70bb9c5fe97eeda835",
+          "ambient-1x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1x-step": "abb82437606f709e6420178eb683be7005eac919211069301cde931b56288567",
+          "split-1x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1x-step": "872b2eaced8e47f3912b42b47399b8d45738619cc0796c22d8806cce04cec185",
+          "slant-1x-step": "7a6a9445f118c4d89a7c03e2a7d1cc5ae0577b6671a0e0c774b44079146a0b1b",
+          "ambient-1.5x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1.5x-step": "efe1302afb922138292fcce06f415a1e46cf99a8ee814bb99666a5b1d77c8523",
+          "split-1.5x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1.5x-step": "8d0ee1c8714e3780dccba5832027ff80dd6542bd250271ce2b9b9227fdb27991",
+          "slant-1.5x-step": "fba0377ea34fde33cd9f08b453da261609599e21ce508fc26506c6ad25c321b1"
+        },
+        "step": {
+          "ambient-1x": {
+            "nearGreenMinimum": 6.927083333333333,
+            "redMax": 16,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.7884651036741706,
+            "parallelP95": 5
+          },
+          "split-1x": {
+            "nearGreenMinimum": 7.109375,
+            "redMax": 16,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.7855715036865485,
+            "parallelP95": 5
+          },
+          "ambient-1.5x": {
+            "nearGreenMinimum": 6.203125,
+            "redMax": 15,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.649305041761155,
+            "parallelP95": 5
+          },
+          "split-1.5x": {
+            "nearGreenMinimum": 6.395833333333333,
+            "redMax": 15,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.669269563007828,
+            "parallelP95": 5
+          }
+        }
+      },
+      "candidate": {
+        "sha256": "2452e3b7075192f92f5b706a8d0e94b713269b324c85e985f13bc6ef58c9ed77",
+        "device": {
+          "adapter": "AMD Radeon(TM) Graphics",
+          "backend": "Direct3D 11",
+          "software": false
+        },
+        "studio": {
+          "sphere": {
+            "count": 300,
+            "mean": 115.79,
+            "dxRms": 0.2973808570665904,
+            "dxP95": 1
+          },
+          "wheel": {
+            "count": 423,
+            "mean": 116.05437352245863,
+            "dxRms": 0.2340126166724879,
+            "dxP95": 1
+          }
+        },
+        "edges": {
+          "sphere": {
+            "columns": 18,
+            "widthPx": 1.616757902686345,
+            "midpointPx": 572.606363300037
+          },
+          "wheel": {
+            "columns": 20,
+            "widthPx": 1.613871111725814,
+            "midpointPx": 427.61742424242425
+          }
+        },
+        "shadowDrops": [
+          81,
+          81,
+          80
+        ],
+        "cardChanges": 0,
+        "coverageRms": {
+          "1x": 14.000415276232943,
+          "1.5x": 5.3330910797694315
+        },
+        "frames": {
+          "studio": "3b480002bd15ea032d4723515e0cbb709b16da9faaeac32a86807d141ee0ed61",
+          "realistic": "20886cf186e33868057749f35a9994fbcede837f5e1609c5c4275c6baf3567dd",
+          "no-shadow": "9d212c8afa2fb2ea66679eceba28201675cab827f2eb2df10aff9a4fefb6c471",
+          "no-ambient": "2b64ea2a4976a56dc1ea428f8931c4e1161a630694e9e7b2dea9359f93addf85",
+          "ambient-1x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1x-step": "181082b6cbee0e56b60219ef34f8196ba00afebc768e0f1aa613258b5b3482e8",
+          "split-1x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1x-step": "f498efcc114e2b8d0c7f3fdf09b02c1e912388c832afabc7f4cdcf0fe7b86011",
+          "slant-1x-step": "7a76e9f41a6a2ed2222053afb699c099a0e09b3abc304a7c3a3fde6dbd7ad380",
+          "ambient-1.5x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1.5x-step": "bf61e0fb4ae1c3f12c33d34f7a45720bc6a2f608d4dfcae7fa4ca4c1e5fdeb67",
+          "split-1.5x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1.5x-step": "647a6db81cf0f496114a64537d4957200090b2d48c351cd6e7cc7d735ea3bcf8",
+          "slant-1.5x-step": "f431088dd2737e39cf7fa390be23fa8d5e42eceb1c3b98e4070ce56a40eeef55"
+        },
+        "step": {
+          "ambient-1x": {
+            "nearGreenMinimum": 8.192708333333334,
+            "redMax": 15,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 1.3013640486415683,
+            "parallelP95": 3
+          },
+          "split-1x": {
+            "nearGreenMinimum": 8.28125,
+            "redMax": 1,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 1.2821143491518514,
+            "parallelP95": 3
+          },
+          "ambient-1.5x": {
+            "nearGreenMinimum": 7.71875,
+            "redMax": 14,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 0.7513428837969107,
+            "parallelP95": 1
+          },
+          "split-1.5x": {
+            "nearGreenMinimum": 7.947916666666667,
+            "redMax": 1,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 0.6985006985010478,
+            "parallelP95": 1
+          }
+        }
+      }
+    },
+    "warp": {
+      "baseline": {
+        "sha256": "fd9f635d344aa09589faaea7699cc6b206695a519a694357243098b0ba264f30",
+        "device": {
+          "adapter": "Microsoft Basic Render Driver",
+          "backend": "Direct3D 11",
+          "software": true
+        },
+        "studio": {
+          "sphere": {
+            "count": 300,
+            "mean": 108.51,
+            "dxRms": 3.5580702558519315,
+            "dxP95": 7
+          },
+          "wheel": {
+            "count": 423,
+            "mean": 109.91489361702128,
+            "dxRms": 1.9844634635324578,
+            "dxP95": 3
+          }
+        },
+        "edges": {
+          "sphere": {
+            "columns": 18,
+            "widthPx": 1.616757902686345,
+            "midpointPx": 572.606363300037
+          },
+          "wheel": {
+            "columns": 20,
+            "widthPx": 1.613871111725814,
+            "midpointPx": 427.61742424242425
+          }
+        },
+        "shadowDrops": [
+          78,
+          73,
+          80
+        ],
+        "cardChanges": 0,
+        "coverageRms": {
+          "1x": 22.13069004483288,
+          "1.5x": 12.46961423099237
+        },
+        "frames": {
+          "studio": "6b9277e6aff6d56038b077a1c74cf1e033e01cc006ebd3ccc03d8cb643b50c19",
+          "realistic": "8286e338d74c348e2911926a725df70c929e2b16939bbe109ce68f9d6592e95c",
+          "no-shadow": "36783c7618ea94cae22a5f7869d2825962f743336ba5bb03a1a515af868fe95f",
+          "no-ambient": "d9b8fa990acb43a0130beef9a31ce75383d55c9725f6fe46930d5e60a4abe078",
+          "ambient-1x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1x-step": "b837565aac6f7f832440bf8f493e9468dbd66920138b96fa537dce424571264f",
+          "split-1x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1x-step": "772fba52276ddb8fa112c36d428273b0785a781f236ba95e83526ec6c417d156",
+          "slant-1x-step": "96fd284d2531aa188c542ddc6cabed3f477d331895879a7450b58e24ea4c8757",
+          "ambient-1.5x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1.5x-step": "5af5cd848052aa98c610539b7af027b135e3035a92474d3a57590c22f3ce11ca",
+          "split-1.5x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1.5x-step": "77cd60716c0e233c9fc2c4499ab6ad26eeb76347535c186f04c828b78b319158",
+          "slant-1.5x-step": "a3d1937dd3844e05a0f80c84642f9dfec0f3d0dae888775edcea31a5bc9b83d9"
+        },
+        "step": {
+          "ambient-1x": {
+            "nearGreenMinimum": 6.859375,
+            "redMax": 16,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.825812282117027,
+            "parallelP95": 5
+          },
+          "split-1x": {
+            "nearGreenMinimum": 7,
+            "redMax": 16,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.8471358934372843,
+            "parallelP95": 5
+          },
+          "ambient-1.5x": {
+            "nearGreenMinimum": 6.078125,
+            "redMax": 14,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.728286712773563,
+            "parallelP95": 5
+          },
+          "split-1.5x": {
+            "nearGreenMinimum": 6.302083333333333,
+            "redMax": 15,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 2.6763098491396975,
+            "parallelP95": 5
+          }
+        }
+      },
+      "candidate": {
+        "sha256": "2452e3b7075192f92f5b706a8d0e94b713269b324c85e985f13bc6ef58c9ed77",
+        "device": {
+          "adapter": "Microsoft Basic Render Driver",
+          "backend": "Direct3D 11",
+          "software": true
+        },
+        "studio": {
+          "sphere": {
+            "count": 300,
+            "mean": 115.79333333333334,
+            "dxRms": 0.29160592175990213,
+            "dxP95": 1
+          },
+          "wheel": {
+            "count": 423,
+            "mean": 116.0614657210402,
+            "dxRms": 0.21269248984883138,
+            "dxP95": 0
+          }
+        },
+        "edges": {
+          "sphere": {
+            "columns": 18,
+            "widthPx": 1.616757902686345,
+            "midpointPx": 572.606363300037
+          },
+          "wheel": {
+            "columns": 20,
+            "widthPx": 1.613871111725814,
+            "midpointPx": 427.61742424242425
+          }
+        },
+        "shadowDrops": [
+          81,
+          81,
+          80
+        ],
+        "cardChanges": 0,
+        "coverageRms": {
+          "1x": 14.000415276232943,
+          "1.5x": 5.3330910797694315
+        },
+        "frames": {
+          "studio": "f989c2e5ae150525223612a3904b6c23b9b5111724b95a774afe1c861df590f4",
+          "realistic": "8286e338d74c348e2911926a725df70c929e2b16939bbe109ce68f9d6592e95c",
+          "no-shadow": "aba90a33edff6e7df6dd6242f384912d8a0091481fb5bfca48b5435e41d31b8c",
+          "no-ambient": "0f2c945f49e16095ed3feed5a9bcb3af7f8e3938c9c12e58556931be6514b4ab",
+          "ambient-1x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1x-step": "c005fd8e2a6cae21910bf67b6f7da89d6f5d5f3d0c3eee8c7a3a3de655e690a8",
+          "split-1x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1x-step": "e12e857ee31139ebdb3620238e06c8430c7f0c89be6a37631883dc3582a6497f",
+          "slant-1x-step": "7a76e9f41a6a2ed2222053afb699c099a0e09b3abc304a7c3a3fde6dbd7ad380",
+          "ambient-1.5x-clear": "a077f6777553b59c43e5d6273c2861c95e032713e18f454b0a7612c8b90f63dc",
+          "ambient-1.5x-step": "f1fd8f6ec84f3fd724a79826cabdeaf6a6d684611e5116200dce13e0d0885a6d",
+          "split-1.5x-clear": "8613b2be7ff7f26070e4dde5ee1894fec19130da53377cea823d1af1aaf599b7",
+          "split-1.5x-step": "be4be9aa9414e4febdf5a1868141f455179cc65f50b73d04eb89d1f96f27ff0d",
+          "slant-1.5x-step": "f431088dd2737e39cf7fa390be23fa8d5e42eceb1c3b98e4070ce56a40eeef55"
+        },
+        "step": {
+          "ambient-1x": {
+            "nearGreenMinimum": 8.213541666666666,
+            "redMax": 15,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 1.302396467723936,
+            "parallelP95": 3
+          },
+          "split-1x": {
+            "nearGreenMinimum": 8.276041666666666,
+            "redMax": 1,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 1.28838900824213,
+            "parallelP95": 3
+          },
+          "ambient-1.5x": {
+            "nearGreenMinimum": 7.635416666666667,
+            "redMax": 14,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 0.7495518374263699,
+            "parallelP95": 1
+          },
+          "split-1.5x": {
+            "nearGreenMinimum": 7.90625,
+            "redMax": 1,
+            "farMax": 0,
+            "parallelPairs": 744,
+            "parallelRms": 0.6946415490887585,
+            "parallelP95": 1
+          }
+        }
+      }
+    }
+  }
+}
