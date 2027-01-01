@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.13.0 LANGUAGES CXX)
+project(Meridian VERSION 0.14.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -8,16 +8,26 @@ set(ui_sources ${IM}/imgui.cpp ${IM}/imgui_widgets.cpp ${IM}/imgui_tables.cpp
   ${IM}/imgui_draw.cpp ${IM}/backends/imgui_impl_dx11.cpp)
 set(engine_sources engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
   engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/curve_detail.cpp engine/rig.cpp engine/color_target.cpp
-  engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp
+  engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp engine/d3d11/profile.cpp
   engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
   engine/playback.cpp engine/input_map.cpp engine/button_devices.cpp
   engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp engine/lens.cpp)
-set(editor_sources editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp
+set(editor_sources editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp editor/performance.cpp
   editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
   editor/project.cpp editor/actions.cpp editor/input.cpp editor/camera.cpp editor/taper.cpp)
 set(player_notices vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt)
 install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)
 install(FILES vendor/ProggyClean-LICENSE.txt DESTINATION licenses)
+
+# Optional measurements are excluded from normal builds and from the install.
+function(meridian_probes)
+  add_executable(bench-color EXCLUDE_FROM_ALL tests/bench-color.cpp)
+  add_executable(bench-physics EXCLUDE_FROM_ALL tests/physics-performance.cpp)
+  add_executable(physics-trace EXCLUDE_FROM_ALL tests/physics-trace.cpp)
+  foreach(probe bench-color bench-physics physics-trace)
+    target_link_libraries(${probe} PRIVATE meridian)
+  endforeach()
+endfunction()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   include(cmake/linux.cmake)
@@ -71,14 +81,13 @@ if(BUILD_TESTING)
                box qa-box qa-taper-render qa-taper-editor
                rig-color qa-color-tracks qa-color-render qa-color-editor qa-color-import
                curve-detail qa-curve-detail qa-detail-render qa-detail-editor
-               lens qa-lens qa-lens-camera qa-lens-render qa-lens-poses qa-lens-editor)
+               lens qa-lens qa-lens-camera qa-lens-render qa-lens-poses qa-lens-editor
+               qa-physics-storage qa-pose-workspace qa-profiler qa-profile-editor)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
   endforeach()
-  # Explicit run only. Timing comparisons do not determine test success.
-  add_executable(bench-color EXCLUDE_FROM_ALL tests/bench-color.cpp)
-  target_link_libraries(bench-color PRIVATE meridian)
+  meridian_probes()
   add_test(NAME cli COMMAND powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned
     -File "${CMAKE_CURRENT_SOURCE_DIR}/tests/cli.ps1" -Cli "$<TARGET_FILE:meridian-cli>")
   set_tests_properties(cli PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 120)
@@ -124,8 +133,9 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-color-editor PRIVATE editor_core)
   target_link_libraries(test-qa-detail-editor PRIVATE editor_core)
   target_link_libraries(test-qa-lens-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-profile-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

@@ -1128,7 +1128,27 @@ void Studio::timeline() {
     I::EndDisabled();
 }
 
-void Studio::footer(float w) {
+float Studio::footerControl(float w) {
+    const auto corner = I::GetWindowPos();
+    I::PushFont(ui, 17);
+    constexpr auto profileLabel = "Performance";
+    const float controlWidth = I::CalcTextSize(profileLabel).x + 22;
+    const float controlX = corner.x + w - 10 - controlWidth;
+    I::SetCursorScreenPos({controlX, corner.y + 3});
+    const bool active = renderer.profiling();
+    const bool available = canProfile();
+    I::BeginDisabled(!available);
+    if (button(profileLabel, controlWidth, active ? 1 : 3, foot - 6))
+        togglePerformance();
+    I::EndDisabled();
+    hint(!available ? "Finish the current edit or export first."
+         : active   ? "Close performance and release the timing history."
+                    : "Inspect draw times, geometry and animation work.");
+    I::PopFont();
+    return controlWidth;
+}
+
+void Studio::footer(float w, float controlWidth) {
     const auto corner = I::GetWindowPos();
     const float y = corner.y + (foot - 17) * .5f;
     float x = corner.x + 16;
@@ -1139,16 +1159,17 @@ void Studio::footer(float w) {
     I::PopFont();
 
     I::PushFont(ui, 17);
+    const float controlX = corner.x + w - 10 - controlWidth;
     auto stats = renderer.stats();
     const auto full = viewportError.empty() ? renderSummary(stats, scene.physics.hz, false)
                                             : std::string("Viewport unavailable");
     const auto summary = viewportError.empty() && I::CalcTextSize(full.c_str()).x > w * .53f
                              ? renderSummary(stats, scene.physics.hz, true)
                              : full;
-    const float span = std::min(I::CalcTextSize(summary.c_str()).x, w * .62f);
-    const float right = corner.x + w - 16 - span;
-    fittedText({right, y}, span, viewportError.empty() ? muted : rose, summary);
-    if (summary != full && I::IsMouseHoveringRect({right, y}, {right + span, y + 17}))
+    const float span = std::min(I::CalcTextSize(summary.c_str()).x, (w - controlWidth) * .62f);
+    const float right = controlX - 14 - span;
+    const bool clipped = fittedText({right, y}, span, viewportError.empty() ? muted : rose, summary);
+    if ((clipped || summary != full) && I::IsMouseHoveringRect({right, y}, {right + span, y + 17}))
         I::SetTooltip("%s", full.c_str());
 
     // Allocate the remaining row by measured text width. Keep the status readable
@@ -1207,7 +1228,10 @@ void Studio::frame(double dt) {
         return;
     float left = std::clamp(w * .177f, 194.f, 305.f), right = std::clamp(w * .217f, 253.f, 354.f);
     auto centerW = w - left - right - 2;
-    if (!wideView) {
+    const bool showPanels = !wideView;
+    const auto beginFooter = [&] { box("Footer", 0, h - foot, w, foot, 0x18161c); };
+    float controlWidth = 0;
+    if (showPanels) {
         box("Header", 0, 0, w, bar, 0x19171d);
         header(w);
         I::End();
@@ -1217,14 +1241,17 @@ void Studio::frame(double dt) {
         sidebar(left);
         I::EndDisabled();
         I::End();
-        box("Properties", w - right, bar + 1, right, h - bar - foot - 2, panel, true);
-        I::BeginDisabled(lock);
-        inspector();
-        I::EndDisabled();
+        // Choose the inspector before it receives input on this frame.
+        beginFooter();
+        controlWidth = footerControl(w);
         I::End();
-        box("Footer", 0, h - foot, w, foot, 0x18161c);
-        footer(w);
-        I::End();
+        if (!renderer.profiling()) {
+            box("Properties", w - right, bar + 1, right, h - bar - foot - 2, panel, true);
+            I::BeginDisabled(lock);
+            inspector();
+            I::EndDisabled();
+            I::End();
+        }
     }
     I::PushStyleVar(ImGuiStyleVar_WindowPadding, {0, 0});
     box("Viewport", wideView ? 0 : left + 1, wideView ? 0 : bar + 1, wideView ? w : centerW,
@@ -1232,6 +1259,17 @@ void Studio::frame(double dt) {
     screen();
     I::End();
     I::PopStyleVar();
+    // Append the readout to the same footer window after the current viewport draw.
+    if (showPanels) {
+        beginFooter();
+        footer(w, controlWidth);
+        I::End();
+    }
+    if (!wideView && renderer.profiling()) {
+        box("Performance", w - right, bar + 1, right, h - bar - foot - 2);
+        performancePanel();
+        I::End();
+    }
     modals();
 }
 } // namespace meridian

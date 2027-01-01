@@ -168,11 +168,33 @@ struct BindBounds {
 struct PoseState {
     std::vector<TRS> trs;
     std::vector<float> weights;
-    std::vector<bool> changed;
+    enum : uint8_t { transform = 1, morph = 2 };
+    std::vector<uint8_t> changed;
     std::vector<XMMATRIX> world, palette;
+
+    static PoseState& acquire(PoseWorkspace& workspace) {
+        if (!workspace.state)
+            workspace.state = std::make_unique<PoseState>();
+        return *workspace.state;
+    }
 };
 } // namespace animation_detail
 using namespace animation_detail;
+
+PoseWorkspace::PoseWorkspace() noexcept = default;
+PoseWorkspace::~PoseWorkspace() = default;
+PoseWorkspace::PoseWorkspace(PoseWorkspace&&) noexcept = default;
+PoseWorkspace& PoseWorkspace::operator=(PoseWorkspace&&) noexcept = default;
+void PoseWorkspace::clear() noexcept {
+    state.reset();
+}
+uint64_t PoseWorkspace::bytes() const noexcept {
+    if (!state)
+        return 0;
+    return state->trs.capacity() * sizeof(TRS) + state->weights.capacity() * sizeof(float) +
+           state->changed.capacity() * sizeof(uint8_t) +
+           (state->world.capacity() + state->palette.capacity()) * sizeof(XMMATRIX);
+}
 
 // One immutable rig per imported asset. The local vertex pools are completely
 // independent of cgltf's storage and of decoded material textures.
@@ -683,10 +705,12 @@ void applyColor(const Rig& rig, const Track& track, const KeyInterval& keys, flo
         colors[part] = rgba;
 }
 void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state, std::span<BaseColor> colors) {
-    state.trs = rig.rest;
-    state.weights = rig.defaultWeights;
-    state.changed.assign(rig.nodes.size(), false);
+    // The previous call may have used a different rig or stopped partway
+    // through a track. Only ranges written in this call are readable.
+    state.changed.assign(rig.nodes.size(), 0);
     if (clip) {
+        state.trs.resize(rig.nodes.size());
+        state.weights.resize(rig.defaultWeights.size());
         IntervalCursor cursor;
         for (const auto& track : clip->tracks) {
             const auto& keys = cursor.get(track, time);
@@ -694,10 +718,17 @@ void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state, s
                 applyColor(rig, track, keys, time, colors);
                 continue;
             }
-            auto& t = state.trs[track.target];
+            auto& changed = state.changed[track.target];
             if (track.path == cgltf_animation_path_type_weights) {
+                // A weights channel always writes every target of the node.
                 evaluate(track, keys, state.weights.data() + rig.nodes[track.target].weightOffset);
+                changed |= PoseState::morph;
                 continue;
+            }
+            auto& t = state.trs[track.target];
+            if (!(changed & PoseState::transform)) {
+                t = rig.rest[track.target];
+                changed |= PoseState::transform;
             }
             float v[4]{};
             evaluate(track, keys, v);
@@ -707,14 +738,13 @@ void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state, s
                 t.rotation = {v[0], v[1], v[2], v[3]};
             if (track.path == cgltf_animation_path_type_scale)
                 t.scale = {v[0], v[1], v[2]};
-            state.changed[track.target] = true;
         }
     }
     state.world.resize(rig.nodes.size());
     for (uint32_t i : rig.order) {
         auto& node = rig.nodes[i];
         XMMATRIX m;
-        if (state.changed[i]) {
+        if (state.changed[i] & PoseState::transform) {
             auto& t = state.trs[i];
             m = XMMatrixScalingFromVector(XMLoadFloat3(&t.scale)) *
                 XMMatrixRotationQuaternion(XMLoadFloat4(&t.rotation)) *
@@ -773,13 +803,20 @@ XMVECTOR tangent(FXMVECTOR t, FXMVECTOR n) {
             std::abs(XMVectorGetX(n)) < .8f ? XMVectorSet(1, 0, 0, 0) : XMVectorSet(0, 1, 0, 0), n);
     return unit(v, XMVectorSet(1, 0, 0, 0));
 }
-void applyMorphs(const Rig& rig, const Part& p, const PoseState& s, std::vector<Vertex>& result) {
+// Only a nonzero morph needs a mutable copy before the vertex pass.
+bool applyMorphs(const Rig& rig, const Part& p, const PoseState& s, std::vector<Vertex>& result) {
     const auto offset = rig.nodes[p.node].weightOffset;
+    const auto& weights = (s.changed[p.node] & PoseState::morph) ? s.weights : rig.defaultWeights;
+    bool active = false;
     for (size_t k = 0; k < p.targets.size(); ++k) {
-        float w = s.weights[offset + k];
+        float w = weights[offset + k];
         if (w == 0)
             continue;
         require(std::isfinite(w), "Nonfinite animated morph weight");
+        if (!active) {
+            result = p.local;
+            active = true;
+        }
         auto& m = p.targets[k];
         auto apply = [&](Vec3 Vertex::* member, const Deltas& deltas) {
             for (size_t i = 0; i < deltas.values.size(); ++i) {
@@ -794,6 +831,7 @@ void applyMorphs(const Rig& rig, const Part& p, const PoseState& s, std::vector<
         apply(&Vertex::normal, m.normal);
         apply(&Vertex::tangent, m.tangent);
     }
+    return active;
 }
 void geometryNormals(const Part& part, std::vector<Vertex>& dst, float sign) {
     for (auto& v : dst)
@@ -813,8 +851,8 @@ void geometryNormals(const Part& part, std::vector<Vertex>& dst, float sign) {
         v.tangent = vec(tangent(xyz(v.tangent), n));
     }
 }
-void deform(const Rig& rig, const Clip* clip, float t, Pose& out, Model* imported = nullptr) {
-    PoseState state;
+void deform(const Rig& rig, const Clip* clip, float t, Pose& out, PoseState& state,
+            Model* imported = nullptr) {
     worldPose(rig, clip, t, state, out.baseColors);
     out.vertices.resize(rig.parts.size());
     XMVECTOR minimum = XMVectorReplicate(std::numeric_limits<float>::max());
@@ -823,14 +861,18 @@ void deform(const Rig& rig, const Clip* clip, float t, Pose& out, Model* importe
     for (size_t k = 0; k < rig.parts.size(); ++k) {
         auto& part = rig.parts[k];
         auto& dst = out.vertices[k];
-        dst = part.local;
-        applyMorphs(rig, part, state, dst);
+        // With no active morph, read the immutable vertices directly and
+        // transfer their UVs and colors as we write the transformed frame.
+        const bool morphed = !part.targets.empty() && applyMorphs(rig, part, state, dst);
+        if (!morphed)
+            dst.resize(part.local.size());
+        const auto& source = morphed ? dst : part.local;
         bool skinned = !part.starts.empty();
         auto transform = state.world[part.node] * normalized;
         Frame basis(transform);
         float winding = basis.sign;
         for (size_t i = 0; i < dst.size(); ++i) {
-            auto& v = dst[i];
+            auto v = source[i];
             if (skinned) {
                 transform = skinMatrix(part, i, state);
                 basis = Frame(transform);
@@ -846,6 +888,7 @@ void deform(const Rig& rig, const Clip* clip, float t, Pose& out, Model* importe
             v.normal = vec(n);
             v.tangent = vec(tan);
             v.handedness *= basis.sign;
+            dst[i] = v;
         }
         if (!part.normalIndices.empty())
             geometryNormals(part, dst, winding);
@@ -858,10 +901,11 @@ void deform(const Rig& rig, const Clip* clip, float t, Pose& out, Model* importe
     out.min = vec(minimum);
     out.max = vec(maximum);
 }
-bool sample(const Model& model, const Animation& a, double seconds, Pose& out, bool render) {
+bool sample(const Model& model, const Animation& a, double seconds, Pose& out, bool render,
+            PoseWorkspace* workspace = nullptr) {
     if (a.clip == -1)
         return false;
-    const float t = float(clipTime(model, a, seconds));
+    const float t = detail::poseTime(model, a, seconds);
     const auto& rig = *model.rig;
     const auto& clip = rig.clips[a.clip];
     const auto count = rig.info[a.clip].colorChannels;
@@ -881,7 +925,12 @@ bool sample(const Model& model, const Animation& a, double seconds, Pose& out, b
     } else {
         out.baseColors.clear();
     }
-    deform(rig, &clip, t, out);
+    if (workspace)
+        deform(rig, &clip, t, out, PoseState::acquire(*workspace));
+    else {
+        PoseState local;
+        deform(rig, &clip, t, out, local);
+    }
     return true;
 }
 } // namespace animation_detail
@@ -898,6 +947,10 @@ bool colorClipBounds(const Model& model, int clip, Vec3& minimum, Vec3& maximum)
 }
 bool sampleRenderPose(const Model& model, const Animation& a, double seconds, Pose& out) {
     return animation_detail::sample(model, a, seconds, out, true);
+}
+bool sampleRenderPose(const Model& model, const Animation& a, double seconds, Pose& out,
+                      PoseWorkspace& scratch) {
+    return animation_detail::sample(model, a, seconds, out, true, &scratch);
 }
 std::vector<ClipInfo> readClipInfo(const cgltf_data& data) {
     std::vector<ClipInfo> info;
@@ -923,7 +976,10 @@ void buildRig(Model& model, const cgltf_data& data, std::span<const RigSource> s
     readParts(*rig, model, data, sources);
     XMStoreFloat4x4(&rig->toModel, XMMatrixScaling(1, 1, -1));
     Pose rest;
-    deform(*rig, nullptr, 0, rest, &model);
+    {
+        PoseState local;
+        deform(*rig, nullptr, 0, rest, local, &model);
+    }
     Vec3 midpoint;
     for (int k = 0; k < 3; ++k) {
         model.size[k] = std::max(.001f, rest.max[k] - rest.min[k]);
@@ -982,6 +1038,9 @@ double clipTime(const Model& model, const Animation& a, double seconds) {
 }
 bool samplePose(const Model& model, const Animation& a, double seconds, Pose& out) {
     return animation_detail::sample(model, a, seconds, out, false);
+}
+bool samplePose(const Model& model, const Animation& a, double seconds, Pose& out, PoseWorkspace& scratch) {
+    return animation_detail::sample(model, a, seconds, out, false, &scratch);
 }
 uint64_t rigBytes(const Model& model) noexcept {
     return model.rig ? model.rig->budget.bytes : 0;

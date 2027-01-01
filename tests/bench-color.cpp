@@ -1,10 +1,16 @@
 // Optional Release measurement, never a timing threshold. One JSON record on stdout.
 #include "rig-fixtures.hpp"
 #include "engine/d3d11/render_device.hpp"
+#include <algorithm>
 #include <array>
 #include <bit>
+#include <chrono>
 #include <cstdint>
+#ifdef _WIN32
 #include <objbase.h>
+#elif defined(__linux__)
+#include "linux-video.hpp"
+#endif
 
 namespace {
 using namespace meridian;
@@ -12,6 +18,11 @@ using rigchecks::Builder;
 using rigchecks::expect;
 using rigchecks::Json;
 constexpr int phases = 16, rounds = 8;
+#ifdef _WIN32
+constexpr auto untimedKey = "untimedWarpTotals"; // Preserve the original Windows output schema.
+#else
+constexpr auto untimedKey = "untimedSoftwareTotals";
+#endif
 enum Clip { Color, Control, Motion };
 
 Builder panel(int cells) {
@@ -155,7 +166,8 @@ struct Trial {
 
     // Repeat the same 16 phases more often on the cheaper paths to keep timer
     // granularity small. Both paths reuse a warmed Pose and consume the same word.
-    template <auto sample> double measure(Pose& output, int calls) const {
+    template <bool (*sample)(const Model&, const Animation&, double, Pose&)>
+    double measure(Pose& output, int calls) const {
         const Animation animation{Color, 1, 0, false};
         expect(calls > 0 && calls % phases == 0, "Incomplete timing cycle");
         uint64_t sum = 0;
@@ -219,7 +231,7 @@ struct Trial {
                     expect(!pixels.empty() && pixels != previous, "Control color did not change");
                     reference = std::move(pixels);
                 } else {
-                    expect(reference == pixels, "Identity TRS changed the WARP frame");
+                    expect(reference == pixels, "Identity TRS changed the rendered frame");
                     previous = std::move(pixels);
                 }
             }
@@ -247,16 +259,18 @@ struct Trial {
                 {"medianFullNs", median(a)},
                 {"medianRenderNs", median(b)},
                 {"medianPairedFullOverRender", median(ratio)},
-                {"untimedWarpTotals", uploads(renderer)}};
+                {untimedKey, uploads(renderer)}};
     }
 };
 } // namespace
 
 int main() {
+#ifdef _WIN32
     if (FAILED(CoInitializeEx(nullptr, COINIT_MULTITHREADED))) {
         std::cerr << "COM initialization failed\n";
         return 1;
     }
+#endif
     int status = 0;
     try {
         rigchecks::Temp files;
@@ -271,8 +285,11 @@ int main() {
             (largeFirst ? largeTrial : smallTrial).pair(i);
             (largeFirst ? smallTrial : largeTrial).pair(i);
         }
+#ifdef __linux__
+        meridian::qa::VideoSession video(true);
+#endif
         meridian::d3d::RenderDevice device(true);
-        expect(device.software, "Expected WARP");
+        expect(device.software, "Expected a software rendering adapter");
         Json result = {{"benchmark", "color-pose"},
                        {"timed", "CPU sampler and checksum"},
                        {"rounds", rounds},
@@ -290,6 +307,8 @@ int main() {
         std::cerr << e.what() << '\n';
         status = 1;
     }
+#ifdef _WIN32
     CoUninitialize();
+#endif
     return status;
 }

@@ -10,6 +10,24 @@ The normal minimum client area is 904 × 571 logical units. On smaller work area
 
 Hover over a shortened hierarchy row, inspector name or status message to read the full text. Click an inspector name to edit the entire name. The field scrolls with the caret. The footer reports visible objects, geometry draw calls, triangles, internal rendering dimensions and physics tick rate.
 
+## Inspecting viewport performance
+
+Click **Performance** at the right of the footer or press **Ctrl + P** and choose **Show performance view**. The pane takes the inspector's place without resizing the viewport. Profiling starts empty. Move the camera, scrub the timeline or run a simulation to collect samples. An idle viewport can still sleep.
+
+Each successful viewport draw adds one sample. The pane retains the newest 240 draws. Choose **Last 60** or **Last 240** to change the horizontal range. The newest draw is on the right. Each horizontal step represents one draw, so a pause creates no extra samples. The CPU and GPU traces share the selected vertical scale in milliseconds. Triangles along the top mark values above the scale.
+
+When a device timestamp is pending, the visible pane can check on up to three additional interface frames before sleeping. These checks never request a scene redraw. Results that arrive later appear on the next interaction. See [measuring a viewport draw](profiling.md) for repeatable comparisons and the C++ interface.
+
+Hover over the graph to see a draw's timings and workload. Click to pin that draw while the scene changes, or use **Pin latest**. Scroll over the graph to step back or forward one draw at a time, even when several draws share a pixel. Click the graph again or choose **Release pin** to resume. A pin expires when its draw leaves the displayed range. The history means cover the displayed range even when a draw is pinned.
+
+- **CPU draw** includes renderer preparation, command submission and driver waits. **Preparation** is part of that time and includes camera setup, culling, posing and resource uploads.
+- **GPU** measures the timestamp interval on the graphics queue, which can include gaps. The CPU and GPU can work concurrently. Adding these numbers will overestimate elapsed time when they overlap. Neither value includes the editor interface or presentation.
+- **Pending** means a timestamp has yet to arrive. **Busy** means the query slots were occupied. **Disjoint** means the timestamp interval was invalid. **Unavailable** means the renderer could not collect a timing. These states leave gaps in the trace. **GPU ready** shows how many draws contribute to the GPU mean.
+- For an animation spike, compare **Poses** and **Vertex upload** with **Preparation**. **Pose scratch** is retained workspace and **Rig data** is resident animation data. Both can remain allocated across draws.
+- For geometry costs, compare camera **Draws** and **Triangles** with **Shadow draws** and **Instance upload**. Scroll the workload list for additional counts on compact screens.
+
+**Clear** starts a fresh history. Opening another scene also resets it. **Close**, the footer button or **Esc** while editing returns to the inspector and releases the history. During playback or simulation, **Esc** stops playback first. Export images and preview thumbnails are excluded. A viewport draw that restores the scene after an export still counts.
+
 ## Selection and hierarchy
 
 | Action | Control |

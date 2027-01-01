@@ -2,6 +2,7 @@
 #include "engine/scene.hpp"
 #include "engine/lens.hpp"
 #include <memory>
+#include <span>
 #include <unordered_set>
 
 struct ID3D11Device;
@@ -42,6 +43,7 @@ struct RenderStats {
     uint32_t bloomPasses = 0;
     uint32_t posesEvaluated = 0;
     uint64_t animatedBytes = 0, rigBytes = 0;
+    uint64_t poseScratchBytes = 0; // Reusable rig temporaries at the end of this draw.
     // Geometry and visibility describe the union at the final time. The
     // exposure totals count time samples, maximum views at one time, actual
     // color passes, pose evaluations and animated bytes for the entire image.
@@ -49,6 +51,17 @@ struct RenderStats {
     uint32_t lensSamples = 1, exposureViews = 1;
     uint64_t exposurePoses = 0, exposureAnimatedBytes = 0;
     uint64_t accumulationBytes = 0;
+};
+
+// CPU elapsed time includes driver calls. The GPU timestamp interval may
+// include queue gaps. Neither measures presentation or the editor UI.
+inline constexpr int profileCapacity = 240;
+enum class GpuTiming { Pending, Ready, Disjoint, Unavailable, Busy };
+struct FrameTiming {
+    uint64_t serial = 0;
+    double cpuMs = 0, prepareMs = 0, gpuMs = 0; // gpuMs is valid only for Ready.
+    GpuTiming gpu = GpuTiming::Pending;
+    RenderStats stats;
 };
 
 // Owns the off-screen viewport. Call all methods on the immediate context's
@@ -61,6 +74,14 @@ class Renderer {
     Renderer& operator=(const Renderer&) = delete;
 
     void init(ID3D11Device*, ID3D11DeviceContext*);
+    // Profiling is opt-in for ordinary viewport draws. Turning it off drops
+    // all history and releases its resources. Repeated calls are idempotent.
+    // Reserve a larger GPU queue for offline bursts without presentation.
+    // The queue depth is selected when starting a new session (1..240).
+    void setProfiling(bool enabled, int gpuQueueDepth = 16);
+    [[nodiscard]] bool profiling() const noexcept;
+    // Oldest first. No flush or wait. Borrowed until the next renderer mutation.
+    [[nodiscard]] std::span<const FrameTiming> profile();
     void clearAssets();
     void reloadAsset(const std::string& path);
     // Seed the same path cache used by draw from a validated import. No file

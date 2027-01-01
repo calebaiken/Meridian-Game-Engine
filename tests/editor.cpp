@@ -2440,6 +2440,123 @@ struct StudioChecks {
         s.loaded({}, {});
     }
 
+    void performanceChecks() {
+        rigchecks::Temp tmp;
+        auto& io = ImGui::GetIO();
+        const auto file = tmp.write(rigchecks::skin(false));
+        Scene source;
+        source.name = "Pose calibration";
+        source.duration = 1;
+        source.camera.position = {0, 2.2f, -7.2f};
+        source.camera.fov = 37;
+        source.environment.shadows = false;
+        source.environment.ambient = .7f;
+        source.environment.background = {.115f, .11f, .145f};
+        const Vec3 colors[] = {{.88f, .35f, .46f}, {.96f, .7f, .35f}, {.31f, .75f, .71f}};
+        for (int i = 0; i < 3; ++i) {
+            const float x = (i - 1) * 2.15f;
+            auto& base = source.entities.emplace_back();
+            base.id = uint32_t(source.entities.size());
+            base.name = "Cylinder " + std::to_string(i + 1);
+            base.shape = Shape::Cylinder;
+            base.segments = 48;
+            base.position = {x, -1.2f, 0};
+            base.size = {1.8f, .28f, 1.8f};
+            base.color = {.42f, .42f, .5f};
+            auto& probe = source.entities.emplace_back();
+            probe.id = uint32_t(source.entities.size());
+            probe.name = "Pose " + std::to_string(i + 1);
+            probe.shape = Shape::Model;
+            probe.path = file;
+            probe.position = {x, 0, 0};
+            probe.size = {1.4f, 1.4f, .01f};
+            probe.color = colors[i];
+            probe.animation = {0, 1, i * .12f, false};
+        }
+        s.loaded(source, {});
+        s.switchWorkspace(2);
+        io.AddMousePosEvent(10, 10);
+        frame();
+        frame();
+        const auto previousRevision = s.revision;
+        const int w = s.viewWidth, h = s.viewHeight;
+        require(!s.renderer.profiling() && s.renderer.profile().empty(), "Profiling is off on startup");
+        click(1352, 839);
+        io.AddMousePosEvent(10, 10);
+        frame();
+        frame();
+        require(s.renderer.profiling() && s.renderer.profile().empty() && !s.repaint && !s.busy() &&
+                    s.viewWidth == w && s.viewHeight == h,
+                "An idle performance view neither resizes nor requests viewport draws");
+        // This headless host never presents. Submit each batch outside the measured
+        // draws, before the 16 timestamp slots fill, only when producing captures.
+        for (int i = 1; i <= 60; ++i) {
+            s.seek(i / 100.);
+            frame();
+            if (!captures.empty() && i % 10 == 0)
+                (void)s.renderer.pixels();
+        }
+        s.profileScale = 3; // Compare both captures against the 16.7 ms interval at 60 Hz.
+        frame();
+        {
+            auto frames = s.renderer.profile();
+            require(frames.size() == 60 && frames.front().serial == 1 && frames.back().serial == 60,
+                    "Each scrubbed camera image contributes one draw and idle contributes none");
+            const auto& stats = frames.back().stats;
+            require(stats.posesEvaluated == 3 && stats.animatedBytes > 0 && stats.rigBytes > 0 &&
+                        stats.triangles > 3 && stats.width == w && stats.height == h,
+                    "Measured work includes three skinned phases, streamed vertices and curved geometry");
+            if (!captures.empty()) {
+                const auto ready = std::count_if(frames.begin(), frames.end(), [](const FrameTiming& f) {
+                    return f.gpu == GpuTiming::Ready;
+                });
+                std::cout << "Performance capture has " << ready << " of " << frames.size()
+                          << " GPU timings ready.\n";
+            }
+        }
+        capture(L"performance.png");
+        click(1360, 225);
+        const auto pin = s.profilePin;
+        require(pin > 1 && pin < 60, "A graph click selects a measured draw by serial");
+        io.DisplaySize = {1356, 858};
+        DisplayScale::fit(144, 1356, 858).apply(io);
+        io.AddMousePosEvent(10, 10);
+        frame();
+        if (!captures.empty())
+            (void)s.renderer.pixels();
+        frame();
+        require(s.profilePin == pin && s.renderer.profile().size() == 61 && !s.busy(),
+                "A compact resize adds one new draw without displacing the pinned sample");
+        capture(L"performance-compact.png");
+        s.profileWindow = 1;
+        io.AddMousePosEvent(803, 220);
+        frame();
+        io.AddMouseWheelEvent(0, 1);
+        frame();
+        require(s.profilePin == pin - 1, "The wheel reaches adjacent subpixel draws on a compact graph");
+        io.AddMouseWheelEvent(0, -1);
+        frame();
+        require(s.profilePin == pin && s.renderer.profile().size() == 61,
+                "Stepping over the chart preserves the camera and adds no draws");
+        click(844, 121);
+        require(s.renderer.profiling() && !s.profilePin && s.renderer.profile().empty(),
+                "Clear releases the pin and restarts with an empty history");
+        s.lightingShot.width = 144;
+        s.lightingShot.height = 81;
+        s.lightingShot.pending = true;
+        frame();
+        require(s.renderer.profile().size() == 1 && s.renderer.profile().front().stats.width == s.viewWidth,
+                "The temporary lighting camera is excluded and only the restored viewport is measured");
+        key(ImGuiKey_Escape);
+        require(!s.renderer.profiling() && s.renderer.profile().empty() && !s.dirty &&
+                    s.revision == previousRevision && s.history.empty() && s.time == .6 &&
+                    serializeScene(s.scene) == serializeScene(source),
+                "Escape releases profiler resources and leaves the timeline and document unchanged");
+        io.DisplaySize = {1422, 853};
+        DisplayScale{}.apply(io);
+        s.loaded({}, {});
+    }
+
     void inputChecks() {
         auto& io = ImGui::GetIO();
         const auto flags = io.ConfigFlags;
@@ -3132,6 +3249,7 @@ struct StudioChecks {
         cameraChecks();
         shutterChecks();
         lensChecks();
+        performanceChecks();
         std::cout << count
                   << " editor checks passed. Picking, grouped transforms, undo, palette, keyframes, "
                      "simulation, safe saves, clean stills and large selections.\n";

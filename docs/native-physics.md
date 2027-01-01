@@ -64,6 +64,14 @@ auto hit = solver.raycast(scene, {0, 5, 0}, {0, -1, 0}, 10);
 
 `advance` preserves fractional time and accepts at most 0.25 seconds per call to bound catch-up work. Calling `step(scene)` advances exactly one tick without consuming the accumulator. Call `reset()` after loading a new scene or rewinding. It clears timing and contacts and leaves scene data intact.
 
+The solver reads current body types and enable flags each tick. With no enabled dynamic or kinematic body it still evaluates the field clock, clears the previous contacts, reports one substep and advances time. Both solvers skip static-static contacts, so this case needs no collision sort. Explicit queries still see static bodies at their current transforms, even when application code has just moved them. A stationary kinematic body remains eligible for automatic contacts.
+
+On the locked path, only enabled bodies with colliders need broad-phase storage. Visual entities with body `none` cost no proxy slots. A local array holds up to 64 active body addresses while the solver chooses its integration path. At or below that count the locked solver prepares the bodies directly from those addresses. Above it the solver scans the entities again in the same order. The array lasts for one tick and places no limit on the number of bodies.
+
+Static bounds, including those of rotated triggers, are computed once per tick. The locked solver refreshes moving intervals after each drift and before each additional correction pass. It checks the interval order on every pass. Links to the next moving interval are rebuilt on the first pass of each substep and whenever that order changes.
+
+The initial reservation requests one slot per active body. When a later tick exceeds available capacity, the solver requests the larger of the new count or roughly 1.5 times the old capacity. This keeps incremental growth inexpensive. Support links reuse a buffer across substeps and ticks. Growth in the number of active bodies, links or contacts can require fresh allocations. A reset keeps this storage for replay. Copies preserve public state and fractional time without copying transient workspace. Destroying the solver releases its retained capacity.
+
 The contact list covers the latest completed tick. Each pair appears once with its maximum observed penetration depth and a unit normal pointing from A toward B. The `point` is the world-space centroid of that contact patch, with Z zero in planar modes. The `pointCount` gives the number of manifold points. The low-cost axis-aligned path reports a single representative point. The scalar `normalImpulse` adds the magnitudes of solved normal impulses for the pair throughout the tick in N s. A rebound can have positive impulse with zero penetration. When an initial contact separates during a continuous tick, the tick retains that contact. Static-static pairs are skipped. An advance that completes zero ticks retains the prior list. To process every tick individually, call `step` or consume runtime contact events.
 
 `raycast` projects the direction into the active dimensions, normalizes it in double precision and returns the nearest eligible collider within the distance limit. Each finite, nonzero projected direction is valid regardless of scale. A zero projected direction returns no result. Box queries treat a ray as parallel to a slab only when the corresponding direction component is zero in the box frame. This keeps shallow, long-range intersections. Equal distances favor the smaller ID. A ray starting inside returns distance zero and a normal opposite the ray.
@@ -161,6 +169,41 @@ Additional regressions check first-tick loads for both solvers along all six sig
 Sensor checks cover asymmetric masks, the highest membership bit, static queries, rotated trigger volumes, changes between sensor and solid interactions, and a trajectory crossing more than 64 thin sensors. A reflecting wall blocks one sensor and redirects the body through another.
 
 `build\out\Release\test-physics.exe --benchmark` adds CPU-only measurements. The default path measures 128 resting boxes on 2,048 static tiles over 1,200 ticks after 240 warmups. The rigid path measures 128 rotated boxes on one floor over 600 ticks after 120 warmups. The angular path measures 128 moving sensors crossing 128 stationary spheres at 7,200°/s over 600 ticks after 120 warmups. Each sensor starts at −30° on every trial. The timed interval excludes that reset, rendering, file I/O and scene construction. Compare equivalent workloads on the same machine.
+
+### Comparing solver storage and tick cost
+
+In a configured build with testing enabled, build the optional probe and run the independent [storage and replay checks](../tests/qa-physics-storage.cpp).
+
+```sh
+cmake --build build --config Release --target bench-physics test-qa-physics-storage
+ctest --test-dir build -C Release -R '^qa-physics-storage$' --output-on-failure
+```
+
+Run `build\out\Release\bench-physics.exe` with the Visual Studio generator or `build/out/bench-physics` with a single-configuration Linux build.
+
+The optional [physics performance probe](../tests/physics-performance.cpp) uses the public C++ API. Build the same probe source against each revision's own headers and libraries. Use the same compiler, optimisation level and host. Run each executable without arguments. The CSV separates first-tick allocation calls, cumulative bytes and largest request from the totals over 512 timed ticks following 64 warmups. It reports the median and nearest-rank 95th percentile in microseconds. The final signature covers stored poses, velocities and ordered contacts. A matching signature is a quick comparison alongside the numerical and replay tests.
+
+The probe covers 32,768 visual entities with zero or eight bodies, 4,096 static tiles with zero or 32 dynamic boxes, and eight stacks of eight boxes. The optional distant kinematic body requests 16 substeps while staying clear of the stacks. The oriented workloads enable rigid resolution at zero starting rotation. Allocation counts cover ordinary C++ allocation requests on the measuring thread. They exclude scene construction, allocator overhead, aligned or library-specific allocation paths and process memory. Tick timings include the allocation counter's overhead and host scheduling.
+
+For a stricter comparison, use the [physics trace procedure](qa-physics-trace.md). It checks every recorded tick and ordered contact instead of only the final state.
+
+### Storage and timing results, 30 December 2026
+
+Six [paired runs](evidence/0.14.0/physics.json) compared 0.13 (`49983ba45e4d`) and the 0.14 candidate on a shared Windows x64 host with variable load. Both used Release builds. The first executable alternated between pairs. Each timing column gives the median of six per-run statistics in microseconds per tick. The final column counts pairs in which the candidate had a lower median. The stack results varied across runs, and these CPU measurements do not predict game frame rates.
+
+| Workload | 0.13 median | 0.14 median | 0.13 P95 | 0.14 P95 | Faster pairs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Visual only | 398.4 | 32.2 | 683 | 47.55 | 6/6 |
+| Visual with eight bodies | 447.15 | 33.75 | 682.65 | 50.4 | 6/6 |
+| Static tiles | 109.75 | 6.85 | 123.35 | 7.3 | 6/6 |
+| Static oriented tiles | 407.425 | 14.2 | 468.5 | 15.85 | 6/6 |
+| Tiles with moving bodies | 149.225 | 129.9 | 165.55 | 143.3 | 6/6 |
+| Oriented tiles with moving bodies | 487.175 | 377.35 | 643.5 | 462.4 | 6/6 |
+| Locked stacks | 17.55 | 15 | 18.45 | 15.25 | 5/6 |
+| Locked stacks, 16 substeps | 235.25 | 205.825 | 259.9 | 212.4 | 5/6 |
+| Rigid stacks | 160.3 | 145.4 | 169.65 | 150.35 | 4/6 |
+
+All 54 final signatures matched. The first tick in the visual scene previously requested 2,621,479 bytes. The candidate requested zero with no bodies and 640 bytes with eight. During the 512 timed ticks per run, the locked stacks previously made 5,632 allocations at one substep and 90,112 at 16 substeps. The candidate made zero measured allocations in the timed section of every workload. The independent storage suite passed 18,067 checks, including activation changes, replay and support loads. The accuracy run passed 153 mechanics checks.
 
 ### Physics implementation checklist
 

@@ -57,13 +57,36 @@ using namespace meridian;
 Model model = loadModel(entity.path);
 auto clips = animationClips(model);
 Pose pose;
-if (samplePose(model, entity.animation, scene.sampleTime, pose)) {
+PoseWorkspace scratch;
+
+// Keep pose and scratch alive between frames on this worker.
+if (samplePose(model, entity.animation, scene.sampleTime, pose, scratch)) {
     // pose.vertices[k] replaces model.meshes[k].vertices for this draw.
     // pose.min and pose.max are in the original normalized model space.
 }
 ```
 
-Initialize COM on the importing thread for embedded images. `Model::rig` owns immutable local geometry, node data, inverse binds and clip tracks. Reuse a separate `Pose` per concurrent sampler. A rest-pose request returns `false` and leaves the scratch pose untouched. A missing or invalid clip raises an exception. Call `clipTime(model, animation, seconds)` to get a cache key for a specific rig and clip. `rigBytes(model)` counts logical data retained by the rig, excluding allocator overhead, temporary working sets and GPU resources.
+On Windows, initialize COM on the importing thread for embedded images. `Model::rig` owns immutable local geometry, node data, inverse binds and clip tracks. A rest-pose request returns `false` and leaves the output and workspace untouched. A missing or invalid clip raises an exception. Call `clipTime(model, animation, seconds)` to get a cache key for a specific rig and clip. `rigBytes(model)` counts logical data retained by the rig, excluding allocator overhead, temporary working sets and GPU resources.
+
+### Reusing deformation storage
+
+The four-argument `samplePose(model, animation, seconds, pose)` still works and uses fresh temporary storage. Pass a `PoseWorkspace` as the fifth argument for repeated sampling. A workspace owns its buffers and can move between owners. It holds no reference to a model or clock. Concurrent workers can share the immutable model, with each worker using its own workspace and output pose.
+
+Each deformation clears the active node flags. The first transform track for a node starts from its authored translation, rotation and scale. A morph track writes the whole weight range for its node, including explicit zeros. Nodes without a morph track use the authored node weights, then the mesh defaults if the node has none. The sampler rebuilds world and joint matrices before reading them. With all weights zero, the vertex pass reads directly from the original mesh. Otherwise it takes one working copy before applying the first active morph. These rules also apply when seeking backwards, changing rigs or retrying after an exception. Ignore the output of a failed call until the next successful sample.
+
+`scratch.bytes()` counts the retained capacities of the transform, weight, flag, world matrix and joint matrix vectors. It excludes the output pose, object bookkeeping, allocator overhead and GPU memory. For example, at exact capacity on x64, 66 nodes and 64 joint matrices with no morph weights need 11,026 bytes. Vectors can reserve more. Buffers grow on demand and retain capacity when a smaller rig is sampled. Call `scratch.clear()` to release that memory without invalidating the output. An empty or moved-from workspace reports zero bytes and can be reused.
+
+Reuse both the workspace and the output across frames. A different number of mesh parts, a larger vertex array or the first color track can require output allocations. The internal `detail::sampleRenderPose` overload with a workspace skips deformation for a pure color clip and returns no vertex arrays. Use separate outputs for color-only and deforming clips when alternating these render paths.
+
+### Renderer reuse and visibility
+
+Each renderer reuses one pose workspace. The [profiler](profiling.md) reports its retained temporary buffer capacity in `poseScratchBytes`. The renderer releases these buffers when it retains no rig data or the caller clears the asset cache.
+
+Within an asset, the renderer shares a pose across instances with the same clip and local time at the sampler's float precision. Playback still wraps or clamps in double precision before this conversion. A one-second loop and the same loop offset by a whole second can then share one evaluation at 1/60 s. Distinct adjacent float keys remain distinct.
+
+Deforming animation requires bounds even for an instance outside the camera. If the first user of a newly sampled pose is hidden, the renderer checks later users before overwriting its single CPU pose buffer. It indexes eligible entities by path and clip on demand, then matches their sampled times. The visibility test includes the camera pupil, sun and local shadow faces. If a later user needs the pose, the renderer streams it once immediately. Otherwise the bounds suffice. A later reveal can require one additional evaluation to populate a missing vertex stream.
+
+Dormant vertex streams share the 64 MiB grace budget for idle assets and last at most 120 additional scene preparations. This budget excludes live geometry, driver overhead and the retained rig used to compute bounds. An exposure with multiple temporal samples can perform several preparations for one output frame.
 
 ### Shared key times
 
@@ -126,11 +149,14 @@ The sampler runs on the CPU. One model plays a single clip at a time. There is n
 ## Reproduce the checks
 
 ```powershell
-ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic|inspect-model|color' --output-on-failure
+ctest --test-dir build -C Release -R 'rig|runtime|materials|cinematic|inspect-model|color|pose-workspace' --output-on-failure
 .\build\out\Release\test-rig-render.exe --warp
 .\build\out\Release\test-rig.exe --benchmark
 .\build\out\Release\test-qa-rig-intervals.exe --benchmark
+.\build\out\Release\test-qa-pose-workspace.exe --benchmark
 ```
+
+The [workspace test](../tests/qa-pose-workspace.cpp) counts ordinary and over-aligned C++ allocations around individual samples. It requires zero allocation calls after warming the workspace and output, and observes a positive count with fresh storage. It also checks alternating rigs, sparse morph defaults, recovery after failed interpolation, move and clear operations, and two concurrent callers. On Linux, run `./build/out/test-qa-pose-workspace --benchmark` for a build directory named `build`. The optional benchmark measures 120 pairs of CPU poses at both 12,000 and 60,000 vertices, with 80 joints, two influences per vertex, a dense morph and animated color. It compares the two overloads in the same binary. Timings exclude loading, verification, GPU transfers and drawing.
 
 The CPU tests generate numerical GLB inputs and exercise inverse binds, parent motion, handedness, morph-before-skin ordering, serialization and rejected inputs. They also cover one simulated hour at 120 Hz, alternating rates, adjacent single-precision keys, escaped labels and signed morph weights. Extension checks cover named errors, a pointer-only clip before a core clip and longer optional tracks surrounding a shorter core timeline. The compression fixtures place opaque alternative bytes beside core geometry and joint animation outputs. They check fallback behavior. They do not test a compression codec.
 
@@ -138,7 +164,7 @@ The render tests check object IDs, pixels, animated bounds, independent phases a
 
 `test-rig.exe --benchmark` compares one shared time array with 64 distinct arrays on the same 64-joint rigs. Each joint has two keys and each vertex has four influences. For both 12,000 and 60,000 vertices the test alternates which layout runs first at every timestamp. Each layout gets eight warm-ups and 120 measured poses. It reports median and 95th-percentile CPU times and retained rig bytes. After both timers stop, it compares the float bits of vertex positions, normals, tangents, handedness and pose bounds. A geometry mismatch fails the check. Timing has no pass threshold.
 
-The December 30, 2026 Windows Release run found zero differences across 8,640,000 paired vertex samples and 240 paired bounds. The table compares two input layouts on the same sampler.
+The December 30, 2026 Windows Release run for version 0.8 found zero differences across 8,640,000 paired vertex samples and 240 paired bounds. This earlier table compares two input layouts on the same sampler, before the workspace was introduced.
 
 | Vertices | Input layout | Median CPU time | 95th percentile | Retained rig bytes |
 | ---: | --- | ---: | ---: | ---: |

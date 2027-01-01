@@ -62,11 +62,11 @@ class Studio {
     // A negative timeout sleeps until input. The first frame at the hover
     // threshold measures the tooltip, so wake once more to paint its contents.
     int idleWaitMs(ImGuiID hoverId, float hoverTime) const noexcept {
-        const int worker = packaging() ? 100 : -1;
+        const int worker = !wideView && profilePolls ? 16 : (packaging() ? 100 : -1);
         if (!hoverId) {
             // ImGui shares its delay across short gaps. Let that timer clear
             // before sleeping, or a different row after a long idle opens instantly.
-            return hoverTime > 0 ? 100 : worker;
+            return hoverTime > 0 && worker < 0 ? 100 : worker;
         }
         const float remaining = ImGui::GetStyle().HoverDelayNormal - hoverTime;
         if (remaining <= 0)
@@ -114,6 +114,8 @@ class Studio {
     bool showHelp = false, showExport = false, wideView = false, showNew = false;
     bool showCommands = false, showStill = false, showLighting = false, focusFilter = false;
     bool showActions = false, showProject = false, lensExpanded = false;
+    uint64_t profilePin = 0, profileSerial = 0;
+    int profileWindow = 0, profileScale = 4, profilePolls = 0;
     struct TaperDraft {
         uint32_t entity = 0;
         size_t index = 0;
@@ -314,7 +316,11 @@ class Studio {
     Media& audio();
     void header(float w);
     void section(const char* title);
-    void footer(float w);
+    float footerControl(float w);
+    void footer(float w, float controlWidth);
+    bool canProfile() const;
+    void togglePerformance(bool restart = false);
+    void performancePanel();
     void sidebar(float w);
     void inspector();
     void settings();

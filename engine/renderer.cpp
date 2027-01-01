@@ -5,7 +5,9 @@
 #include "engine/curve_detail.hpp"
 #include "engine/d3d11/materials.hpp"
 #include "engine/d3d11/lights.hpp"
+#include "engine/d3d11/profile.hpp"
 #include "engine/d3d11/sky.hpp"
+#include "engine/pose_lookup.hpp"
 #include "engine/rig.hpp"
 #include "engine/shutter.hpp"
 #include "engine/sprites.hpp"
@@ -97,16 +99,21 @@ struct Part {
 struct Animated {
     std::vector<Part> parts;
     std::vector<std::array<float, 4>> baseColors;
-    uint64_t bytes = 0;
+    uint64_t bytes = 0, lastDraw = 0;
     Vec3 min{}, max{};
     int clip = -1;
-    double time = 0;
+    float time = 0;
     bool uploaded = false, usesBindGeometry = false;
+    void releaseStream() {
+        std::vector<Part>().swap(parts);
+        bytes = 0;
+        uploaded = false;
+    }
 };
 struct Asset {
     Model model;
     ImageView spriteDisplay;
-    using Phase = std::pair<int, double>;
+    using Phase = std::pair<int, float>;
     std::map<Phase, size_t> phases;
     std::vector<std::unique_ptr<Animated>> animation;
     std::vector<Part> parts;
@@ -151,6 +158,22 @@ bool intersects(FXMMATRIX localToClip, float depthTolerance = .00001f) {
     return keep(p.r[3] + p.r[0]) && keep(p.r[3] - p.r[0]) && keep(p.r[3] + p.r[1]) && keep(p.r[3] - p.r[1]) &&
            keep(p.r[2], depthTolerance) && keep(p.r[3] - p.r[2], depthTolerance);
 }
+XMMATRIX meshTransform(const Entity& e) {
+    const auto p = e.position, r = e.rotation, s = e.size;
+    return XMMatrixScaling(s.x, s.y, s.z) *
+           XMMatrixRotationRollPitchYaw(XMConvertToRadians(r.x), XMConvertToRadians(r.y),
+                                        XMConvertToRadians(r.z)) *
+           XMMatrixTranslation(p.x, p.y, p.z);
+}
+XMMATRIX meshBounds(Vec3 minimum, Vec3 maximum, FXMMATRIX world) {
+    auto lo = point3(minimum), hi = point3(maximum);
+    return XMMatrixScalingFromVector(hi - lo) * XMMatrixTranslationFromVector((lo + hi) * .5f) * world;
+}
+struct Visibility {
+    bool visible, caster;
+    uint32_t faces;
+    bool needed() const { return visible || caster || faces; }
+};
 struct AssetKey {
     Shape shape;
     int detail;
@@ -169,6 +192,7 @@ void checkViewport(int width, int height) {
 } // namespace
 
 struct Renderer::State : d3d::DeviceContext {
+    std::unique_ptr<d3d::FrameProfiler> profiler;
     d3d::MaterialLibrary library;
     SpriteLibrary spriteLibrary;
     d3d::Sky sky;
@@ -195,6 +219,8 @@ struct Renderer::State : d3d::DeviceContext {
     std::vector<uint32_t> groupIds;
     // Alternating pure color and deformed models should keep vertex capacity.
     Pose scratchPose, scratchColors;
+    PoseWorkspace poseWorkspace;
+    detail::PoseLookup poseLookup;
     std::vector<GpuVertex> packed;
     std::vector<Batch> surfaces, casters, localCasters;
     std::vector<Ordered> transparent;
@@ -442,7 +468,7 @@ struct Renderer::State : d3d::DeviceContext {
         return it->second;
     }
     Animated& evaluate(Asset& asset, const Animation& a, double seconds, bool colorOnly, bool& fresh) {
-        auto phase = Asset::Phase{a.clip, clipTime(asset.model, a, seconds)};
+        auto phase = Asset::Phase{a.clip, detail::poseTime(asset.model, a, seconds)};
         auto [it, added] = asset.phases.try_emplace(phase, asset.phases.size());
         size_t i = it->second;
         if (i == asset.animation.size())
@@ -454,7 +480,7 @@ struct Renderer::State : d3d::DeviceContext {
             if (slot.clip != phase.first || slot.time != phase.second) {
                 auto& sampled = colorOnly ? scratchColors : scratchPose;
                 try {
-                    if (!detail::sampleRenderPose(asset.model, a, seconds, sampled))
+                    if (!detail::sampleRenderPose(asset.model, a, seconds, sampled, poseWorkspace))
                         throw std::runtime_error("Missing animation");
                     if (!sampled.baseColors.empty() && sampled.baseColors.size() != asset.parts.size())
                         throw std::runtime_error("Pose materials differ from bind pose");
@@ -469,26 +495,26 @@ struct Renderer::State : d3d::DeviceContext {
                 slot.min = sampled.min;
                 slot.max = sampled.max;
                 slot.usesBindGeometry = colorOnly;
-                slot.uploaded = colorOnly;
+                slot.uploaded = false;
                 if (colorOnly) {
                     // Retire a previous deforming clip's GPU stream and its
                     // material references when switching to the bind mesh.
-                    if (!slot.parts.empty()) {
-                        std::vector<Part>().swap(slot.parts);
-                        slot.bytes = 0;
-                    }
+                    if (!slot.parts.empty())
+                        slot.releaseStream();
                     slot.baseColors.swap(sampled.baseColors);
+                    slot.uploaded = true;
                 }
             }
         }
         return slot;
     }
     void updatePose(Asset& asset, Animated& slot, const Animation& a, double seconds, bool fresh) {
+        slot.lastDraw = frameIndex;
         if (slot.uploaded)
             return;
         if (!fresh) {
             // The same phase may have first been requested outside the frustum.
-            detail::sampleRenderPose(asset.model, a, seconds, scratchPose);
+            detail::sampleRenderPose(asset.model, a, seconds, scratchPose, poseWorkspace);
             ++stats.posesEvaluated;
         }
         if (scratchPose.vertices.size() != asset.parts.size())
@@ -673,16 +699,30 @@ struct Renderer::State : d3d::DeviceContext {
             ++surfaces.back().count;
             return uint32_t(surfaces.size() - 1);
         };
+        const auto visibility = [&](const Entity& e, FXMMATRIX bounds) {
+            const auto clip = bounds * cameraVP;
+            const bool visible =
+                lens.samples.empty()
+                    ? intersects(clip, depthTolerance)
+                    : std::any_of(lens.samples.begin(), lens.samples.end(), [&](const LensSample& sample) {
+                          return intersects(lens.project(clip, sample), depthTolerance);
+                      });
+            const bool caster = e.castShadow && (frame.flags & 2) && intersects(bounds * lightVP);
+            uint32_t faces = 0;
+            if (e.castShadow) {
+                for (unsigned j = 0; j < lights.faces(); ++j) {
+                    if (e.id != lights.owner(j) && intersects(bounds * XMLoadFloat4x4(&lights.projection(j))))
+                        faces |= 1u << j;
+                }
+            }
+            return Visibility{visible, caster, faces};
+        };
+        poseLookup.reset();
         for (const auto& e : scene.entities) {
-            if (!e.enabled || (e.light.kind != LightKind::Off && e.light.hideMesh))
+            if (!detail::drawsMesh(e))
                 continue;
-            auto p = e.position, r = e.rotation, s = e.size;
-            if (s.x == 0 || s.y == 0 || s.z == 0)
-                continue;
-            XMMATRIX world = XMMatrixScaling(s.x, s.y, s.z) *
-                             XMMatrixRotationRollPitchYaw(XMConvertToRadians(r.x), XMConvertToRadians(r.y),
-                                                          XMConvertToRadians(r.z)) *
-                             XMMatrixTranslation(p.x, p.y, p.z);
+            const auto s = e.size;
+            const auto world = meshTransform(e);
             XMMATRIX bounds = world;
             Asset* source = nullptr;
             Animated* pose = nullptr;
@@ -706,36 +746,28 @@ struct Renderer::State : d3d::DeviceContext {
                     colorOnly = detail::colorClipBounds(source->model, e.animation.clip, minimum, maximum);
                     if (!colorOnly)
                         pose = sample();
-                    if (pose || colorOnly) {
-                        auto lo = point3(pose ? pose->min : minimum);
-                        auto hi = point3(pose ? pose->max : maximum);
-                        bounds = XMMatrixScalingFromVector(hi - lo) *
-                                 XMMatrixTranslationFromVector((lo + hi) * .5f) * world;
-                    }
+                    if (pose || colorOnly)
+                        bounds = meshBounds(pose ? pose->min : minimum, pose ? pose->max : maximum, world);
                 }
             }
-            const auto clip = bounds * cameraVP;
-            const bool visible =
-                lens.samples.empty()
-                    ? intersects(clip, depthTolerance)
-                    : std::any_of(lens.samples.begin(), lens.samples.end(), [&](const LensSample& sample) {
-                          return intersects(lens.project(clip, sample), depthTolerance);
-                      });
-            const bool caster = e.castShadow && (frame.flags & 2) && intersects(bounds * lightVP);
-            uint32_t faces = 0;
-            if (e.castShadow) {
-                for (unsigned j = 0; j < lights.faces(); ++j) {
-                    if (e.id != lights.owner(j) && intersects(bounds * XMLoadFloat4x4(&lights.projection(j))))
-                        faces |= 1u << j;
-                }
-            }
+            const auto passes = visibility(e, bounds);
+            const auto [visible, caster, faces] = passes;
             if (visible)
                 ++stats.visible;
             else
                 ++stats.culled;
             // Animated opacity may affect a shadow even outside the camera.
-            if (!visible && !caster && !faces)
+            if (!passes.needed()) {
+                // Before reusing scratchPose, stream it once if a later
+                // instance needs this exact phase in any camera or light.
+                if (pose && fresh &&
+                    poseLookup.neededLater(scene, e, source->model, pose->time, [&](const Entity& later) {
+                        auto box = meshBounds(pose->min, pose->max, meshTransform(later));
+                        return visibility(later, box).needed();
+                    }))
+                    updatePose(*source, *pose, e.animation, scene.sampleTime, true);
                 continue;
+            }
             if (colorOnly && !e.material)
                 pose = sample();
             const int segments = e.detailPixels > 0
@@ -848,20 +880,30 @@ struct Renderer::State : d3d::DeviceContext {
         // A short, bounded grace period prevents repeated imports when an object
         // crosses the frustum. Failed imports never linger once out of view.
         uint64_t idle = 0;
+        auto retainIdle = [&](uint64_t lastDraw, uint64_t bytes) {
+            if (frameIndex - lastDraw > 120 || bytes > 64ull * 1024 * 1024 - idle)
+                return false;
+            idle += bytes;
+            return true;
+        };
         for (auto& [key, asset] : assets) {
             // Reuse vertex streams at matching occupancy without letting
             // previous peak character counts pin unused animated geometry.
             if (!asset.used)
                 asset.phases.clear();
             asset.animation.resize(asset.phases.size());
+            // Culled instances still need their animated bounds. Share the
+            // idle asset budget so those bounds cannot pin GPU streams.
+            for (const auto& pose : asset.animation)
+                if (pose->bytes && pose->lastDraw != frameIndex && !retainIdle(pose->lastDraw, pose->bytes))
+                    pose->releaseStream();
         }
         std::erase_if(assets, [&](const auto& item) {
             const auto& a = item.second;
             if (!a.used) {
                 auto payload = a.bytes + meridian::rigBytes(a.model);
-                if (!a.error.empty() || frameIndex - a.lastDraw > 120 || idle + payload > 64ull * 1024 * 1024)
+                if (!a.error.empty() || !retainIdle(a.lastDraw, payload))
                     return true;
-                idle += payload;
             }
             for (const auto& slot : a.animation)
                 stats.assetBytes += slot->bytes;
@@ -869,6 +911,9 @@ struct Renderer::State : d3d::DeviceContext {
             stats.assetBytes += a.bytes;
             return false;
         });
+        if (!stats.rigBytes)
+            poseWorkspace.clear();
+        stats.poseScratchBytes = poseWorkspace.bytes();
         // Sorted cards have to be packed in actual back-to-front order.
         std::stable_sort(transparent.begin(), transparent.end(),
                          [](auto& a, auto& b) { return a.depth > b.depth; });
@@ -1169,6 +1214,8 @@ struct Renderer::State : d3d::DeviceContext {
         }
         // All pupils share one pose, instance stream, tessellation and shadow set.
         prepare(scene, frame, group, selectedTaper, lens);
+        if (!exporting && profiler)
+            profiler->prepared();
         if (exporting && !warning.empty())
             return frame;
         const bool shadows = stats.shadowDraws != 0;
@@ -1275,11 +1322,21 @@ struct Renderer::State : d3d::DeviceContext {
     void draw(const Scene& scene, int width, int height, bool grid, uint32_t selected,
               const std::unordered_set<uint32_t>* group, const BoxTaper* selectedTaper) {
         checkViewport(width, height);
-        const auto bytes = prepareTargets(scene, width, height, false);
-        const auto frame = drawSample(scene, grid, selected, group, false, 0, selectedTaper);
-        stats.exposurePoses = stats.posesEvaluated;
-        stats.exposureAnimatedBytes = stats.animatedBytes;
-        finish(frame, color, bytes);
+        if (profiler)
+            profiler->begin();
+        try {
+            const auto bytes = prepareTargets(scene, width, height, false);
+            const auto frame = drawSample(scene, grid, selected, group, false, 0, selectedTaper);
+            stats.exposurePoses = stats.posesEvaluated;
+            stats.exposureAnimatedBytes = stats.animatedBytes;
+            finish(frame, color, bytes);
+        } catch (...) {
+            if (profiler)
+                profiler->cancel();
+            throw;
+        }
+        if (profiler)
+            profiler->complete(stats);
     }
     void abandonExposure() {
         unbindTargets();
@@ -1369,9 +1426,31 @@ void Renderer::init(ID3D11Device* device, ID3D11DeviceContext* context) {
     fresh->createPipeline();
     state = std::move(fresh);
 }
+void Renderer::setProfiling(bool enabled, int gpuQueueDepth) {
+    if (enabled == profiling())
+        return;
+    if (!state)
+        throw std::runtime_error("Renderer::init must be called before enabling profiling");
+    if (enabled) {
+        if (gpuQueueDepth < 1 || gpuQueueDepth > profileCapacity)
+            throw std::invalid_argument("Profile GPU queue depth must be between 1 and 240.");
+        state->profiler = std::make_unique<d3d::FrameProfiler>(*state, gpuQueueDepth);
+    } else
+        state->profiler.reset();
+}
+bool Renderer::profiling() const noexcept {
+    return state && state->profiler;
+}
+std::span<const FrameTiming> Renderer::profile() {
+    return profiling() ? state->profiler->read() : std::span<const FrameTiming>{};
+}
 void Renderer::clearAssets() {
     if (state) {
         state->assets.clear();
+        state->poseWorkspace.clear();
+        state->poseLookup = {};
+        state->scratchPose = {};
+        state->scratchColors = {};
         state->library.clear();
         state->spriteLibrary.clear();
         state->sky.clear();

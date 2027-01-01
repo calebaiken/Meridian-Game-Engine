@@ -85,23 +85,30 @@ class Physics {
     struct Proxy {
         Entity* entity;
         Vec3 half, previous;
-        float inverseMass, left = 0, right = 0;
+        float inverseMass;
+        bool fixed, rotatingSensor;
+        float left = 0, right = 0;
         // One-based contact indices survive both broad phase reordering
         // and growth of the contacts vector. Zero means unsupported.
         std::array<std::size_t, 3> support{};
         std::size_t nextMoving = 0;
+        void updateBounds(int axis) {
+            const auto center = entity->position[axis];
+            left = center - half[axis];
+            right = center + half[axis];
+        }
     };
     struct Load {
         std::size_t upper, lower;
     };
     // Scratch space is retained between ticks, entity pointers are not.
     std::vector<Proxy> proxies_;
+    std::vector<Load> loads_; // Support links for one locked-body substep.
     struct Workspace;
     std::unique_ptr<Workspace> workspace_;
     double remainder_ = 0;
     detail::TickClock clock_;
-    bool solvePair(Proxy& a, Proxy& b, int dimensions, Vec3 gravity, float dt, bool firstPass,
-                   std::vector<Load>& loads);
+    bool solvePair(Proxy& a, Proxy& b, int dimensions, Vec3 gravity, float dt, bool firstPass);
     void solve(const PhysicsSettings& settings, int dimensions, int sweepAxis, float dt);
     void rigidStep(Scene&, int dim, double dt);
     static std::optional<Contact> overlap(const Entity&, const Entity&, int dim);

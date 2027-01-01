@@ -22,10 +22,12 @@
 #include <chrono>
 #include "engine/runtime.hpp"
 #include "vendor/json.hpp"
+#include <algorithm>
 #include <charconv>
 #include <iostream>
 #include <optional>
 #include <unordered_set>
+#include <vector>
 
 namespace {
 using namespace meridian;
@@ -42,6 +44,8 @@ json usage() {
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
+            "meridian-cli profile scene-file [--view free|isometric|topDown] "
+            "[--width W --height H --time seconds --fps rate --frames N --warmup N --warp]",
             "meridian-cli render scene-file [--view free|isometric|topDown] "
             "[--width W --height H --time seconds --warp] [--samples N --shutter degrees --fps rate] "
             "[--lens-samples N] --out new.png",
@@ -92,6 +96,18 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"profile",
+         {{"minFrames", 1},
+          {"maxFrames", profileCapacity},
+          {"defaultFrames", 1},
+          {"minWarmup", 0},
+          {"maxWarmup", profileCapacity},
+          {"defaultWarmup", 0},
+          {"minFps", 1},
+          {"maxFps", 240},
+          {"defaultFps", 24},
+          {"defaultWidth", 1280},
+          {"defaultHeight", 720}}},
         {"curveDetail",
          {{"minimumPixels", minDetailPixels},
           {"maximumPixels", maxDetailPixels},
@@ -324,12 +340,198 @@ json inspectModel(const std::vector<string>& args) {
     return result;
 }
 
-json exportImage(const std::vector<string>& args) {
+#ifdef __linux__
+struct VideoSession {
+    explicit VideoSession(bool warp) {
+        d3d::prepareGraphics(warp);
+        if (SDL_Init(SDL_INIT_VIDEO) != 0)
+            throw std::runtime_error(std::string("Cannot initialize SDL video: ") + SDL_GetError());
+    }
+    ~VideoSession() { SDL_Quit(); }
+};
+#endif
+
+json renderReport(const Scene& s, const d3d::RenderDevice& gpu, int w, int h, int frames) {
+    auto result = report(s);
+    result["width"] = w;
+    result["height"] = h;
+    result["frames"] = frames;
+    result["adapter"] = gpu.adapter;
+    result["software"] = gpu.software;
+#ifdef __linux__
+    result["backend"] = "Vulkan (DXVK Native)";
+#else
+    result["backend"] = "Direct3D 11";
+#endif
+    return result;
+}
+
+json frameStatistics(const RenderStats& stats) {
+    return {{"draws", stats.draws},
+            {"exposureSamples", stats.exposureSamples},
+            {"lensSamples", stats.lensSamples},
+            {"exposureViews", stats.exposureViews},
+            {"exposurePoses", stats.exposurePoses},
+            {"exposureAnimatedBytes", stats.exposureAnimatedBytes},
+            {"accumulationBytes", stats.accumulationBytes},
+            {"shadowDraws", stats.shadowDraws},
+            {"triangles", stats.triangles},
+            {"curves",
+             {{"meshes", stats.curves.meshes},
+              {"clipped", stats.curves.clipped},
+              {"saturated", stats.curves.saturated},
+              {"minSegments", stats.curves.minSegments},
+              {"maxSegments", stats.curves.maxSegments}}},
+            {"visible", stats.visible},
+            {"culled", stats.culled},
+            {"assetBytes", stats.assetBytes},
+            {"assetLoads", stats.assetLoads},
+            {"mapLoads", stats.mapLoads},
+            {"materialUpdates", stats.materialUpdates},
+            {"posesEvaluated", stats.posesEvaluated},
+            {"rigBytes", stats.rigBytes},
+            {"animatedBytes", stats.animatedBytes},
+            {"skyLoads", stats.skyLoads},
+            {"skyBytes", stats.skyBytes},
+            {"localLights", stats.localLights},
+            {"culledLights", stats.culledLights},
+            {"lightTileReferences", stats.lightTileReferences},
+            {"lightGridBytes", stats.lightGridBytes},
+            {"shadowSize", stats.shadowSize},
+            {"shadowFaces", stats.shadowFaces},
+            {"shadowFaceDraws", stats.shadowFaceDraws},
+            {"unshadowedByBudget", stats.unshadowedByBudget},
+            {"shadowAtlasBytes", stats.shadowAtlasBytes},
+            {"bloomBytes", stats.bloomBytes},
+            {"bloomPasses", stats.bloomPasses},
+            {"targetBytes", stats.targetBytes},
+            {"uploadBytes", stats.uploadBytes},
+            {"internalWidth", stats.width},
+            {"internalHeight", stats.height}};
+}
+
+json timingSummary(std::vector<double>& values) {
+    const size_t n = values.size();
+    if (!n)
+        return {{"count", 0}, {"min", nullptr}, {"median", nullptr}, {"p95", nullptr}, {"max", nullptr}};
+    std::sort(values.begin(), values.end());
+    return {{"count", n},
+            {"min", values.front()},
+            {"median", (values[(n - 1) / 2] + values[n / 2]) / 2},
+            {"p95", values[(95 * n - 1) / 100]},
+            {"max", values.back()}};
+}
+
+const char* gpuStateName(GpuTiming state) {
+    switch (state) {
+    case GpuTiming::Ready:
+        return "ready";
+    case GpuTiming::Pending:
+        return "pending";
+    case GpuTiming::Disjoint:
+        return "disjoint";
+    case GpuTiming::Unavailable:
+        return "unavailable";
+    case GpuTiming::Busy:
+        return "busy";
+    }
+    throw std::runtime_error("Invalid GPU timing state");
+}
+
+json profileScene(Scene& s, int w, int h, double time, int fps, int frames, int warmup,
+                  std::optional<CameraView> view, bool warp) {
+    if (float(time + double(frames - 1) / fps) > s.duration)
+        throw std::runtime_error("Profile extends past the sequence duration");
+#ifdef __linux__
+    VideoSession video(warp);
+#endif
+    d3d::RenderDevice gpu(warp);
+    if (gpu.adapter.empty() || gpu.software != warp)
+        throw std::runtime_error(warp ? "Cannot verify a software adapter"
+                                      : "Cannot verify a hardware adapter. Use --warp to profile software.");
+    auto& r = gpu.renderer;
+    auto draw = [&](double t) {
+        s.camera = sampleCamera(s, t);
+        sampleTransforms(s, t);
+        r.draw(s, w, h, false);
+        if (!r.warning().empty())
+            throw std::runtime_error(r.warning());
+    };
+    struct Sample {
+        double seconds;
+        CameraView view;
+    };
+    std::vector<Sample> schedule(frames);
+    for (int i = 0; i < warmup; ++i)
+        draw(time);
+    // With no Present between draws, the whole burst may precede the
+    // first GPU completion. Reserve the query sets outside the timing loop.
+    r.setProfiling(true, frames);
+    for (int i = 0; i < frames; ++i) {
+        const double t = std::min(time + double(i) / fps, double(s.duration));
+        draw(t);
+        schedule[i] = {t, activeView(s.dimension, s.camera)};
+    }
+    // Drain once outside all measured draws. No per-frame fence, present or codec.
+    if (r.pixels().size() != size_t(w) * h * 4)
+        throw std::runtime_error("Incomplete profile readback");
+    const auto history = r.profile();
+    if (history.size() != schedule.size())
+        throw std::runtime_error("Incomplete profile history");
+
+    auto result = renderReport(s, gpu, w, h, frames);
+    result["time"] = time;
+    result["fps"] = fps;
+    result["warmup"] = warmup;
+    result["view"] = view ? json(string(viewName(*view))) : json(nullptr);
+    json states = {{"ready", 0}, {"pending", 0}, {"unavailable", 0}, {"disjoint", 0}, {"busy", 0}};
+    std::vector<double> cpu, prepare, ready;
+    auto timings = json::array();
+    for (size_t i = 0; i < history.size(); ++i) {
+        const auto& row = history[i];
+        if (row.serial != i + 1 || !std::isfinite(row.cpuMs) || !std::isfinite(row.prepareMs) ||
+            row.prepareMs < 0 || row.prepareMs > row.cpuMs)
+            throw std::runtime_error("Invalid CPU profile interval");
+        cpu.push_back(row.cpuMs);
+        prepare.push_back(row.prepareMs);
+        const auto state = gpuStateName(row.gpu);
+        states[state] = states.at(state).get<int>() + 1;
+        json gpuMs = nullptr;
+        if (row.gpu == GpuTiming::Ready) {
+            if (!std::isfinite(row.gpuMs) || row.gpuMs < 0)
+                throw std::runtime_error("Invalid GPU profile interval");
+            ready.push_back(row.gpuMs);
+            gpuMs = row.gpuMs;
+        }
+        auto stats = frameStatistics(row.stats);
+        stats["instances"] = row.stats.instances;
+        stats["shadowInstances"] = row.stats.shadowInstances;
+        stats["poseScratchBytes"] = row.stats.poseScratchBytes;
+        timings.push_back({{"serial", row.serial},
+                           {"time", schedule[i].seconds},
+                           {"view", string(viewName(schedule[i].view))},
+                           {"cpuMs", row.cpuMs},
+                           {"prepareMs", row.prepareMs},
+                           {"gpuState", state},
+                           {"gpuMs", gpuMs},
+                           {"stats", std::move(stats)}});
+    }
+    result["timings"] = std::move(timings);
+    result["gpuStates"] = std::move(states);
+    result["summary"] = {{"cpuMs", timingSummary(cpu)},
+                         {"prepareMs", timingSummary(prepare)},
+                         {"gpuMs", timingSummary(ready)}};
+    return result;
+}
+
+json renderCommand(const std::vector<string>& args) {
     const bool movie = args[0] == "movie";
-    if (args.size() < 4 || args[1].empty() || args[1].starts_with("--"))
-        throw std::runtime_error("An input scene and a new --out file are required");
+    const bool profile = args[0] == "profile";
+    if (args.size() < (profile ? 2u : 4u) || args[1].empty() || args[1].starts_with("--"))
+        throw std::runtime_error(profile ? "Profile requires an input scene"
+                                         : "An input scene and a new --out file are required");
     auto s = loadScene(args[1]);
-    std::optional<int> width, height, rate, samples, lensSamples;
+    std::optional<int> width, height, rate, samples, lensSamples, measured, warmup;
     std::optional<double> timestamp, degrees;
     std::optional<CameraView> view;
     bool warp = false;
@@ -338,7 +540,8 @@ json exportImage(const std::vector<string>& args) {
         const auto& option = args[i];
         if (option == "--warp") {
             if (warp)
-                throw std::runtime_error("Repeated export option: --warp");
+                throw std::runtime_error(profile ? "Repeated profile option: --warp"
+                                                 : "Repeated export option: --warp");
             warp = true;
             continue;
         }
@@ -349,11 +552,15 @@ json exportImage(const std::vector<string>& args) {
             height = number(value, 1, 8192);
         else if (option == "--fps" && !rate)
             rate = number(value, 1, 240);
-        else if (option == "--samples" && !samples)
+        else if (profile && option == "--frames" && !measured)
+            measured = number(value, 1, profileCapacity);
+        else if (profile && option == "--warmup" && !warmup)
+            warmup = number(value, 0, profileCapacity);
+        else if (!profile && option == "--samples" && !samples)
             samples = number(value, 1, 32);
-        else if (option == "--lens-samples" && !lensSamples)
+        else if (!profile && option == "--lens-samples" && !lensSamples)
             lensSamples = number(value, minLensSamples, maxLensSamples);
-        else if (option == "--shutter" && !degrees)
+        else if (!profile && option == "--shutter" && !degrees)
             degrees = number(value, 0., 360.);
         else if (!movie && option == "--time" && !timestamp) {
             const double time = number(value, 0.0, 3600.0);
@@ -362,26 +569,30 @@ json exportImage(const std::vector<string>& args) {
             timestamp = std::min(time, double(s.duration));
         } else if (option == "--view" && !view)
             view = parseView(value);
-        else if (option == "--out" && output.empty())
+        else if (!profile && option == "--out" && output.empty())
             output = value;
+        else if (profile)
+            throw std::runtime_error("Unsupported or repeated profile option: " + option);
         else
             throw std::runtime_error("Unsupported or repeated export option: " + option);
     }
-    if (output.empty())
+    if (!profile && output.empty())
         throw std::runtime_error("An input scene and a new --out file are required");
-    if (!movie && rate && !samples && !degrees)
+    if (!profile && !movie && rate && !samples && !degrees)
         throw std::runtime_error("For a still, use --fps with --samples or --shutter");
     // Override every camera key before sampling. Preserve the original
     // projection changes as cuts, including those between movie frames.
     if (view)
         overrideView(s, *view);
     const int w = width.value_or(1280), h = height.value_or(720), fps = rate.value_or(24);
+    double time = timestamp.value_or(0.);
+    if (w * h > 16777216)
+        throw std::runtime_error(profile ? "Profile exceeds 16 megapixels" : "Export exceeds 16 megapixels");
+    if (profile)
+        return profileScene(s, w, h, time, fps, measured.value_or(1), warmup.value_or(0), view, warp);
     const Shutter shutter{samples.value_or(Shutter{}.samples), degrees.value_or(Shutter{}.degrees),
                           lensSamples.value_or(Shutter{}.lensSamples)};
     const ShutterPlan plan(s, fps, shutter);
-    double time = timestamp.value_or(0.);
-    if (w * h > 16777216)
-        throw std::runtime_error("Export exceeds 16 megapixels");
     auto dest = localFile(output);
     if (fs::exists(dest))
         throw std::runtime_error("Output already exists");
@@ -389,12 +600,7 @@ json exportImage(const std::vector<string>& args) {
         throw std::runtime_error(movie ? "Use .mp4 for movies" : "Use .png for frames");
     auto start = std::chrono::steady_clock::now();
 #ifdef __linux__
-    d3d::prepareGraphics(warp);
-    if (SDL_Init(SDL_INIT_VIDEO) != 0)
-        throw std::runtime_error(std::string("Cannot initialize SDL video: ") + SDL_GetError());
-    struct VideoSession {
-        ~VideoSession() { SDL_Quit(); }
-    } video;
+    VideoSession video(warp);
 #endif
     d3d::RenderDevice gpu(warp);
     auto& r = gpu.renderer;
@@ -425,70 +631,20 @@ json exportImage(const std::vector<string>& args) {
     if (writer)
         writer->finish(false);
     auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
-    auto result = report(s);
+    auto result = renderReport(s, gpu, w, h, frames);
     result["output"] = utf8(dest.native());
     result["bytes"] = fs::file_size(dest);
-    result["width"] = w;
-    result["height"] = h;
-    result["frames"] = frames;
     result["samples"] = shutter.samples;
     result["lensSamples"] = shutter.lensSamples;
     result["shutter"] = shutter.degrees;
     result["sampleFrames"] = sampleFrames;
     result["renderedViews"] = renderedViews;
     result["elapsedSeconds"] = elapsed;
-    result["adapter"] = gpu.adapter;
-    result["software"] = gpu.software;
-#ifdef __linux__
-    result["backend"] = "Vulkan (DXVK Native)";
-#else
-    result["backend"] = "Direct3D 11";
-#endif
     if (movie || samples || degrees)
         result["fps"] = fps;
     if (!movie)
         result["time"] = time;
-    result["lastFrame"] = {{"draws", stats.draws},
-                           {"exposureSamples", stats.exposureSamples},
-                           {"lensSamples", stats.lensSamples},
-                           {"exposureViews", stats.exposureViews},
-                           {"exposurePoses", stats.exposurePoses},
-                           {"exposureAnimatedBytes", stats.exposureAnimatedBytes},
-                           {"accumulationBytes", stats.accumulationBytes},
-                           {"shadowDraws", stats.shadowDraws},
-                           {"triangles", stats.triangles},
-                           {"curves",
-                            {{"meshes", stats.curves.meshes},
-                             {"clipped", stats.curves.clipped},
-                             {"saturated", stats.curves.saturated},
-                             {"minSegments", stats.curves.minSegments},
-                             {"maxSegments", stats.curves.maxSegments}}},
-                           {"visible", stats.visible},
-                           {"culled", stats.culled},
-                           {"assetBytes", stats.assetBytes},
-                           {"assetLoads", stats.assetLoads},
-                           {"mapLoads", stats.mapLoads},
-                           {"materialUpdates", stats.materialUpdates},
-                           {"posesEvaluated", stats.posesEvaluated},
-                           {"rigBytes", stats.rigBytes},
-                           {"animatedBytes", stats.animatedBytes},
-                           {"skyLoads", stats.skyLoads},
-                           {"skyBytes", stats.skyBytes},
-                           {"localLights", stats.localLights},
-                           {"culledLights", stats.culledLights},
-                           {"lightTileReferences", stats.lightTileReferences},
-                           {"lightGridBytes", stats.lightGridBytes},
-                           {"shadowSize", stats.shadowSize},
-                           {"shadowFaces", stats.shadowFaces},
-                           {"shadowFaceDraws", stats.shadowFaceDraws},
-                           {"unshadowedByBudget", stats.unshadowedByBudget},
-                           {"shadowAtlasBytes", stats.shadowAtlasBytes},
-                           {"bloomBytes", stats.bloomBytes},
-                           {"bloomPasses", stats.bloomPasses},
-                           {"targetBytes", stats.targetBytes},
-                           {"uploadBytes", stats.uploadBytes},
-                           {"internalWidth", stats.width},
-                           {"internalHeight", stats.height}};
+    result["lastFrame"] = frameStatistics(stats);
     return result;
 }
 
@@ -534,8 +690,8 @@ json run(std::vector<string> args) {
         return inspectModel(args);
     if (command == "package")
         return exportProject(args);
-    if (command == "render" || command == "movie")
-        return exportImage(args);
+    if (command == "render" || command == "movie" || command == "profile")
+        return renderCommand(args);
     string output, traceFile;
     std::optional<CameraView> view;
     if (command == "new") {
@@ -692,7 +848,8 @@ int meridianCommand(int argc, wchar_t** argv) {
         for (int i = 1; i < argc; ++i)
             args.push_back(meridian::utf8(argv[i]));
         // Escape non-ASCII even when the caller uses a legacy Windows console code page.
-        return sendJSON(false, run(std::move(args)).dump(2, ' ', true) + "\n") ? 0 : 1;
+        const int indent = !args.empty() && args.front() == "profile" ? -1 : 2;
+        return sendJSON(false, run(std::move(args)).dump(indent, ' ', true) + "\n") ? 0 : 1;
     } catch (const std::exception& e) {
         const json error = {{"ok", false}, {"error", e.what()}};
         sendJSON(true, error.dump(-1, ' ', true, json::error_handler_t::replace) + "\n");

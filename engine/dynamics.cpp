@@ -63,7 +63,9 @@ void resolvePoint(State& a, State& b, const Constraint& c, Point& p) {
         impulse(a, b, p.armA, p.armB, c.n * j);
     if (!c.mu)
         return;
-    dv = relative(a, b, p.armA, p.armB);
+    // Only a nonzero normal impulse could have changed point velocities.
+    if (j != 0)
+        dv = relative(a, b, p.armA, p.armB);
     const double u = dot(dv, c.u), v = dot(dv, c.v);
     double ju = p.uImpulse - p.tangentMass * u;
     double jv = p.vImpulse - p.tangentMass * v;
@@ -132,15 +134,19 @@ struct Physics::Workspace {
     // all bounds by relative translation and the maximum support growth
     // due to rotation before time-of-impact tests.
     template <class F> void pairs(double horizon, F visit) {
-        ranges.clear();
+        ranges.resize(bodies.size());
         for (uint32_t i = 0; i < bodies.size(); ++i) {
             const State& a = bodies[i];
-            const double padding = horizon > 0 ? a.sweepPadding(horizon, dim) : 0;
-            double x = a.position[sweep], end = x + a.velocity[sweep] * horizon,
-                   r = a.extent[sweep] + padding;
-            ranges.push_back({std::min(x, end) - r, std::max(x, end) + r, padding, i, 0});
+            const double x = a.position[sweep], radius = a.extent[sweep];
+            if (horizon == 0 || a.kind == Body::Static) {
+                ranges[i] = {x - radius, x + radius, 0, i, 0};
+                continue;
+            }
+            const double padding = a.sweepPadding(horizon, dim);
+            const double end = x + a.velocity[sweep] * horizon, r = radius + padding;
+            ranges[i] = {std::min(x, end) - r, std::max(x, end) + r, padding, i, 0};
         }
-        std::sort(ranges.begin(), ranges.end(), [&](const Interval& x, const Interval& y) {
+        const auto earlier = [&](const Interval& x, const Interval& y) {
             if (x.left != y.left)
                 return x.left < y.left;
             auto& a = bodies[x.index];
@@ -149,7 +155,9 @@ struct Physics::Workspace {
             if (h1 != h2)
                 return h1 > h2;
             return a.id < b.id;
-        });
+        };
+        if (!std::is_sorted(ranges.begin(), ranges.end(), earlier))
+            std::sort(ranges.begin(), ranges.end(), earlier);
         auto size = uint32_t(ranges.size()), next = size;
         for (uint32_t i = size; i > 0; --i) {
             ranges[i - 1].nextMobile = next;
@@ -406,14 +414,15 @@ struct Physics::Workspace {
         }
     }
 
-    void move(double dt) {
-        for (auto& a : bodies)
-            if (a.kind != Body::Static)
-                a.position += a.velocity * dt;
-    }
-    void turn(double dt) {
-        for (auto& a : bodies)
+    void drift(double dt) {
+        // Free spin depends on orientation and angular velocity alone.
+        // Translation and spin can share one traversal between solves.
+        for (auto& a : bodies) {
+            if (a.kind == Body::Static)
+                continue;
+            a.position += a.velocity * dt;
             a.driftSpin(dt, dim);
+        }
     }
     bool continuousStep(std::vector<Contact>& result, int passes, double dt, PhysicsStats& stats) {
         // First resolve touching contacts. Advance both translation and spin
@@ -470,8 +479,7 @@ struct Physics::Workspace {
             }
             if (hold && travel <= 0)
                 return false;
-            move(travel);
-            turn(travel);
+            drift(travel);
             remaining -= travel;
             solve(result, passes);
             if (hold)
@@ -497,6 +505,7 @@ Physics& Physics::operator=(const Physics& p) {
         remainder_ = p.remainder_;
         clock_ = p.clock_;
         proxies_.clear();
+        loads_.clear();
         workspace_.reset();
     }
     return *this;
@@ -525,7 +534,7 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
     bool haveSolid = false;
     for (uint32_t idx = 0; idx < scene.entities.size(); ++idx) {
         const auto& e = scene.entities[idx];
-        if (!e.enabled || e.body == Body::None)
+        if (e.body == Body::None || !e.enabled)
             continue;
         State& a = w.bodies.emplace_back(e, idx, dim);
         if (a.invMass) {
@@ -538,17 +547,23 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
             lo = hi = a.position;
             haveSolid = true;
         }
-        V speed = a.basis.local(a.velocity);
-        double shortest = std::min(a.half.x, a.half.y);
         for (int i = 0; i < dim; ++i) {
             lo[i] = std::min(lo[i], a.position[i]);
             hi[i] = std::max(hi[i], a.position[i]);
-            shortest = std::min(shortest, a.half[i]);
-            if (!settings.continuous)
+        }
+        // Static geometry contributes to the sweep axis but never travels.
+        if (a.kind == Body::Static)
+            continue;
+        if (!settings.continuous) {
+            const V speed = a.basis.local(a.velocity);
+            for (int i = 0; i < dim; ++i)
                 increments = std::max(increments, std::abs(speed[i]) * dt / std::max(.9 * a.half[i], 1e-9));
         }
         if (!a.round && norm2(a.omega) > 0) {
             // Bound corner arc length as well as angular change in radians.
+            double shortest = std::min(a.half.x, a.half.y);
+            if (dim == 3)
+                shortest = std::min(shortest, a.half.z);
             double angle = length(a.omega) * dt;
             increments =
                 std::max(increments, angle * std::max(5., length(a.half) / std::max(shortest * .75, 1e-9)));
@@ -566,8 +581,7 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
             if (!w.continuousStep(contacts, passes, interval, stats))
                 break;
         } else {
-            w.turn(interval);
-            w.move(interval);
+            w.drift(interval);
             w.solve(contacts, passes);
         }
     }

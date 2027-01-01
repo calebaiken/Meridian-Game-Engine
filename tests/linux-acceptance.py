@@ -653,7 +653,45 @@ class Acceptance:
             after = self.capture("editor-restored", restored)
             self.report["editor"] = {"size": start.size, "opened_pixels": opened,
                                      "residual_pixels": changed(center, panel(after))}
+            self.performance(after)
             self.key("alt+F4")
+
+    def performance(self, original):
+        """Open the performance panel, toggle the grid twice and verify inspector restoration."""
+        w, h = original.size
+        box = (w - 310, 67, w - 10, h - 48)
+        inspector = original.crop(box)
+
+        def toggle():
+            # XTEST is restricted to the private, fixed-size Xvfb display.
+            wid, bounds = self.client()
+            require(wid == self.window_handle and (bounds[2] - bounds[0], bounds[3] - bounds[1]) == (w, h),
+                    "Editor moved during the performance check")
+            self.focus(wid)
+            self.x11("xdotool", "mousemove", "--window", wid, str(w - 60), str(h - 15),
+                     "sleep", "0.15", "mousedown", "1", "sleep", "0.15", "mouseup", "1",
+                     "sleep", "0.15", "mousemove", "--window", wid, "10", "10")
+
+        def loaded(image, observation):
+            pane = image.crop(box)
+            delta = changed(inspector, pane)
+            r, g, b = pane.split()
+            # GPU labels are teal even when the backend has no timestamp yet.
+            teal = sum(ImageChops.subtract(ImageChops.darker(g, b), r).histogram()[32:])
+            observation.update(inspector_pixel_changes=delta, teal_pixels=teal)
+            return scene_visible(image, observation) and delta > 1200 and teal > 18
+
+        def closed(image, observation):
+            delta = changed(inspector, image.crop(box))
+            observation["inspector_pixel_changes"] = delta
+            return scene_visible(image, observation) and delta < 200
+
+        toggle()
+        self.key("g")
+        self.key("g")
+        self.capture("editor-performance", loaded)
+        toggle()
+        self.capture("editor-inspector", closed)
 
     def focus_preview(self, scene):
         focus_fixture(scene)

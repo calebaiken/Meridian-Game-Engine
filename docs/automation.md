@@ -14,6 +14,7 @@ Linux uses `./meridian-cli` beside `./Meridian`. The [Linux build](linux.md) use
 | `patch FILE EDITS` | Validated scene with a JSON edit document applied |
 | `step FILE TICKS [--input TRACE.json]` | Scene after exactly that many fixed physics ticks with optional action replay |
 | `package FILE --out NEW_FOLDER [--mode simulation\|sequence]` | Portable scene, native player and referenced media |
+| `profile FILE [--frames N] [--warmup N] [--fps RATE] [--time SECONDS]` | [Offscreen per-frame timings and renderer statistics](#profile-an-offscreen-sequence) |
 | `render FILE --out IMAGE.png [--view VIEW] [--lens-samples N]` | PNG frame and JSON renderer statistics |
 | `movie FILE --out MOVIE.mp4 [--view VIEW] [--lens-samples N]` | H.264 cinematic, with AAC when the scene has audio |
 
@@ -26,6 +27,40 @@ Read `schema.views` for the exact [camera view](cameras.md) names. `free` works 
 Use `--width W --height H` for either export. The default is 1280 × 720. Use `--time SECONDS` for a frame or `--fps RATE` for a movie. Movie rate defaults to 24. Pass `--warp` to request software rendering with Microsoft WARP on Windows or Mesa Lavapipe on Linux. File exports require a new destination. Use even dimensions for H.264. Both export paths apply camera and object keys, GLB animation and the scene style. They exclude editor overlays and physics simulation.
 
 For [motion blur](shutter.md), read `schema.shutter`. Both export commands accept an integer `--samples` from 1 to 32 and a finite `--shutter` from 0 to 360 degrees. The defaults are 1 and 180°. A still accepts `--fps` only with at least one of these options. Choose the same rate and shutter for a PNG and its movie, using frame index divided by fps for the still time. An angle of zero or one time sample holds the scene at the nominal time. Lens blur can still apply. Changing projection or inserting a camera or enabled object cut limits the entire exposure to the current shot.
+
+## Profile an offscreen sequence
+
+To compare a shot before and after an edit, keep the adapter, dimensions, start time, frame spacing and warmup identical. This example measures two seconds of a shot at 24 samples per second using software rendering.
+
+```text
+meridian-cli profile shot.meridian --width 1280 --height 720 --time 0 --fps 24 --frames 48 --warmup 3 --warp
+```
+
+Without `--warp`, profiling requires a hardware adapter. With it, profiling requires WARP on Windows or Lavapipe on Linux. An unknown or mismatched adapter fails the command. Confirm `backend`, `adapter` and `software` in the report before comparing results.
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--time` | 0 | Start time in seconds. The final sample must fit within the scene duration. |
+| `--fps` | 24 | Integer from 1 to 240. Sets timeline spacing without sleeping or pacing the renderer. |
+| `--frames` | 1 | Measured draws, from 1 to 240 |
+| `--warmup` | 0 | Unmeasured draws at the start time, from 0 to 240 |
+| `--width`, `--height` | 1280 × 720 | Each dimension from 1 to 8192, at most 16,777,216 pixels |
+| `--view` | Authored cameras | Override every camera key in memory using a supported view |
+
+Each draw samples the camera, transform keys, models and sprites at `time + i / fps` for zero-based frame index `i`. Every view is sharp, even if the scene specifies an aperture. Profiling excludes physics, editor overlays, presentation and encoding. It writes one compact JSON object to stdout and creates no export files. It rejects `--out`, `--samples`, `--lens-samples` and `--shutter`.
+
+Read `schema.profile` for scheduling limits. The report echoes the schedule, with top-level `view` set to the requested override or `null`. Each `timings` row gives its one-based `serial`, sampled `time`, effective `view` and these measurements.
+
+| Field | Interpretation |
+| --- | --- |
+| `cpuMs` | Elapsed milliseconds inside the draw, including command submission and driver stalls. Scene loading and timeline sampling in the CLI are outside this interval. |
+| `prepareMs` | Portion of `cpuMs` spent preparing the view, culling, posing, batching and uploading resources |
+| `gpuMs` | Device timestamp interval in milliseconds. It can include queue gaps and overlap CPU work. Only `gpuState` equal to `ready` yields a number. |
+| `stats` | [Frame counters](#rendering-reports-and-simulation-limits) plus `instances`, `shadowInstances` and retained pose workspace size in `poseScratchBytes` |
+
+One untimed pixel readback follows the final draw. The report counts `ready`, `pending`, `busy`, `disjoint` and `unavailable` intervals separately under `gpuStates`. A missing GPU interval stays `null`. Check the ready count when interpreting GPU results.
+
+For each timing field, `summary` reports `count`, `min`, `median`, `p95` and `max` over valid observations. Even-sized medians average the two middle values. The 95th percentile uses sorted one-based rank `ceil(0.95 × count)`. Empty groups have count zero and four null statistics. A single frame can expose a load spike. Use a longer warmed run for a steady-state comparison.
 
 ## Camera focus and lens samples
 

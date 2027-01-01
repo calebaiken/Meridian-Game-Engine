@@ -81,13 +81,13 @@ if(BUILD_TESTING)
                prefilter qa-prefilter qa-rotation playback qa-playback qa-transport input-map qa-input-map
                responses qa-responses input-trace qa-input-trace qa-camera shutter qa-shutter lens qa-lens qa-lens-camera
                qa-rig-intervals box qa-box rig-color qa-color-tracks qa-color-import curve-detail qa-curve-detail
-               linux-files linux-images linux-input linux-launch linux-media)
+               linux-files linux-images linux-input linux-launch linux-media qa-physics-storage qa-pose-workspace)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
     set_tests_properties(${test} PROPERTIES TIMEOUT 45)
   endforeach()
-  foreach(test qa-lens-poses qa-lens-render)
+  foreach(test qa-lens-poses qa-lens-render qa-profiler)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian SDL2::SDL2)
     add_test(NAME ${test} COMMAND xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp"
@@ -95,6 +95,7 @@ if(BUILD_TESTING)
     set_tests_properties(${test} PROPERTIES TIMEOUT 75)
   endforeach()
   target_link_libraries(test-layers PRIVATE editor_core)
+  meridian_probes()
   target_link_libraries(test-linux-images PRIVATE JPEG::JPEG)
   target_link_libraries(test-linux-media PRIVATE PkgConfig::AV)
   target_sources(test-linux-launch PRIVATE player/launch.cpp)

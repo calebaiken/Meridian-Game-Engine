@@ -135,6 +135,7 @@ void Studio::palette() {
         Movie,
         Project,
         Help,
+        Performance,
         Find,
         Undo,
         Redo,
@@ -224,6 +225,8 @@ void Studio::palette() {
         {"Top-down camera", "", Op::TopDown, camera && supportsView(scene.dimension, CameraView::TopDown)},
         {"Reset camera", "", Op::ResetCamera, camera},
         {"Maximize or restore viewport", "F11", Op::Maximize},
+        {renderer.profiling() ? "Close performance view" : "Show performance view", "", Op::Performance,
+         canProfile()},
         {"Toggle grid", "G", Op::Grid},
         {"Toggle snapping", "X", Op::Snap},
         {"Add box", "", Op::Box},
@@ -341,6 +344,8 @@ void Studio::palette() {
         beginActionEdit();
         break;
     case Op::Responses:
+        if (renderer.profiling())
+            togglePerformance();
         wideView = false;
         responsePanel.reveal = true;
         break;
@@ -406,6 +411,8 @@ void Studio::palette() {
         setIndividualOrigins(op == Op::PivotIndividual);
         break;
     case Op::Taper:
+        if (renderer.profiling())
+            togglePerformance();
         beginTaper();
         break;
     case Op::Focus:
@@ -425,6 +432,9 @@ void Studio::palette() {
         break;
     case Op::Maximize:
         wideView = !wideView;
+        break;
+    case Op::Performance:
+        togglePerformance();
         break;
     case Op::Grid:
         grid = !grid;
@@ -478,7 +488,9 @@ void Studio::renderShotPreview(bool lighting) {
             // Keep the authored lens, camera keys, and selection intact, including on a failed draw.
             auto layered = scene;
             layered.dimension = Dimension::Layered;
-            renderer.draw(layered, tile.width, tile.height, false);
+            // Match the sharp viewport and keep the temporary lighting tile out of its history.
+            layered.camera.apertureMm = 0;
+            renderer.drawStill(layered, tile.width, tile.height);
         } else if (tile.sampling.recorded && workspace == 2 && recordedFrame) {
             drawRecordedFrame(tile.width, tile.height);
         } else

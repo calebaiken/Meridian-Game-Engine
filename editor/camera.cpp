@@ -155,9 +155,14 @@ void Studio::cameraControls() {
     };
     const auto flat = scene.dimension == Dimension::Flat;
     if (!flat) {
-        const bool compact = width() < 246;
-        const float resetWidth = compact ? 68.f : 112.f;
-        cameraViewMenu(width() - resetWidth - I::GetStyle().ItemSpacing.x, false);
+        const auto& style = I::GetStyle();
+        const float padding = 2 * style.FramePadding.x + 2;
+        const float fullWidth = std::max(112.f, I::CalcTextSize("Reset camera").x + padding);
+        const float neededForView = I::CalcTextSize("Perspective").x + 30 + padding;
+        const float available = width() - style.ItemSpacing.x;
+        const bool compact = width() < 246 || available < fullWidth + neededForView;
+        const float resetWidth = compact ? std::max(68.f, I::CalcTextSize("Reset").x + padding) : fullWidth;
+        cameraViewMenu(available - resetWidth, false);
         I::SameLine();
         if (button(compact ? "Reset" : "Reset camera", -1, 3))
             resetCamera();

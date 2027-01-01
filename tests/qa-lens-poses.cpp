@@ -1,6 +1,7 @@
 #include "engine/d3d11/render_device.hpp"
 #include "engine/shutter.hpp"
 #include "rig-fixtures.hpp"
+#include <cmath>
 #include <numbers>
 #include <string_view>
 #ifdef _WIN32
@@ -76,8 +77,12 @@ struct Capture {
     std::vector<uint8_t> pixels;
     int code(int x, int y, int channel) const { return pixels.at(4 * (y * width + x) + channel); }
 };
-int column(double x) { return int(width * .5 + x * focal); }
-int row(double y) { return int(height * .5 - y * focal); }
+int column(double x) {
+    return int(width * .5 + x * focal);
+}
+int row(double y) {
+    return int(height * .5 - y * focal);
+}
 
 Capture render(Renderer& renderer, Scene s, int times, int lenses, bool cold = true) {
     if (cold)
@@ -182,20 +187,41 @@ void stillAndHeld(Renderer& renderer, Scene s) {
     expect(held.stats.exposurePoses == 2 && held.stats.exposureAnimatedBytes == 2 * streamBytes &&
                !held.stats.posesEvaluated && !held.stats.animatedBytes,
            "Frozen GLB clocks should require only the first pair of streams");
-    expect(held.stats.targetBytes == lens.stats.targetBytes, "Temporal and lens targets did not share storage");
+    expect(held.stats.targetBytes == lens.stats.targetBytes,
+           "Temporal and lens targets did not share storage");
+}
+
+// The one GLB primitive always uploads exactly three packed vertices.
+void work(const RenderStats& st, uint64_t poses, uint64_t uploads, unsigned visible, unsigned culled) {
+    expect(st.exposurePoses == poses && st.exposureAnimatedBytes == uploads * streamBytes,
+           "Wrong total evaluations or animated uploads");
+    expect(st.visible == visible && st.culled == culled && st.instances == visible,
+           "Unexpected camera visibility or instance count");
+}
+
+void wrapped(Scene& s) {
+    // The three phases still reduce to A, B, A at every dyadic shutter
+    // time. Their raw clocks and offsets differ, including a negative wrap.
+    s.entities[1].animation = {mixed, 1, -.5f, true};
+    s.entities[2].animation = {mixed, 1, 1, true};
 }
 
 void culling(Renderer& renderer, Scene s) {
-    // A hidden first occurrence may require a second CPU evaluation when
-    // the later duplicate needs the stream. Compare to the renderer's own
-    // temporal baseline and require a single upload per visible phase.
+    // The first A only needs bounds. B must not overwrite the mixed A
+    // geometry or force a second evaluation before its visible duplicate.
     s.entities.front().position.x = -4;
     const auto sharp = render(renderer, s, 4, 8);
-    expect(sharp.stats.culled == 1 && sharp.stats.visible == 2 && sharp.stats.exposurePoses >= 8 &&
-               sharp.stats.exposurePoses <= 12 && sharp.stats.exposureAnimatedBytes == 8 * streamBytes,
-           "Unexpected hidden-first duplicate work");
+    work(sharp.stats, 8, 8, 2, 1);
+    expect(sharp.stats.posesEvaluated == 2 && sharp.stats.animatedBytes == 2 * streamBytes,
+           "Hidden-first duplicate repeated work in the last instant");
+    wrapped(s);
+    const auto equivalent = render(renderer, s, 4, 8);
+    work(equivalent.stats, 8, 8, 2, 1);
+    expect(equivalent.pixels == sharp.pixels, "Equivalent wrapped clocks changed the temporal image");
     s.camera.apertureMm = 50;
-    compare(sharp, render(renderer, s, 4, 8));
+    const auto blurred = render(renderer, s, 4, 8);
+    work(blurred.stats, 8, 8, 2, 1);
+    compare(sharp, blurred);
 
     // The left edge of A is one pixel beyond the right border. At Z=1
     // the 50 mm pupil focused at Z=5 shifts it by up to 6.09 pixels.
@@ -210,6 +236,203 @@ void culling(Renderer& renderer, Scene s) {
            "An off-axis-only duplicate disappeared from the pupil union");
     expect(edge.stats.exposurePoses == 2 && edge.stats.exposureAnimatedBytes == 2 * streamBytes,
            "The edge duplicate did not share its interior twin's pose");
+}
+
+void nonDyadic(Renderer& renderer, rigchecks::Temp& files) {
+    // At 60 Hz, adding one whole loop and wrapping back changes the double
+    // clock but rounds to the same glTF input. B is exactly one float later.
+    constexpr double t = 1. / 60;
+    constexpr double loop = (1. + t) - 1.;
+    expect(t != loop && float(t) == float(loop), "Expected distinct clocks with one sampled time");
+    const float next = std::nextafter(float(t), 1.f);
+    auto b = triangle();
+    const int times = b.floats({0, next, 1}, 1);
+    b.doc["accessors"][times]["min"] = {0};
+    b.doc["accessors"][times]["max"] = {1};
+    const int colors = b.floats({0, 1, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1}, 4);
+    b.doc["animations"][mixed]["samplers"].back() =
+        {{"input", times}, {"output", colors}, {"interpolation", "STEP"}};
+    Scene s = setup(files.write(std::move(b)));
+    s.sampleTime = t;
+    s.entities[0].position.x = -4;
+    s.entities[1].animation = {mixed, 0, next, true};
+    renderer.clearAssets();
+    for (bool warm : {false, true}) {
+        // First A is culled, then visible B, then visible A. Change the
+        // raw times on the repeat to exercise the retained phase key too.
+        s.entities[0].animation = {mixed, 1, warm ? -1.f : 0.f, true};
+        s.entities[2].animation = {mixed, 1, warm ? 0.f : 1.f, true};
+        validate(s);
+        renderer.draw(s, width, height, false);
+        if (!renderer.warning().empty())
+            throw std::runtime_error(renderer.warning());
+        const Capture frame{renderer.stats(), renderer.pixels()};
+        const auto& st = frame.stats;
+        std::cout << "60 Hz hidden A, adjacent B, wrapped A. Warm " << warm << " poses " << st.posesEvaluated
+                  << " animatedBytes " << st.animatedBytes << '\n';
+        work(st, warm ? 0 : 2, warm ? 0 : 2, 2, 1);
+        const int red = column(-.25 * side), green = column(separation - .25 * side);
+        expect(frame.code(red, height / 2, 0) > 250 && frame.code(red, height / 2, 1) < 5 &&
+                   frame.code(green, height / 2, 0) < 5 && frame.code(green, height / 2, 1) > 250,
+               "Adjacent sampled floats crossed the material STEP key");
+    }
+}
+
+void dormantStreams(Renderer& renderer, Scene s) {
+    // Keep both slots occupied at unchanged local times. Hide A one draw
+    // before B so that the two streams reach their own age limits in turn.
+    s.sampleTime = .25;
+    validate(s);
+    renderer.clearAssets();
+    auto draw = [&]() {
+        renderer.draw(s, 80, 48, false);
+        if (!renderer.warning().empty())
+            throw std::runtime_error(renderer.warning());
+        return renderer.stats();
+    };
+    const auto initial = draw();
+    work(initial, 2, 2, 3, 0);
+    const auto image = renderer.pixels();
+    expect(image.size() == 80 * 48 * 4, "Missing small pose image");
+    s.entities[0].position.x = -4;
+    s.entities[2].position.x = 4;
+    for (int age = 1; age <= 122; ++age) {
+        if (age == 2)
+            s.entities[1].position.x = 5;
+        const auto st = draw();
+        work(st, 0, 0, age == 1 ? 1 : 0, age == 1 ? 2 : 3);
+        const uint64_t released = (age > 120 ? age - 120 : 0) * streamBytes;
+        if (age >= 120)
+            std::cout << "Dormant A age " << age << " assetBytes " << st.assetBytes << '\n';
+        expect(!st.assetLoads && st.rigBytes == initial.rigBytes &&
+                   st.assetBytes + released == initial.assetBytes,
+               "Dormant stream expiry changed active storage or missed its 120-draw grace");
+    }
+    for (int i = 0; i < 3; ++i)
+        s.entities[i].position.x = (i - 1) * separation;
+    for (bool warm : {false, true}) {
+        const auto st = draw();
+        work(st, warm ? 0 : 2, warm ? 0 : 2, 3, 0);
+        expect(!st.assetLoads && st.assetBytes == initial.assetBytes && renderer.pixels() == image,
+               "Revealing expired streams changed the image or reloaded the asset");
+    }
+}
+
+void reveal(Renderer& renderer, Scene s) {
+    wrapped(s);
+    s.camera.apertureMm = 50;
+    s.entities[0].position.x = -4;
+    s.entities[1].position.x = 4;
+    s.entities[2].position.x = 5;
+    const auto hidden = render(renderer, s, 4, 8);
+    work(hidden.stats, 8, 0, 0, 3);
+    expect(hidden.stats.posesEvaluated == 2 && !hidden.stats.animatedBytes && !hidden.stats.uploadBytes &&
+               !hidden.stats.shadowInstances,
+           "Hidden phases must evaluate bounds without submitting geometry");
+    const auto outside = render(renderer, s, 1, 8);
+    work(outside.stats, 2, 0, 0, 3);
+    work(render(renderer, s, 1, 8, false).stats, 0, 0, 0, 3);
+
+    // A bounds-only slot has no retained vertex stream. Its first visible
+    // consumer repopulates that slot once, leaving B untouched.
+    s.entities[2].position.x = separation;
+    const auto a = render(renderer, s, 1, 8, false);
+    work(a.stats, 1, 1, 1, 2);
+    expect(!a.stats.assetLoads && a.pixels != outside.pixels, "First reveal lost the cached asset or A");
+    const auto again = render(renderer, s, 1, 8, false);
+    work(again.stats, 0, 0, 1, 2);
+    expect(again.pixels == a.pixels, "Cached A differs from the first reveal");
+    s.entities[1].position.x = 0;
+    const auto both = render(renderer, s, 1, 8, false);
+    work(both.stats, 1, 1, 2, 1);
+    expect(!both.stats.assetLoads && both.pixels != a.pixels, "Revealing B invalidated A or lost B");
+    const auto cold = render(renderer, s, 1, 8);
+    work(cold.stats, 2, 2, 2, 1);
+    expect(cold.pixels == both.pixels, "A warm reveal disagrees with a fresh render");
+}
+
+void inactive(Renderer& renderer, Scene s) {
+    wrapped(s);
+    s.entities[0].position.x = -4;
+    // The third actor would consume A. The fourth would introduce a new
+    // phase. Neither may influence phase planning when inactive.
+    auto extra = s.entities[2];
+    extra.id = 104;
+    extra.position.x = -separation;
+    extra.animation = {mixed, 1, .25f, false};
+    s.entities.push_back(extra);
+    s.sampleTime = .25;
+    validate(s);
+    std::vector<uint8_t> reference;
+    for (bool disabled : {true, false}) {
+        renderer.clearAssets();
+        for (int i : {2, 3}) {
+            auto& e = s.entities[i];
+            e.enabled = !disabled;
+            // Zero scale is a transient renderer input, invalid in a file.
+            // Z leaves the XY triangle nondegenerate if the guard is lost.
+            if (!disabled)
+                e.size.z = 0;
+        }
+        renderer.draw(s, width, height, false);
+        if (!renderer.warning().empty())
+            throw std::runtime_error(renderer.warning());
+        const auto st = renderer.stats();
+        work(st, 2, 1, 1, 1);
+        expect(st.posesEvaluated == 2 && st.animatedBytes == streamBytes && !st.shadowInstances,
+               "Inactive occurrence triggered pose work");
+        const auto pixels = renderer.pixels();
+        expect(pixels.size() == width * height * 4, "Missing inactive-scene image");
+        for (int i : {1, 2, 3}) {
+            const float x = float((column(s.entities[i].position.x - .25 * side) + .5) / width);
+            expect(renderer.pick(s, x, .5f) == (i == 1 ? 102u : 0u), "Inactive actor affected picking");
+        }
+        if (disabled)
+            reference = pixels;
+        else
+            expect(pixels == reference, "Disabled and zero-scale occurrences produced different pixels");
+    }
+}
+
+void shadowOnly(Renderer& renderer, Scene s) {
+    wrapped(s);
+    s.camera.apertureMm = 50;
+    s.environment.shadows = true;
+    s.environment.ambient = .04f;
+    s.environment.intensity = 2.5f;
+    s.environment.sunColor = {1, 1, 1};
+    s.environment.sun = {1, 0, -1};
+    s.entities[0].position.x = -20; // Outside the light and camera frusta.
+    s.entities[1].castShadow = false;
+    s.entities[2].position.x = .74f; // Left edge x=.64 projects beyond every pupil.
+    s.entities[2].castShadow = false;
+    Entity receiver;
+    receiver.id = 104;
+    receiver.shape = Shape::Plane;
+    receiver.color = {1, 1, 1};
+    receiver.castShadow = false;
+    receiver.size = {4, 2, .001f};
+    receiver.position.z = 1.36f;
+    s.entities.push_back(receiver);
+    const auto lit = render(renderer, s, 4, 8);
+    work(lit.stats, 8, 4, 2, 2);
+    expect(!lit.stats.shadowInstances && !lit.stats.shadowDraws, "Unexpected reference caster");
+    s.entities[2].castShadow = true;
+    const auto shaded = render(renderer, s, 4, 8);
+    work(shaded.stats, 8, 8, 2, 2);
+    expect(shaded.stats.shadowInstances == 1 && shaded.stats.shadowDraws == 1 &&
+               shaded.stats.posesEvaluated == 2 && shaded.stats.animatedBytes == 2 * streamBytes,
+           "The offscreen caster did not consume A exactly once");
+    // The 45-degree sun moves the shadow left by the receiver's Z. Project
+    // an interior point of A at that plane's own depth from the central eye.
+    const double z = receiver.position.z;
+    const int x = column((s.entities[2].position.x - .25 * side - z) / (1 + z));
+    const int clear = lit.code(x, height / 2, 1), dark = shaded.code(x, height / 2, 1);
+    std::cout << "Offscreen shadow at " << x << ',' << height / 2 << " green " << clear << " to " << dark
+              << '\n';
+    expect(clear > 175 && clear - dark > 90, "The displaced shadow missed the receiver");
+    expect(std::abs(lit.code(x - 32, height / 2, 1) - shaded.code(x - 32, height / 2, 1)) <= 1,
+           "Distant receiver changed without a caster");
 }
 } // namespace
 
@@ -239,6 +462,11 @@ int main(int argc, char** argv) {
         moving(gpu.renderer, scene);
         stillAndHeld(gpu.renderer, scene);
         culling(gpu.renderer, scene);
+        reveal(gpu.renderer, scene);
+        inactive(gpu.renderer, scene);
+        shadowOnly(gpu.renderer, scene);
+        nonDyadic(gpu.renderer, files);
+        dormantStreams(gpu.renderer, scene);
         std::cout << rigchecks::checks << " aperture pose checks passed\n";
     } catch (const std::exception& e) {
         std::cerr << "After " << rigchecks::checks << " aperture pose checks, " << e.what() << '\n';

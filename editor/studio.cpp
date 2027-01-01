@@ -263,6 +263,8 @@ void Studio::loaded(Scene s, const std::string& name) {
     viewportError.clear();
     repaint = true;
     status = path.empty() ? "New scene" : "Scene opened";
+    if (renderer.profiling())
+        togglePerformance(true);
 }
 void Studio::open(const std::string& file) {
     if (file.empty() || showProject || project.active || actionEdit.active)
@@ -933,7 +935,10 @@ void Studio::actions() {
             endPlay();
         else if (wideView)
             wideView = false;
-        else
+        else if (renderer.profiling()) {
+            togglePerformance();
+            return;
+        } else
             select(0);
     }
     if (pressed(ImGuiKey_F11))

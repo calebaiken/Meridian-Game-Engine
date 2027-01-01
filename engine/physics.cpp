@@ -16,7 +16,7 @@ double period(const Scene& scene) {
     return 1.0 / std::clamp(scene.physics.hz, 1, 1000);
 }
 bool active(const Entity& e) {
-    return e.enabled && e.body != Body::None;
+    return e.body != Body::None && e.enabled;
 }
 bool earlierPair(const Contact& a, const Contact& b) {
     return a.a < b.a || (a.a == b.a && a.b < b.b);
@@ -115,8 +115,7 @@ bool boxes(Vec3 delta, Vec3 previous, Vec3 a, Vec3 b, int dim, Surface& hit) {
 }
 } // namespace
 
-bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, bool firstPass,
-                        std::vector<Load>& loads) {
+bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, bool firstPass) {
     Entity& ea = *a.entity;
     Entity& eb = *b.entity;
     const Vec3 delta = plane(difference(eb.position, ea.position), dim);
@@ -150,8 +149,8 @@ bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, boo
     }
 
     const Vec3 n = hit.normal;
-    const Vec3 va = ea.body == Body::Static ? Vec3{} : ea.velocity;
-    const Vec3 vb = eb.body == Body::Static ? Vec3{} : eb.velocity;
+    const Vec3 va = a.fixed ? Vec3{} : ea.velocity;
+    const Vec3 vb = b.fixed ? Vec3{} : eb.velocity;
     const Vec3 relative = plane(difference(vb, va), dim);
     const float closing = -dot(relative, n);
     const float restitution = closing > 1.5f * std::abs(dot(gravity, n)) * dt
@@ -186,7 +185,7 @@ bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, boo
         if (anchor)
             *anchor = contacts.size();
         if (below && (anchor || closing > epsilon))
-            loads.push_back({contacts.size() - 1, below - 1});
+            loads_.push_back({contacts.size() - 1, below - 1});
         auto& point = contacts.back().point;
         if (ea.collider == Collider::Sphere) {
             point = plane(ea.position, dim);
@@ -232,12 +231,14 @@ void Physics::solve(const PhysicsSettings& settings, int dim, int axis, float dt
     // to the next mobile interval, even in a scene with thousands of tiles.
     const auto count = proxies_.size();
     const int passes = std::clamp(settings.iterations, 1, 64);
-    std::vector<Load> loads;
+    loads_.clear();
     for (int pass = 0; pass < passes; ++pass) {
-        for (auto& p : proxies_) {
-            p.left = p.entity->position[axis] - p.half[axis];
-            p.right = p.entity->position[axis] + p.half[axis];
-        }
+        // Drift prepared the first bounds. Subsequent passes can only
+        // displace mobile bodies through contact resolution.
+        if (pass)
+            for (auto& p : proxies_)
+                if (!p.fixed)
+                    p.updateBounds(axis);
         const auto earlier = [](const Proxy& a, const Proxy& b) {
             if (a.left != b.left)
                 return a.left < b.left;
@@ -247,24 +248,29 @@ void Physics::solve(const PhysicsSettings& settings, int dim, int axis, float dt
         };
         // Most resting contacts change velocities or depth without changing
         // interval order. Keep the same deterministic tie breaks on every pass.
-        if (!std::is_sorted(proxies_.begin(), proxies_.end(), earlier))
+        const bool reorder = !std::is_sorted(proxies_.begin(), proxies_.end(), earlier);
+        if (reorder)
             std::sort(proxies_.begin(), proxies_.end(), earlier);
-        auto next = count;
-        for (auto i = count; i > 0; --i) {
-            proxies_[i - 1].nextMoving = next;
-            if (proxies_[i - 1].entity->body != Body::Static)
-                next = i - 1;
+        // Links depend only on body kinds and the current interval order.
+        if (!pass || reorder) {
+            auto next = count;
+            for (auto i = count; i > 0; --i) {
+                proxies_[i - 1].nextMoving = next;
+                if (!proxies_[i - 1].fixed)
+                    next = i - 1;
+            }
         }
         bool changed = false;
         for (std::size_t i = 0; i < count; ++i) {
             auto& a = proxies_[i];
-            const bool fixed = a.entity->body == Body::Static;
-            for (auto j = fixed ? a.nextMoving : i + 1; j < count;
-                 j = fixed ? proxies_[j].nextMoving : j + 1) {
+            if (a.fixed && a.nextMoving == count)
+                break; // Only static-static pairs remain.
+            for (auto j = a.fixed ? a.nextMoving : i + 1; j < count;
+                 j = a.fixed ? proxies_[j].nextMoving : j + 1) {
                 auto& b = proxies_[j];
                 if (b.left > a.right + epsilon)
                     break;
-                if (solvePair(a, b, dim, settings.gravity, dt, pass == 0, loads))
+                if (solvePair(a, b, dim, settings.gravity, dt, pass == 0))
                     changed = true;
             }
         }
@@ -273,7 +279,7 @@ void Physics::solve(const PhysicsSettings& settings, int dim, int axis, float dt
     }
     // Each link refers to an earlier lower contact. Reverse order therefore
     // transports the full load through any supported chain in one pass.
-    for (auto it = loads.rbegin(); it != loads.rend(); ++it)
+    for (auto it = loads_.rbegin(); it != loads_.rend(); ++it)
         contacts[it->lower].normalImpulse += contacts[it->upper].normalImpulse;
 }
 
@@ -281,6 +287,7 @@ void Physics::reset() {
     contacts.clear();
     stats = {};
     proxies_.clear();
+    loads_.clear();
     remainder_ = 0;
     clock_ = {};
 }
@@ -305,47 +312,86 @@ void Physics::step(Scene& scene) {
     stats = {};
     stats.fields = fields;
     proxies_.clear();
+    // A small set of active bodies can be scattered throughout a large
+    // visual scene. Remember those addresses for this tick only, so loading
+    // the proxies doesn't need a second scan of the entire entity array.
+    std::array<Entity*, 64> sparse;
+    std::size_t activeCount = 0;
+    bool rigid = scene.physics.continuous, mobile = false;
+    for (auto& e : scene.entities) {
+        if (!active(e))
+            continue;
+        if (activeCount < sparse.size())
+            sparse[activeCount] = &e;
+        ++activeCount;
+        mobile |= e.body != Body::Static;
+        rigid |= e.rotateBody && !e.sensor;
+        if (rigid && mobile)
+            break;
+    }
+    // Neither solver generates static-static pairs. Kinematic bodies remain
+    // mobile even at rest. Queries use live transforms independently.
+    if (!mobile) {
+        stats.substeps = 1;
+        clock_.advance(scene.physics.hz);
+        return;
+    }
     const int dim = dimensions(scene);
-    if (scene.physics.continuous ||
-        std::any_of(scene.entities.begin(), scene.entities.end(),
-                    [](const Entity& e) { return e.rotateBody && !e.sensor && active(e); })) {
+    if (rigid) {
         rigidStep(scene, dim, period(scene));
         finishContacts();
         clock_.advance(scene.physics.hz);
         return;
     }
-    proxies_.reserve(scene.entities.size());
+    const auto capacity = proxies_.capacity();
+    if (activeCount > capacity) {
+        // Allocate the exact active count on first use. Preserve amortized
+        // growth when a host enables additional bodies one at a time.
+        const auto increment = std::min(capacity / 2, proxies_.max_size() - capacity);
+        proxies_.reserve(std::max(activeCount, capacity + increment));
+    }
     const int maxSubsteps = std::clamp(scene.physics.maxSubsteps, 1, 128);
     const float dt = static_cast<float>(period(scene));
     const float drag = std::exp(-std::max(0.0f, scene.physics.damping) * dt);
     Vec3 lo{}, hi{};
     int substeps = 1;
     bool haveSolid = false;
-    for (auto& e : scene.entities) {
-        if (!active(e))
-            continue;
+    const auto prepare = [&](Entity& e) {
         const Vec3 half = halfSize(e, dim);
         const bool dynamic = e.body == Body::Dynamic;
-        if (!haveSolid && !e.sensor) {
-            lo = hi = e.position;
-            haveSolid = true;
+        // Sensors follow the solid world's time partition. Moving one
+        // must not change the broad-phase axis or substep count.
+        if (!e.sensor) {
+            if (!haveSolid) {
+                lo = hi = e.position;
+                haveSolid = true;
+            }
+            for (int i = 0; i < dim; ++i) {
+                lo[i] = std::min(lo[i], e.position[i]);
+                hi[i] = std::max(hi[i], e.position[i]);
+            }
         }
+        proxies_.push_back({&e, half, e.position, dynamic ? 1 / std::max(e.mass, epsilon) : 0,
+                            e.body == Body::Static, e.sensor && e.rotateBody});
+        if (e.body == Body::Static)
+            return;
         for (int i = 0; i < dim; ++i) {
             if (dynamic)
                 e.velocity[i] = (e.velocity[i] + scene.physics.gravity[i] * dt) * drag;
-            // Sensors follow the solid world's time partition. Moving one
-            // must not change the broad-phase axis or substep count.
             if (e.sensor)
-                continue;
-            lo[i] = std::min(lo[i], e.position[i]);
-            hi[i] = std::max(hi[i], e.position[i]);
-            if (e.body == Body::Static)
                 continue;
             const float travel = std::abs(e.velocity[i]) * dt / std::max(0.9f * half[i], epsilon);
             stats.substepLimit |= travel > maxSubsteps;
             substeps = std::max(substeps, static_cast<int>(std::ceil(std::min(travel, float(maxSubsteps)))));
         }
-        proxies_.push_back({&e, half, e.position, dynamic ? 1 / std::max(e.mass, epsilon) : 0});
+    };
+    if (activeCount <= sparse.size()) {
+        for (std::size_t i = 0; i < activeCount; ++i)
+            prepare(*sparse[i]);
+    } else {
+        for (auto& e : scene.entities)
+            if (active(e))
+                prepare(e);
     }
     int axis = 0;
     for (int i = 1; i < dim; ++i)
@@ -354,12 +400,14 @@ void Physics::step(Scene& scene) {
     stats.substeps = substeps;
     for (int s = 0; s < substeps; ++s) {
         for (auto& p : proxies_) {
-            p.previous = p.entity->position;
-            p.support = {};
-            if (p.entity->body != Body::Static) {
+            if (p.fixed && s)
+                continue;
+            if (!p.fixed) {
+                p.previous = p.entity->position;
+                p.support = {};
                 add(p.entity->position, plane(p.entity->velocity, dim), dt / float(substeps));
             }
-            if (p.entity->sensor && p.entity->rotateBody) {
+            if (p.rotatingSensor) {
                 // A rotated trigger alone need not switch the rest of the
                 // scene to the rigid solver. Integrate its independent spin.
                 dynamics::State a(*p.entity, 0, dim);
@@ -370,6 +418,7 @@ void Physics::step(Scene& scene) {
                 p.half = a.extent.floats();
                 stats.spinLimit |= a.spinLimit;
             }
+            p.updateBounds(axis);
         }
         solve(scene.physics, dim, axis, dt);
     }
