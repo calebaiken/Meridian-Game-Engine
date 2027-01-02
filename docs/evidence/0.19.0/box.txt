@@ -1,0 +1,8 @@
+Meridian 0.19.0 | Windows x64 Release | 2027-01-02 03:38 UTC
+Extracted ZIP in a Unicode folder, tests/box.ps1
+
+SHA256 launcher, editor and player 88C817E7160C985B09D19A40D579572E102D2C5C9F80345F585594413B799663 6C1FCC12EACF99A8924E755DE59608F597E6A0E35CC90D44F4F95FABF915139C 852BE3D423BA3780C883CCD4B506E9DD2F7DEFFBA370521269642C281302A75D
+Six taper faces survived compact saves in 2D, 2.5D and 3D. Guarded edit and merge undo passed.
+Corner support stopped both shapes at y=-0.25000008940696716 with identical poses and velocities.
+240 silhouette probes passed in three dimensions. Both player snapshots matched the CLI PNG byte for byte.
+474 box checks passed across 43 launches
