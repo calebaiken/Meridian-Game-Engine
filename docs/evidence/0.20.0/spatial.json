@@ -1,0 +1,269 @@
+{
+  "sampling": [
+    1,
+    4,
+    8,
+    16
+  ],
+  "frames": [
+    35,
+    36,
+    37
+  ],
+  "partialPixels": [
+    500,
+    484,
+    465
+  ],
+  "devices": [
+    {
+      "name": "AMD Radeon(TM) Graphics",
+      "iris": [
+        {
+          "samples": 1,
+          "partialRms": 0.242435,
+          "signedMean": -0.003728,
+          "temporalRms": 0.242841,
+          "peakSingleEdge": 0.500209,
+          "rmsVsGrid": 0.242442
+        },
+        {
+          "samples": 4,
+          "partialRms": 0.103846,
+          "signedMean": 0.004036,
+          "temporalRms": 0.102793,
+          "peakSingleEdge": 0.263385,
+          "rmsVsGrid": 0.103767
+        },
+        {
+          "samples": 8,
+          "partialRms": 0.047856,
+          "signedMean": -0.000968,
+          "temporalRms": 0.04802,
+          "peakSingleEdge": 0.147562,
+          "rmsVsGrid": 0.048098
+        },
+        {
+          "samples": 16,
+          "partialRms": 0.035404,
+          "signedMean": -0.000321,
+          "temporalRms": 0.035828,
+          "peakSingleEdge": 0.106644,
+          "rmsVsGrid": 0.035661
+        },
+        {
+          "samples": 100,
+          "partialRms": 0.005963,
+          "signedMean": 4.7e-05,
+          "temporalRms": 0.005797,
+          "peakSingleEdge": 0.022765,
+          "rmsVsGrid": 0.0
+        }
+      ],
+      "strips": [
+        {
+          "samples": 1,
+          "partialPixels": 47002,
+          "partialRms": 0.28088092225683625,
+          "temporalPixels": 49284,
+          "temporalRms": 0.3201970341601684,
+          "worstMeanEnergyError": 0.009362326465103044,
+          "staticPartialRms": 0.28100491492931373,
+          "staticLineEnergyError": 0.032950246778952974,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7812940839194077,
+          "glintRange": 0.619165511278817,
+          "centroidDriftPx": 0.14916945823129257
+        },
+        {
+          "samples": 4,
+          "partialPixels": 47002,
+          "partialRms": 0.09410629407644973,
+          "temporalPixels": 49284,
+          "temporalRms": 0.1296593836181478,
+          "worstMeanEnergyError": 0.012579294528247353,
+          "staticPartialRms": 0.09383358817200953,
+          "staticLineEnergyError": 0.016195997908976523,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7441447465294734,
+          "glintRange": 0.08528765499894495,
+          "centroidDriftPx": 0.0815512037466215
+        },
+        {
+          "samples": 8,
+          "partialPixels": 47002,
+          "partialRms": 0.049700281968444844,
+          "temporalPixels": 49284,
+          "temporalRms": 0.06691415830971648,
+          "worstMeanEnergyError": 0.012783372830763806,
+          "staticPartialRms": 0.049485458056189764,
+          "staticLineEnergyError": 0.02044293287158483,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7387771254285489,
+          "glintRange": 0.015683770376922264,
+          "centroidDriftPx": 0.0658960812423448
+        },
+        {
+          "samples": 16,
+          "partialPixels": 47002,
+          "partialRms": 0.03732030978597579,
+          "temporalPixels": 49284,
+          "temporalRms": 0.0498914358912308,
+          "worstMeanEnergyError": 0.011395447349900723,
+          "staticPartialRms": 0.037391535142393,
+          "staticLineEnergyError": 0.012422442441604287,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7399245080445375,
+          "glintRange": 0.02436798131183567,
+          "centroidDriftPx": 0.060728074950382904
+        }
+      ],
+      "irisCenters": {
+        "grid-36.png": "ab2bf9edecb27fcc2022e6146c6992d523049ff9e1647aadf3947034dffcc753",
+        "mask-1-36.png": "55f525785ff006c38505f55cbdb7fb457c44af5dca06908e5fef144c956be8b3",
+        "mask-16-36.png": "6fba266ab35ef053ea53cbec9fa6db63c13601d3f8b1f4e2eb4ab80c612539dc",
+        "mask-4-36.png": "8e8e595efddeec43faac78addbf2889033a2d4677c8041ac15acbd09f77a64a6",
+        "mask-8-36.png": "7a07b54e5eed15ac90b9dcb55244d7608f7af62f7fbcae18cf9914c2ab662609",
+        "metal-1-36.png": "12ca674bf76026732762b5a550184a4ed003cb9e799564094d19b05d3ef77a21",
+        "metal-16-36.png": "96c87b84188f63000da0faee61de370114c3bbe3877a5c0358690cf342b34392",
+        "metal-4-36.png": "31e97c1207579520dfae579860f48a9c5ba6ce05e840731ed0939559e3110434",
+        "metal-8-36.png": "5c7f3d0a90b26effcfec239409938979c7a4e828d19b5f4ec16b0ad47f660bb3"
+      }
+    },
+    {
+      "name": "Microsoft Basic Render Driver",
+      "iris": [
+        {
+          "samples": 1,
+          "partialRms": 0.242435,
+          "signedMean": -0.003728,
+          "temporalRms": 0.242841,
+          "peakSingleEdge": 0.500209,
+          "rmsVsGrid": 0.242431
+        },
+        {
+          "samples": 4,
+          "partialRms": 0.103846,
+          "signedMean": 0.004036,
+          "temporalRms": 0.102793,
+          "peakSingleEdge": 0.263385,
+          "rmsVsGrid": 0.103758
+        },
+        {
+          "samples": 8,
+          "partialRms": 0.047856,
+          "signedMean": -0.000968,
+          "temporalRms": 0.04802,
+          "peakSingleEdge": 0.147562,
+          "rmsVsGrid": 0.048097
+        },
+        {
+          "samples": 16,
+          "partialRms": 0.035404,
+          "signedMean": -0.000321,
+          "temporalRms": 0.035828,
+          "peakSingleEdge": 0.106644,
+          "rmsVsGrid": 0.035671
+        },
+        {
+          "samples": 100,
+          "partialRms": 0.005973,
+          "signedMean": 4e-05,
+          "temporalRms": 0.005804,
+          "peakSingleEdge": 0.022765,
+          "rmsVsGrid": 0.0
+        }
+      ],
+      "strips": [
+        {
+          "samples": 1,
+          "partialPixels": 47002,
+          "partialRms": 0.28088092225683625,
+          "temporalPixels": 49284,
+          "temporalRms": 0.3201970341601684,
+          "worstMeanEnergyError": 0.009362326465103044,
+          "staticPartialRms": 0.28100491492931373,
+          "staticLineEnergyError": 0.032950246778952974,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7900519149697022,
+          "glintRange": 0.6554130681960008,
+          "centroidDriftPx": 0.1491709999992734
+        },
+        {
+          "samples": 4,
+          "partialPixels": 47002,
+          "partialRms": 0.09410629407644973,
+          "temporalPixels": 49284,
+          "temporalRms": 0.1296593836181478,
+          "worstMeanEnergyError": 0.012579294528247353,
+          "staticPartialRms": 0.09383358817200953,
+          "staticLineEnergyError": 0.016195997908976523,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7441952606073138,
+          "glintRange": 0.08528186589026408,
+          "centroidDriftPx": 0.0815512037466215
+        },
+        {
+          "samples": 8,
+          "partialPixels": 47002,
+          "partialRms": 0.049700281968444844,
+          "temporalPixels": 49284,
+          "temporalRms": 0.06691415830971648,
+          "worstMeanEnergyError": 0.012783372830763806,
+          "staticPartialRms": 0.049485458056189764,
+          "staticLineEnergyError": 0.02044293287158483,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.739720157159237,
+          "glintRange": 0.019649712308481622,
+          "centroidDriftPx": 0.0658960812423448
+        },
+        {
+          "samples": 16,
+          "partialPixels": 47002,
+          "partialRms": 0.03732030978597579,
+          "temporalPixels": 49284,
+          "temporalRms": 0.0498914358912308,
+          "worstMeanEnergyError": 0.011395447349900723,
+          "staticPartialRms": 0.037391535142393,
+          "staticLineEnergyError": 0.012422442441604287,
+          "staticChanges": 0,
+          "guardMaxError": 0,
+          "glintMean": 0.7414669816979134,
+          "glintRange": 0.02228609975574151,
+          "centroidDriftPx": 0.060728074950382904
+        }
+      ],
+      "irisCenters": {
+        "grid-36.png": "2237adfb93698dbc0304f8e30a4ba32b2a1a567b50f9459caad7b5674ce4e5ba",
+        "mask-1-36.png": "18a4f2de70370806fe06677d5190ff307914dbbee9bf41266b6cb478104a5d36",
+        "mask-16-36.png": "a96b7e8d1e83857344d30a778d04cf59ea9eeb568938113818ab88eb61fa933c",
+        "mask-4-36.png": "8ddf500000f84a6f74abcf09978fec5fd4a68a6bf5dd7d66ef49a1bd078a59bc",
+        "mask-8-36.png": "b3fc167790a42970d78de4c0f6fbed78cf5603a93a18671fbd12ff5ac51f1980",
+        "metal-1-36.png": "d73206fbf4c3199ad8eb209e9485c7be8bc8fcd10e429313002c6d8c5571607b",
+        "metal-16-36.png": "825cae723b813adb6c394f4fb2196f4ed44c1f79b8c2d5b256df17078dd2e787",
+        "metal-4-36.png": "ed47dde5013ff00bb43077c2907f44a7fbdaead2ca34b823edd8f99bb9457b61",
+        "metal-8-36.png": "3c9a352137ca43a96cf023ed04c300d9b5d9ce792e58d3b7771258107ed8801d"
+      }
+    }
+  ],
+  "stripsFrameCountPerSetting": 25,
+  "stripsLimitsAtSixteen": {
+    "partialRms": 0.06,
+    "temporalRms": 0.085,
+    "worstMeanEnergyError": 0.05,
+    "staticChanges": 0,
+    "guardMaxError": 1,
+    "glintRange": 0.08,
+    "centroidDriftPx": 0.15
+  },
+  "stripsFixtureSha256": "142817a27c6a0c6f3da3fe482d1585aa499f765ef05b22f44c0a8c3699c96fc5",
+  "irisSourceSha256": "68e2fff3b58b8d3d74686eb038e6ad501da35eb8ddadeba19820aed5d2f6e4fc",
+  "irisAssetSha256": "9f1299c8886c549372a7eb0acd5f755f53b228f4f62e3486190ed0d0b3639216"
+}

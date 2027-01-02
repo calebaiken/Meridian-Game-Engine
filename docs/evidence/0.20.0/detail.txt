@@ -1,0 +1,10 @@
+Meridian 0.20.0 | Windows x64 Release | 2027-01-02 04:33 UTC
+Extracted ZIP in a Unicode folder, tests/detail.ps1
+
+SHA256 launcher, editor and player 88C817E7160C985B09D19A40D579572E102D2C5C9F80345F585594413B799663 9534E26445F915CF94D412ADE97D37492944C874203E74EA42DDEA72733BB00F 37A3182718D9515507FE93FEA870BC73A706D6A6145950ACB4254C1226344AD8
+Version 1 defaults, compact round trip, patch guards and validation passed.
+Height 64, cylinder 12, sphere 16, 284 triangles. Fixed, adaptive and packaged PNGs matched.
+Height 128, cylinder 16, sphere 20, 436 triangles. Fixed, adaptive and packaged PNGs matched.
+Height 256, cylinder 20, sphere 32, 1052 triangles. Fixed, adaptive and packaged PNGs matched.
+Separate clipped and saturated curves, six-segment floor and 128-segment cap verified.
+355 curve detail checks passed across 46 launches

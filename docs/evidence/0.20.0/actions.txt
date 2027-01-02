@@ -1,0 +1,8 @@
+Meridian 0.20.0 | Windows x64 Release | 2027-01-02 04:32 UTC
+Extracted ZIP in a Unicode folder, tests/actions.ps1
+
+SHA256 player 37A3182718D9515507FE93FEA870BC73A706D6A6145950ACB4254C1226344AD8
+SHA256 editor 9534E26445F915CF94D412ADE97D37492944C874203E74EA42DDEA72733BB00F
+tap within 1e-6 m of (0.5,1.75), velocity (6,2) exact, frame matched CLI
+hold within 1e-6 m of (1,2), velocity (8,3) exact, frame matched CLI
+260 replay checks passed across 50 launches

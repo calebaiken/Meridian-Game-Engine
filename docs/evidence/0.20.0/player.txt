@@ -1,0 +1,14 @@
+Meridian 0.20.0 | Windows x64 Release | 2027-01-02 04:32 UTC
+Extracted ZIP in a Unicode folder, tests/player.ps1
+
+SHA256 player 37A3182718D9515507FE93FEA870BC73A706D6A6145950ACB4254C1226344AD8
+SHA256 launcher and editor 88C817E7160C985B09D19A40D579572E102D2C5C9F80345F585594413B799663 9534E26445F915CF94D412ADE97D37492944C874203E74EA42DDEA72733BB00F
+Checking source identity through an NTFS hard link
+explicit matched the CLI and two independent pixel probes
+simulation package, 1458073 bytes, 1299 asset bytes
+sequence package, 1458071 bytes, 1299 asset bytes
+physics matched the CLI and two independent pixel probes
+before matched the CLI and two independent pixel probes
+boundary matched the CLI and two independent pixel probes
+override matched the CLI and two independent pixel probes
+118 checks passed across 25 launches
