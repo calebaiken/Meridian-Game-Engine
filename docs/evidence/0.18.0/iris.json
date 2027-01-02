@@ -1,0 +1,308 @@
+{
+  "fixture": {
+    "iris.glb": {
+      "sha256": "9f1299c8886c549372a7eb0acd5f755f53b228f4f62e3486190ed0d0b3639216",
+      "bytes": 312064
+    },
+    "iris.meridian": {
+      "sha256": "68e2fff3b58b8d3d74686eb038e6ad501da35eb8ddadeba19820aed5d2f6e4fc",
+      "bytes": 3811
+    }
+  },
+  "dimensions": [
+    640,
+    640
+  ],
+  "fps": 30,
+  "durationSeconds": 2.4,
+  "transitionSeconds": [
+    0.7,
+    1.7
+  ],
+  "measurement": "Backprojected regular octagon on the blade plane. Geometry and motion agreement on an engine calibration fixture. No display timing measurement.",
+  "units": "millimetres",
+  "thresholds": {
+    "equivalentRadius": 1.2,
+    "edge": 2,
+    "changePerFrame": 0.75,
+    "sharedImageRadius": 0.75
+  },
+  "devices": [
+    {
+      "adapter": "AMD Radeon(TM) Graphics",
+      "software": false,
+      "video": {
+        "codec": "H.264",
+        "decodedFrames": 72,
+        "bytes": 180859,
+        "sha256": "315a638d74726fe79f61d0015ba1e3663749fbf1cbed92811c6d882f56459c61",
+        "maxErrors": {
+          "equivalentRadius": 0.4628,
+          "edge": 1.2194,
+          "changePerFrame": 0.0463,
+          "sharedImageRadius": 0.6291
+        }
+      },
+      "stills": [
+        {
+          "mode": "fade",
+          "frame": 20,
+          "pixels": 20324,
+          "radius": 68.28,
+          "predicted": 68.52,
+          "edgeError": 0.49
+        },
+        {
+          "mode": "fade",
+          "frame": 21,
+          "pixels": 20185,
+          "radius": 68.05,
+          "predicted": 68.29,
+          "edgeError": 0.51
+        },
+        {
+          "mode": "fade",
+          "frame": 22,
+          "pixels": 19980,
+          "radius": 67.7,
+          "predicted": 67.95,
+          "edgeError": 0.52
+        },
+        {
+          "mode": "fade",
+          "frame": 28,
+          "pixels": 16835,
+          "radius": 62.15,
+          "predicted": 62.39,
+          "edgeError": 0.46
+        },
+        {
+          "mode": "fade",
+          "frame": 35,
+          "pixels": 11087,
+          "radius": 50.44,
+          "predicted": 50.65,
+          "edgeError": 0.51
+        },
+        {
+          "mode": "fade",
+          "frame": 36,
+          "pixels": 10265,
+          "radius": 48.53,
+          "predicted": 48.74,
+          "edgeError": 0.51
+        },
+        {
+          "mode": "fade",
+          "frame": 37,
+          "pixels": 9470,
+          "radius": 46.62,
+          "predicted": 46.82,
+          "edgeError": 0.43
+        },
+        {
+          "mode": "fade",
+          "frame": 44,
+          "pixels": 5071,
+          "radius": 34.11,
+          "predicted": 34.32,
+          "edgeError": 0.51
+        },
+        {
+          "mode": "fade",
+          "frame": 50,
+          "pixels": 3355,
+          "radius": 27.75,
+          "predicted": 27.95,
+          "edgeError": 0.37
+        },
+        {
+          "mode": "fade",
+          "frame": 51,
+          "pixels": 3264,
+          "radius": 27.37,
+          "predicted": 27.56,
+          "edgeError": 0.53
+        },
+        {
+          "mode": "fade",
+          "frame": 52,
+          "pixels": 3194,
+          "radius": 27.07,
+          "predicted": 27.28,
+          "edgeError": 0.49
+        },
+        {
+          "mode": "a",
+          "frame": 20,
+          "pixels": 20324,
+          "radius": 68.28,
+          "predicted": 68.52,
+          "edgeError": 0.49
+        },
+        {
+          "mode": "a",
+          "frame": 36,
+          "pixels": 18102,
+          "radius": 64.44,
+          "predicted": 64.69,
+          "edgeError": 0.45
+        },
+        {
+          "mode": "b",
+          "frame": 36,
+          "pixels": 4334,
+          "radius": 31.54,
+          "predicted": 31.73,
+          "edgeError": 0.58
+        },
+        {
+          "mode": "b",
+          "frame": 52,
+          "pixels": 3194,
+          "radius": 27.07,
+          "predicted": 27.28,
+          "edgeError": 0.49
+        }
+      ]
+    },
+    {
+      "adapter": "Microsoft Basic Render Driver",
+      "software": true,
+      "video": {
+        "codec": "H.264",
+        "decodedFrames": 72,
+        "bytes": 180937,
+        "sha256": "72b6bcb363085e5fe9f543db4bdee9982f47d9d144feb964b1a7dd7653c8d987",
+        "maxErrors": {
+          "equivalentRadius": 0.4604,
+          "edge": 1.2194,
+          "changePerFrame": 0.0428,
+          "sharedImageRadius": 0.6455
+        }
+      },
+      "stills": [
+        {
+          "mode": "fade",
+          "frame": 20,
+          "pixels": 20324,
+          "radius": 68.28,
+          "predicted": 68.52,
+          "edgeError": 0.49
+        },
+        {
+          "mode": "fade",
+          "frame": 21,
+          "pixels": 20185,
+          "radius": 68.05,
+          "predicted": 68.29,
+          "edgeError": 0.51
+        },
+        {
+          "mode": "fade",
+          "frame": 22,
+          "pixels": 19980,
+          "radius": 67.7,
+          "predicted": 67.95,
+          "edgeError": 0.52
+        },
+        {
+          "mode": "fade",
+          "frame": 28,
+          "pixels": 16836,
+          "radius": 62.15,
+          "predicted": 62.39,
+          "edgeError": 0.46
+        },
+        {
+          "mode": "fade",
+          "frame": 35,
+          "pixels": 11087,
+          "radius": 50.44,
+          "predicted": 50.65,
+          "edgeError": 0.51
+        },
+        {
+          "mode": "fade",
+          "frame": 36,
+          "pixels": 10267,
+          "radius": 48.54,
+          "predicted": 48.74,
+          "edgeError": 0.41
+        },
+        {
+          "mode": "fade",
+          "frame": 37,
+          "pixels": 9470,
+          "radius": 46.62,
+          "predicted": 46.82,
+          "edgeError": 0.43
+        },
+        {
+          "mode": "fade",
+          "frame": 44,
+          "pixels": 5074,
+          "radius": 34.12,
+          "predicted": 34.32,
+          "edgeError": 0.44
+        },
+        {
+          "mode": "fade",
+          "frame": 50,
+          "pixels": 3355,
+          "radius": 27.75,
+          "predicted": 27.95,
+          "edgeError": 0.37
+        },
+        {
+          "mode": "fade",
+          "frame": 51,
+          "pixels": 3265,
+          "radius": 27.37,
+          "predicted": 27.56,
+          "edgeError": 0.53
+        },
+        {
+          "mode": "fade",
+          "frame": 52,
+          "pixels": 3194,
+          "radius": 27.07,
+          "predicted": 27.28,
+          "edgeError": 0.49
+        },
+        {
+          "mode": "a",
+          "frame": 20,
+          "pixels": 20324,
+          "radius": 68.28,
+          "predicted": 68.52,
+          "edgeError": 0.49
+        },
+        {
+          "mode": "a",
+          "frame": 36,
+          "pixels": 18103,
+          "radius": 64.44,
+          "predicted": 64.69,
+          "edgeError": 0.45
+        },
+        {
+          "mode": "b",
+          "frame": 36,
+          "pixels": 4337,
+          "radius": 31.55,
+          "predicted": 31.73,
+          "edgeError": 0.42
+        },
+        {
+          "mode": "b",
+          "frame": 52,
+          "pixels": 3194,
+          "radius": 27.07,
+          "predicted": 27.28,
+          "edgeError": 0.49
+        }
+      ]
+    }
+  ]
+}
