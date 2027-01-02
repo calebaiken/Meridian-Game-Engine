@@ -1,4 +1,7 @@
 #include "engine/media.hpp"
+#include "engine/audio_envelope.hpp"
+#include "engine/movie_clock.hpp"
+#include "engine/wave_mix.hpp"
 #include "engine/files.hpp"
 #include <SDL.h>
 extern "C" {
@@ -24,7 +27,7 @@ namespace meridian {
 namespace {
 using Frame = int64_t;
 using std::runtime_error;
-constexpr int rate = 48000;
+constexpr int rate = AudioEnvelope::rate;
 constexpr int frameBytes = 2 * sizeof(int16_t);
 constexpr AVRational sampleClock{1, rate};
 constexpr Frame maxSamples = Frame(2 * 86400) * rate;
@@ -330,25 +333,18 @@ struct Decoder {
     }
 };
 
-Frame sampleAt(float seconds) {
-    if (!std::isfinite(seconds) || seconds < 0 || seconds > 86400)
-        throw runtime_error("Invalid audio time");
-    return std::llround(double(seconds) * rate);
-}
 struct Track {
     fs::path file;
+    AudioEnvelope envelope;
     Frame start, end, trim;
-    float gain;
     std::unique_ptr<Decoder> reader;
     std::vector<int16_t> block;
     Frame first = 0;
     bool ended = false;
 
-    explicit Track(const AudioClip& clip)
-        : file(localFile(clip.path)), start(sampleAt(clip.start)), end(start + sampleAt(clip.duration)),
-          trim(sampleAt(clip.trim)), gain(clip.gain) {
-        if (!std::isfinite(gain) || gain < 0 || end <= start)
-            throw runtime_error("Invalid audio clip");
+    Track(const AudioClip& clip, detail::AudioTimeline timeline)
+        : file(localFile(clip.path)), envelope(clip), start(detail::AudioTimeline::frame(clip.start)),
+          end(timeline.stop(start, envelope.frames())), trim(detail::AudioTimeline::frame(clip.trim)) {
         if (!fs::is_regular_file(file))
             throw runtime_error("Missing regular audio file " + clip.path);
     }
@@ -380,8 +376,9 @@ struct Track {
                 at += first - target;
             } else {
                 const Frame n = std::min(limit - at, next - target);
-                for (Frame i = 0; i < 2 * n; ++i)
-                    sum[2 * (at - from) + i] += gain * block[2 * (target - first) + i];
+                const auto samples = std::size_t(2 * n);
+                envelope.mix(at - start, std::span(block).subspan(std::size_t(2 * (target - first)), samples),
+                             std::span(sum).subspan(std::size_t(2 * (at - from)), samples));
                 at += n;
             }
         }
@@ -395,10 +392,10 @@ struct Mixer {
     std::vector<Track> tracks;
     std::vector<float> sum;
     Frame end = 0;
-    explicit Mixer(const std::vector<AudioClip>& clips) {
+    Mixer(const std::vector<AudioClip>& clips, detail::AudioTimeline timeline) {
         tracks.reserve(clips.size());
         for (const auto& clip : clips)
-            end = std::max(end, tracks.emplace_back(clip).end);
+            end = std::max(end, tracks.emplace_back(clip, timeline).end);
     }
     void render(Frame from, Frame until, int16_t* out, std::stop_token stop = {}) {
         sum.assign(std::size_t(2 * (until - from)), 0.f);
@@ -481,6 +478,9 @@ struct Media::Impl {
 Media::Media() : impl(std::make_unique<Impl>()) {
 }
 Media::~Media() = default;
+int64_t Media::mixWave(const std::string& path, const std::vector<AudioClip>& clips, double duration) {
+    return detail::writeMix<Mixer>(path, clips, duration);
+}
 float Media::duration(const std::string& path) {
     return Decoder(localFile(path)).duration();
 }
@@ -502,12 +502,12 @@ void Media::verifyAudio(const std::string& path) {
             throw runtime_error("Decoded FLAC length disagrees with STREAMINFO");
     }
 }
-void Media::play(const std::vector<AudioClip>& clips, float time) {
+void Media::play(const std::vector<AudioClip>& clips, double time, std::optional<double> timelineEnd) {
     stop();
     if (clips.empty())
         return;
-    const Frame cursor = sampleAt(time);
-    Mixer mixer(clips);
+    const Frame cursor = detail::AudioTimeline::frame(time);
+    Mixer mixer(clips, detail::AudioTimeline(timelineEnd));
     if (cursor >= mixer.end)
         return;
     if (!impl->initialized) {
@@ -659,6 +659,7 @@ struct Encoder {
 
 struct MovieWriter::Impl {
     int width, height, fps;
+    detail::MovieAudioClock movieClock;
     linux_files::AtomicFile file;
     FileIO io;
     Mixer mixer;
@@ -669,9 +670,10 @@ struct MovieWriter::Impl {
     int filled = 0;
     bool closed = false;
 
-    Impl(const std::string& path, int w, int h, int speed, const std::vector<AudioClip>& clips)
-        : width(w), height(h), fps(speed), file(moviePath(path, w, h, speed)), io(file.fd(), true),
-          mixer(clips) {
+    Impl(const std::string& path, int w, int h, int speed, const std::vector<AudioClip>& clips,
+         std::optional<double> end)
+        : width(w), height(h), fps(speed), movieClock(speed, end), file(moviePath(path, w, h, speed)),
+          io(file.fd(), true), mixer(clips, detail::AudioTimeline(end)) {
         AVFormatContext* output = nullptr;
         const int status = avformat_alloc_output_context2(&output, nullptr, "mp4", nullptr);
         movie.reset(output);
@@ -702,7 +704,7 @@ struct MovieWriter::Impl {
         video.frame->pts = frames;
         video.send(*movie, video.frame.get());
         if (audio.codec) {
-            const Frame first = frames * rate / fps, last = (frames + 1) * rate / fps;
+            const Frame first = movieClock.boundary(frames), last = movieClock.boundary(frames + 1);
             pcm.resize(std::size_t(2 * (last - first)));
             mixer.render(first, last, pcm.data());
             // AAC block boundaries are independent of the video clock.
@@ -735,10 +737,13 @@ struct MovieWriter::Impl {
     }
 };
 MovieWriter::MovieWriter(const std::string& path, int width, int height, int fps,
-                         const std::vector<AudioClip>& clips)
-    : impl(std::make_unique<Impl>(path, width, height, fps, clips)) {
+                         const std::vector<AudioClip>& clips, std::optional<double> timelineEnd)
+    : impl(std::make_unique<Impl>(path, width, height, fps, clips, timelineEnd)) {
 }
 MovieWriter::~MovieWriter() = default;
+int64_t MovieWriter::audioFrames() const noexcept {
+    return impl->submitted + impl->filled;
+}
 void MovieWriter::add(const std::vector<uint8_t>& rgba) {
     if (impl->closed)
         throw runtime_error("Movie already closed");

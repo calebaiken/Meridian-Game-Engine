@@ -1,6 +1,7 @@
 #include "editor/controls.hpp"
 #include "engine/camera.hpp"
 #include "engine/files.hpp"
+#include "engine/movie_clock.hpp"
 #include <cctype>
 #include <cmath>
 #include <cstdio>
@@ -75,10 +76,10 @@ bool Studio::startMovie(const std::string& file) {
         movieUsesLens = hasAperture(scene);
         audio();
         preview = scene;
-        writer = std::make_unique<MovieWriter>(file, h * 16 / 9 & ~1, h, fps, scene.audio);
+        writer = std::make_unique<MovieWriter>(file, h * 16 / 9 & ~1, h, fps, scene.audio, scene.duration);
         exportIndex = 0;
         savingMovie = false;
-        frameCount = int(std::ceil(scene.duration * fps));
+        frameCount = movieFrameCount(scene.duration, fps);
         moviePath = file;
         status = "Exporting";
         return true;
@@ -855,7 +856,7 @@ void Studio::modals() {
         label("Frame rate");
         choice("##fps", fpsIndex, movieRates);
         const int fps = movieHz[fpsIndex];
-        const int frames = int(std::ceil(scene.duration * fps));
+        const int frames = movieFrameCount(scene.duration, fps);
         char summary[160];
         std::snprintf(summary, sizeof(summary),
                       "%.2f s   /   %d frames   /   %zu camera key%s   /   %zu audio clip%s", scene.duration,

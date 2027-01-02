@@ -347,7 +347,7 @@ struct Window {
                     title();
             } else if (reset) {
                 if (focused && controls.running() && !controls.muted() && !recovery.suspended())
-                    audio.start(playback);
+                    audio.start(playback, controls.sequence());
                 title();
                 // Initialization, media priming and resizing are outside the time step.
                 last = Clock::now();

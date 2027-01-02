@@ -84,7 +84,8 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Environment, sun, background, in
                                                 skyGain, skyYaw, showSky, sunDiameter)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(PhysicsSettings, gravity, damping, hz, iterations,
                                                 angularDamping, maxSubsteps, continuous)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioClip, path, start, trim, duration, gain)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(AudioClip, path, start, trim, duration, gain, fadeIn, fadeOut,
+                                                balance)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Keyframe, time, camera, cut)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(ForceField, id, kind, enabled, center, direction, radius,
                                                 feather, strength, softening, accelerationLimit, response,
@@ -356,6 +357,8 @@ void validate(const Scene& s) {
         require(range(c.start, 0, 3600) && range(c.trim, 0, 86400) && range(c.duration, .001f, 86400) &&
                     range(c.gain, 0, 8),
                 "audio clip");
+        require(range(c.fadeIn, 0, c.duration) && range(c.fadeOut, 0, c.duration) && range(c.balance, -1, 1),
+                "audio fades or balance");
     }
 }
 std::string serializeScene(const Scene& scene) {
@@ -455,8 +458,18 @@ Scene parseScene(const std::string& text) {
         for (auto& v : j.at("keys"))
             fields(v, k);
     if (j.contains("audio"))
-        for (auto& v : j.at("audio"))
+        for (auto& v : j.at("audio")) {
             fields(v, a);
+            // Catch invalid edits on either side of a float rounding boundary.
+            const double duration = v.value("duration", double(AudioClip{}.duration));
+            for (const char* key : {"fadeIn", "fadeOut", "balance"}) {
+                const double value = v.value(key, 0.);
+                const bool pan = std::string_view(key) == "balance";
+                require((pan ? std::abs(value) <= 1 : value >= 0 && value <= duration) &&
+                            (value == 0 || float(value) != 0),
+                        "audio fades or balance");
+            }
+        }
     if (j.contains("materials")) {
         const json m = SurfaceMaterial{};
         for (auto& v : j.at("materials"))
@@ -532,6 +545,10 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
     header.erase("entities");
     if (scene.environment.sunDiameter == 0)
         header.at("environment").erase("sunDiameter");
+    for (auto& clip : header.at("audio"))
+        for (const char* key : {"fadeIn", "fadeOut", "balance"})
+            if (clip.at(key) == 0)
+                clip.erase(key);
     // Preserve the legacy shape of a sharp, default-focus camera on disk.
     const auto compactCamera = [](json& camera) {
         if (camera.at("view") == "free")

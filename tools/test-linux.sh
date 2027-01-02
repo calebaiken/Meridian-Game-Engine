@@ -54,6 +54,18 @@ timeout 90s "${display[@]}" /usr/bin/python3 -B tests/lens-cli.py "$package/meri
     2>&1 | tee "$results/lens-cli.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tests/crossfade-cli.py "$package/meridian-cli" --render \
     2>&1 | tee "$results/crossfade-render.log" || failed=1
+timeout 90s /usr/bin/python3 -B tests/audio-envelope-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/audio-envelope-cli.log" || failed=1
+timeout 90s /usr/bin/python3 -B tests/pcm-edges-cli.py --cli "$package/meridian-cli" --padding \
+    2>&1 | tee "$results/pcm-edges-cli.log" || failed=1
+timeout 150s /usr/bin/python3 -B tests/aac-import-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/aac-import-cli.log" || failed=1
+timeout 240s "${display[@]}" /usr/bin/python3 -B tests/movie-clock-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/movie-clock-cli.log" || failed=1
+timeout 180s "${display[@]}" /usr/bin/python3 -B tests/audio-tail-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/audio-tail-cli.log" || failed=1
+timeout 120s "${display[@]}" /usr/bin/python3 -B tests/audio-envelope-cli.py "$package/meridian-cli" --render \
+    2>&1 | tee "$results/audio-envelope-render.log" || failed=1
 timeout 120s "${display[@]}" /usr/bin/python3 -B tests/profile-cli.py "$package/meridian-cli" \
     2>&1 | tee "$results/profile-cli.log" || failed=1
 timeout 60s /usr/bin/python3 -B tests/cast-cli.py "$package/meridian-cli" \

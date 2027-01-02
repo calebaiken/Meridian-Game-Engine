@@ -506,29 +506,7 @@ void Studio::settings() {
             if (pose->shape == Shape::Model && pose->animation.nextClip >= 0)
                 rigControls(*pose);
         }
-        auto& a = scene.audio;
-        if (!a.empty()) {
-            section("Sound");
-            for (size_t i = 0; i < a.size(); i++) {
-                I::PushID(int(i));
-            auto name = utf8(nativePath(a[i].path).filename().native());
-                if (I::Selectable(name.c_str(), clipIndex == int(i)))
-                    clipIndex = int(i);
-                I::PopID();
-            }
-            if (clipIndex >= 0 && clipIndex < int(a.size())) {
-                auto& c = a[clipIndex];
-                changed(number("Start (s)", c.start, .02f, 0, 3600, "%.3f"));
-                changed(number("Trim in", c.trim, .02f, 0, 86400, "%.3f"));
-                changed(number("Duration", c.duration, .02f, .001f, 86400, "%.3f"));
-                changed(number("Gain", c.gain, .01f, 0, 8));
-                if (button("Remove clip", -1, 3)) {
-                    a.erase(a.begin() + clipIndex);
-                    clipIndex = -1;
-                    commit("Clip removed");
-                }
-            }
-        }
+        soundControls();
     }
     if (workspace == 0) {
         bool live = edit("##sceneName", scene.name, "Scene name");

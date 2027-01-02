@@ -192,6 +192,19 @@ class AtomicFile {
     }
     [[nodiscard]] int fd() const noexcept { return finished ? -1 : file.fd; }
 
+    void write(const void* data, std::size_t size) {
+        if (size > UINT32_MAX || (!data && size))
+            throw std::runtime_error("Invalid output buffer or single-file write limit exceeded");
+        const auto* bytes = static_cast<const std::uint8_t*>(data);
+        for (std::size_t pos = 0; pos < size;) {
+            const auto n = ::write(fd(), bytes + pos, std::min<std::size_t>(size - pos, 1u << 30));
+            if (n < 0 && errno == EINTR)
+                continue;
+            if (n <= 0)
+                fail("Cannot write", path, n < 0 ? errno : EIO);
+            pos += std::size_t(n);
+        }
+    }
     void finish(bool replace = false) {
         if (finished)
             throw std::logic_error("Output already closed");
@@ -222,19 +235,11 @@ class AtomicFile {
 };
 } // namespace linux_files
 
+using AtomicOutput = linux_files::AtomicFile;
+
 inline void publish(const fs::path& dest, const void* data, std::size_t size, bool replace = false) {
-    if (size > UINT32_MAX || (!data && size))
-        throw std::runtime_error("Invalid output buffer or single-file write limit exceeded");
-    linux_files::AtomicFile file(dest);
-    const auto* bytes = static_cast<const std::uint8_t*>(data);
-    for (std::size_t pos = 0; pos < size;) {
-        const auto n = ::write(file.fd(), bytes + pos, std::min<std::size_t>(size - pos, 1u << 30));
-        if (n < 0 && errno == EINTR)
-            continue;
-        if (n <= 0)
-            linux_files::fail("Cannot write", dest, n < 0 ? errno : EIO);
-        pos += std::size_t(n);
-    }
+    AtomicOutput file(dest);
+    file.write(data, size);
     file.finish(replace);
 }
 } // namespace meridian

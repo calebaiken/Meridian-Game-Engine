@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.18.0 LANGUAGES CXX)
+project(Meridian VERSION 0.19.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -13,7 +13,7 @@ set(engine_sources engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine
   engine/playback.cpp engine/input_map.cpp engine/button_devices.cpp
   engine/responses.cpp engine/input_trace.cpp engine/camera.cpp engine/shutter.cpp engine/lens.cpp)
 set(editor_sources editor/studio.cpp editor/dialogs.cpp editor/panels.cpp editor/viewport.cpp editor/performance.cpp
-  editor/rig.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
+  editor/rig.cpp editor/audio.cpp editor/dynamics.cpp editor/lighting.cpp editor/fields.cpp editor/layers.cpp editor/sprites.cpp
   editor/project.cpp editor/actions.cpp editor/input.cpp editor/camera.cpp editor/taper.cpp)
 set(player_notices vendor/cgltf-LICENSE.txt vendor/json-LICENSE.txt)
 install(FILES vendor/imgui/LICENSE.txt DESTINATION licenses RENAME imgui.txt)
@@ -42,7 +42,7 @@ add_compile_options(/utf-8 /permissive- /Zc:__cplusplus /Gy /Gw /MP2)
 add_link_options(/OPT:REF /OPT:ICF /INCREMENTAL:NO)
 add_library(studio_ui STATIC ${ui_sources} ${IM}/backends/imgui_impl_win32.cpp)
 target_include_directories(studio_ui PUBLIC ${IM} ${IM}/backends)
-add_library(meridian STATIC ${engine_sources} engine/image_io.cpp engine/media.cpp engine/package.cpp)
+add_library(meridian STATIC ${engine_sources} engine/image_io.cpp engine/media.cpp engine/aac_preroll.cpp engine/package.cpp)
 include(cmake/shaders.cmake)
 target_include_directories(meridian PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(meridian PUBLIC d3d11 dxgi ole32 windowscodecs PRIVATE xinput9_1_0)
@@ -86,7 +86,10 @@ if(BUILD_TESTING)
                sphere-cast qa-sphere-cast qa-style-editor qa-contact
                cast-batch qa-cast-batch qa-sun qa-sun-editor
                bevel qa-bevel qa-bevel-editor gravity-scale qa-gravity-scale
-               qa-crossfade qa-crossfade-render qa-crossfade-editor qa-transition-shutter)
+               qa-crossfade qa-crossfade-render qa-crossfade-editor qa-transition-shutter
+               qa-aac-preroll
+               movie-clock qa-movie-clock
+               audio-envelope qa-audio-envelope qa-audio-editor)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -142,8 +145,9 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-sun-editor PRIVATE editor_core)
   target_link_libraries(test-qa-bevel-editor PRIVATE editor_core)
   target_link_libraries(test-qa-crossfade-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-audio-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor qa-crossfade-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor qa-crossfade-editor qa-audio-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

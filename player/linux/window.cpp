@@ -301,7 +301,7 @@ struct Window {
             }
             if (reset) {
                 if (focused && controls.running() && !controls.muted() && !recovery.suspended())
-                    audio.start(playback);
+                    audio.start(playback, controls.sequence());
                 title();
                 // Loading, reconfiguring the window and priming audio are outside the time step.
                 last = Clock::now();

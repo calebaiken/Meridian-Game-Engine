@@ -147,6 +147,7 @@ struct PhysicsSettings {
 struct AudioClip {
     std::string path;
     float start = 0, trim = 0, duration = 1, gain = 1;
+    float fadeIn = 0, fadeOut = 0, balance = 0; // Seconds, seconds, then left (-1) to right (+1).
 };
 struct Keyframe {
     float time = 0;

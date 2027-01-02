@@ -1,4 +1,8 @@
 #include "engine/media.hpp"
+#include "engine/aac_preroll.hpp"
+#include "engine/audio_envelope.hpp"
+#include "engine/movie_clock.hpp"
+#include "engine/wave_mix.hpp"
 #include "engine/files.hpp"
 #include <windows.h>
 #include <mmsystem.h>
@@ -29,7 +33,7 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using Frame = int64_t;
 using std::runtime_error;
-constexpr int rate = 48000;
+constexpr int rate = AudioEnvelope::rate;
 constexpr int frameBytes = 4; // two signed PCM16 channels
 constexpr DWORD audioStream = DWORD(MF_SOURCE_READER_FIRST_AUDIO_STREAM);
 constexpr Frame ticks = 10'000'000;
@@ -40,12 +44,6 @@ void check(HRESULT result, const char* what) {
         std::snprintf(code, sizeof code, " (0x%08lX)", static_cast<unsigned long>(result));
         throw runtime_error(std::string(what) + code);
     }
-}
-
-Frame sampleAt(float seconds) {
-    if (!std::isfinite(seconds) || seconds < 0 || seconds > 86400)
-        throw runtime_error("Invalid audio time");
-    return std::llround(double(seconds) * rate);
 }
 
 ComPtr<IMFMediaType> format(GUID major, GUID subtype) {
@@ -61,18 +59,20 @@ ComPtr<IMFMediaType> audioType(bool compressed) {
     check(type->SetUINT32(MF_MT_AUDIO_NUM_CHANNELS, 2), "Stereo");
     check(type->SetUINT32(MF_MT_AUDIO_SAMPLES_PER_SECOND, rate), "Sample rate");
     check(type->SetUINT32(MF_MT_AUDIO_BITS_PER_SAMPLE, 16), "Sample width");
-    check(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, compressed ? 20000 : rate * frameBytes),
+    check(type->SetUINT32(MF_MT_AUDIO_AVG_BYTES_PER_SECOND, compressed ? 24000 : rate * frameBytes),
           "Audio bitrate");
     if (!compressed)
         check(type->SetUINT32(MF_MT_AUDIO_BLOCK_ALIGNMENT, frameBytes), "PCM alignment");
     return type;
 }
 
-ComPtr<IMFSourceReader> openAudio(const fs::path& file) {
+ComPtr<IMFSourceReader> openAudio(const fs::path& file, detail::AacPresentation* edit = nullptr) {
     ComPtr<IMFByteStream> stream;
     check(MFCreateFile(MF_ACCESSMODE_READ, MF_OPENMODE_FAIL_IF_NOT_EXIST, MF_FILEFLAGS_NONE, file.c_str(),
                        &stream),
           "Open local audio file");
+    if (edit)
+        *edit = detail::aacPresentation(stream.Get());
     ComPtr<IMFSourceReader> reader;
     check(MFCreateSourceReaderFromByteStream(stream.Get(), nullptr, &reader), "Read audio file");
     check(reader->SetStreamSelection(DWORD(MF_SOURCE_READER_ALL_STREAMS), FALSE), "Select media streams");
@@ -96,18 +96,17 @@ struct Locked {
 // files and use the actual seek timestamp to discard the resampler's preroll.
 struct Track {
     fs::path file;
+    AudioEnvelope envelope;
     Frame start, end, trim;
-    float gain;
     ComPtr<IMFSourceReader> reader;
     std::vector<int16_t> block;
+    detail::AacPresentation edit;
     Frame first = 0;
     bool ended = false;
 
-    explicit Track(const AudioClip& clip)
-        : file(localFile(clip.path)), start(sampleAt(clip.start)), end(start + sampleAt(clip.duration)),
-          trim(sampleAt(clip.trim)), gain(clip.gain) {
-        if (!std::isfinite(gain) || gain < 0 || end <= start)
-            throw runtime_error("Invalid audio clip");
+    Track(const AudioClip& clip, detail::AudioTimeline timeline)
+        : file(localFile(clip.path)), envelope(clip), start(detail::AudioTimeline::frame(clip.start)),
+          end(timeline.stop(start, envelope.frames())), trim(detail::AudioTimeline::frame(clip.trim)) {
         if (!fs::is_regular_file(file))
             throw runtime_error("Missing audio file: " + clip.path);
     }
@@ -115,11 +114,14 @@ struct Track {
     void read(Frame target) {
         bool seek = false;
         if (!reader) {
-            reader = openAudio(file);
+            reader = openAudio(file, &edit);
+            // The MF source reader returns the coded AAC timeline, including
+            // encoder priming. Clip trims are on the edited presentation.
+            first = -edit.preroll;
             if (target > 2 * rate) {
                 PROPVARIANT pos{};
                 pos.vt = VT_I8;
-                pos.hVal.QuadPart = (target - rate) * ticks / rate;
+                pos.hVal.QuadPart = (target + edit.preroll - rate) * ticks / rate;
                 seek = SUCCEEDED(reader->SetCurrentPosition(GUID_NULL, pos));
             }
         }
@@ -137,7 +139,7 @@ struct Track {
             if (!sample)
                 continue;
             if (seek)
-                first = std::llround(double(timestamp) * rate / ticks);
+                first = std::llround(double(timestamp) * rate / ticks) - edit.preroll;
             ComPtr<IMFMediaBuffer> buffer;
             check(sample->ConvertToContiguousBuffer(&buffer), "Read PCM samples");
             Locked lock(buffer.Get());
@@ -153,6 +155,8 @@ struct Track {
         const Frame limit = std::min(end, until);
         while (at < limit) {
             const Frame target = trim + (at - start);
+            if (edit.frames && target >= edit.frames)
+                break;
             const Frame next = first + Frame(block.size() / 2);
             if (target >= next) {
                 if (ended)
@@ -161,9 +165,11 @@ struct Track {
             } else if (target < first) {
                 at += first - target;
             } else {
-                const Frame count = std::min(limit - at, next - target);
-                for (Frame i = 0; i < 2 * count; ++i)
-                    sum[2 * (at - from) + i] += gain * block[2 * (target - first) + i];
+                const Frame sourceEnd = edit.frames ? std::min(next, edit.frames) : next;
+                const Frame count = std::min(limit - at, sourceEnd - target);
+                const auto samples = std::size_t(2 * count);
+                envelope.mix(at - start, std::span(block).subspan(std::size_t(2 * (target - first)), samples),
+                             std::span(sum).subspan(std::size_t(2 * (at - from)), samples));
                 at += count;
             }
         }
@@ -178,9 +184,9 @@ struct Mixer {
     std::vector<Track> tracks;
     std::vector<float> sum;
     Frame end = 0;
-    explicit Mixer(const std::vector<AudioClip>& clips) {
+    Mixer(const std::vector<AudioClip>& clips, detail::AudioTimeline timeline) {
         for (const auto& clip : clips) {
-            auto& track = tracks.emplace_back(clip);
+            auto& track = tracks.emplace_back(clip, timeline);
             end = std::max(end, track.end);
         }
     }
@@ -218,8 +224,8 @@ struct Playback {
         CoUninitialize();
     }
     void run(std::stop_token stop, const std::vector<AudioClip>& clips, Frame cursor,
-             std::promise<void>& started) {
-        Mixer mix(clips);
+             detail::AudioTimeline timeline, std::promise<void>& started) {
+        Mixer mix(clips, timeline);
         if (cursor >= mix.end) {
             started.set_value();
             return;
@@ -321,7 +327,10 @@ Media::Media() : impl(std::make_unique<Impl>()) {
 Media::~Media() = default;
 
 float Media::duration(const std::string& path) {
-    auto reader = openAudio(localFile(path));
+    detail::AacPresentation edit;
+    auto reader = openAudio(localFile(path), &edit);
+    if (edit.frames)
+        return float(double(edit.frames) / rate);
     PROPVARIANT value{};
     check(reader->GetPresentationAttribute(DWORD(MF_SOURCE_READER_MEDIASOURCE), MF_PD_DURATION, &value),
           "Read audio duration");
@@ -394,26 +403,27 @@ void Media::verifyAudio(const std::string& path) {
     throw runtime_error("Audio exceeds the package decoder packet limit");
 }
 
-void Media::play(const std::vector<AudioClip>& clips, float time) {
+void Media::play(const std::vector<AudioClip>& clips, double time, std::optional<double> timelineEnd) {
     stop();
     if (clips.empty())
         return;
     std::promise<void> started;
     auto result = started.get_future();
-    impl->worker = std::jthread(
-        [this, clips, cursor = sampleAt(time), start = std::move(started)](std::stop_token token) mutable {
+    impl->worker = std::jthread([this, clips, cursor = detail::AudioTimeline::frame(time),
+                                 timeline = detail::AudioTimeline(timelineEnd),
+                                 start = std::move(started)](std::stop_token token) mutable {
+        try {
+            Playback playback;
+            playback.run(token, clips, cursor, timeline, start);
+        } catch (...) {
+            const auto error = std::current_exception();
             try {
-                Playback playback;
-                playback.run(token, clips, cursor, start);
-            } catch (...) {
-                const auto error = std::current_exception();
-                try {
-                    start.set_exception(error);
-                } catch (const std::future_error&) {
-                    impl->error = error;
-                }
+                start.set_exception(error);
+            } catch (const std::future_error&) {
+                impl->error = error;
             }
-        });
+        }
+    });
     result.get();
 }
 
@@ -423,15 +433,20 @@ void Media::stop() {
         std::rethrow_exception(error);
 }
 
+int64_t Media::mixWave(const std::string& path, const std::vector<AudioClip>& clips, double duration) {
+    return detail::writeMix<Mixer>(path, clips, duration);
+}
+
 struct MovieWriter::Impl {
     fs::path file, temp;
     ComPtr<IMFSinkWriter> writer;
     DWORD video{}, audio{};
     int width, height, fps;
-    Frame frame = 0;
+    Frame frame = 0, submitted = 0;
+    detail::MovieAudioClock movieClock;
     Mixer mix;
-    Impl(int w, int h, int speed, const std::vector<AudioClip>& clips)
-        : width(w), height(h), fps(speed), mix(clips) {
+    Impl(int w, int h, int speed, const std::vector<AudioClip>& clips, std::optional<double> end)
+        : width(w), height(h), fps(speed), movieClock(speed, end), mix(clips, detail::AudioTimeline(end)) {
         if (w < 2 || h < 2 || w > 8192 || h > 8192 || w % 2 || h % 2 || fps < 1 || fps > 240)
             throw runtime_error("Movie requires even dimensions and 1 to 240 fps");
     }
@@ -484,11 +499,15 @@ struct MovieWriter::Impl {
     }
 };
 
-MovieWriter::MovieWriter(const std::string& path, int w, int h, int fps, const std::vector<AudioClip>& clips)
-    : impl(std::make_unique<Impl>(w, h, fps, clips)) {
+MovieWriter::MovieWriter(const std::string& path, int w, int h, int fps, const std::vector<AudioClip>& clips,
+                         std::optional<double> timelineEnd)
+    : impl(std::make_unique<Impl>(w, h, fps, clips, timelineEnd)) {
     impl->open(path);
 }
 MovieWriter::~MovieWriter() = default;
+int64_t MovieWriter::audioFrames() const noexcept {
+    return impl->submitted;
+}
 
 void MovieWriter::add(const std::vector<uint8_t>& rgba) {
     auto& m = *impl;
@@ -500,9 +519,16 @@ void MovieWriter::add(const std::vector<uint8_t>& rgba) {
     m.write(m.video, pixels * 3 / 2, m.frame, m.frame + 1, m.fps,
             [&](BYTE* p) { nv12(rgba.data(), p, m.width, m.height); });
     if (!m.mix.tracks.empty()) {
-        const Frame first = m.frame * rate / m.fps, last = (m.frame + 1) * rate / m.fps;
-        m.write(m.audio, DWORD((last - first) * frameBytes), first, last, rate,
+        // Warm the encoder's overlap window before the authored onset.
+        // Only the AAC input clock includes this packet.
+        constexpr Frame priming = detail::aacPrerollPairs;
+        if (!m.frame)
+            m.write(m.audio, DWORD(priming * frameBytes), 0, priming, rate,
+                    [](BYTE* p) { std::memset(p, 0, priming * frameBytes); });
+        const Frame first = m.movieClock.boundary(m.frame), last = m.movieClock.boundary(m.frame + 1);
+        m.write(m.audio, DWORD((last - first) * frameBytes), first + priming, last + priming, rate,
                 [&](BYTE* p) { m.mix.render(first, last, reinterpret_cast<int16_t*>(p)); });
+        m.submitted += last - first;
     }
     ++m.frame;
 }
@@ -514,6 +540,8 @@ void MovieWriter::finish(bool replace) {
     const HRESULT result = m.writer->Finalize();
     m.writer.Reset();
     check(result, "Finalize MP4");
+    if (m.submitted)
+        detail::trimAacPreroll(m.temp, m.submitted);
     if (!MoveFileExW(m.temp.c_str(), m.file.c_str(),
                      (replace ? MOVEFILE_REPLACE_EXISTING : 0) | MOVEFILE_WRITE_THROUGH))
         check(HRESULT_FROM_WIN32(GetLastError()), "Publish MP4");

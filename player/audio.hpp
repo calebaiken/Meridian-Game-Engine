@@ -1,7 +1,7 @@
 #pragma once
+#include "engine/audio_envelope.hpp"
 #include "engine/media.hpp"
 #include "engine/playback.hpp"
-#include <algorithm>
 #include <exception>
 #include <memory>
 #include <utility>
@@ -25,17 +25,20 @@ class Audio {
             failed_ = true;
         }
     }
-    void start(const Playback& p) {
+    void start(const Playback& p, bool sequence) {
         const auto& tracks = p.scene().audio;
         const double start = p.mediaTime();
-        if (failed_ || start > 86400 || std::none_of(tracks.begin(), tracks.end(), [&](const AudioClip& c) {
-                return c.gain > 0 && double(c.start) + c.duration > start;
-            }))
+        if (failed_ || start > 86400)
             return;
         try {
+            std::optional<double> end;
+            if (sequence)
+                end = p.scene().duration;
+            if (!detail::AudioTimeline(end).remaining(tracks, start))
+                return;
             if (!device_)
                 device_ = std::make_unique<Media>();
-            device_->play(tracks, float(start));
+            device_->play(tracks, start, end);
             started_ = true;
         } catch (const std::exception&) {
             device_.reset();

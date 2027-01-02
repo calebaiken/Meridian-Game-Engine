@@ -8,6 +8,8 @@
 #include "engine/assets.hpp"
 #include "engine/rig.hpp"
 #include "engine/media.hpp"
+#include "engine/audio_envelope.hpp"
+#include "engine/movie_clock.hpp"
 #include "engine/installation.hpp"
 #include "engine/input_map.hpp"
 #include "engine/input_trace.hpp"
@@ -54,6 +56,7 @@ json usage() {
             "[--radius METRES] [--category BITS] [--mask BITS] [--ignore ID] [--only all|solids|sensors]",
             "meridian-cli cast scene-file --queries queries.json",
             "meridian-cli inspect-model model.glb [--clip INDEX [--time SECONDS]]",
+            "meridian-cli mix scene-file --out new.wav",
             "meridian-cli patch scene-file patch-file [--out new-file]",
             "meridian-cli step scene-file ticks [--input trace.json] [--out new-file]",
             "meridian-cli package scene-file --out new-folder [--mode simulation|sequence]",
@@ -109,6 +112,8 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"audioEnvelope",
+         {{"sampleRate", 48000}, {"curve", "linear"}, {"overlap", "minimum"}, {"balance", {-1, 1}}}},
         {"sunDiameter",
          {{"units", "degrees"},
           {"minimum", 0},
@@ -915,12 +920,12 @@ json renderCommand(const std::vector<string>& args) {
 #endif
     d3d::RenderDevice gpu(warp);
     auto& r = gpu.renderer;
-    int frames = movie ? int(std::ceil(s.duration * fps)) : 1;
+    int frames = movie ? movieFrameCount(s.duration, fps) : 1;
     std::unique_ptr<Media> media;
     std::unique_ptr<MovieWriter> writer;
     if (movie) {
         media = std::make_unique<Media>();
-        writer = std::make_unique<MovieWriter>(output, w, h, fps, s.audio);
+        writer = std::make_unique<MovieWriter>(output, w, h, fps, s.audio, s.duration);
     }
     uint64_t sampleFrames = 0, renderedViews = 0;
     RenderStats stats{};
@@ -950,6 +955,8 @@ json renderCommand(const std::vector<string>& args) {
     result["shutter"] = shutter.degrees;
     result["sampleFrames"] = sampleFrames;
     result["renderedViews"] = renderedViews;
+    if (writer)
+        result["audioFrames"] = writer->audioFrames();
     result["elapsedSeconds"] = elapsed;
     if (movie || samples || degrees)
         result["fps"] = fps;
@@ -993,10 +1000,29 @@ json exportProject(const std::vector<string>& args) {
             {"references", result.references}};
 }
 
+json mixAudio(const std::vector<string>& args) {
+    if (args.size() != 4 || args[1].empty() || args[1].starts_with("--") || args[2] != "--out" ||
+        args[3].empty() || args[3].starts_with("--"))
+        throw std::runtime_error("Expected mix scene-file --out new.wav");
+    const auto scene = loadScene(args[1]);
+    const auto dest = localFile(args[3]);
+    Media media;
+    const auto count = media.mixWave(args[3], scene.audio, scene.duration);
+    return {{"ok", true},
+            {"output", utf8(dest.native())},
+            {"bytes", fs::file_size(dest)},
+            {"sampleRate", AudioEnvelope::rate},
+            {"channels", 2},
+            {"audioFrames", count},
+            {"audioClips", scene.audio.size()}};
+}
+
 json run(std::vector<string> args) {
     if (args.empty() || args[0] == "--help" || args[0] == "-h")
         return {{"ok", true}, {"usage", usage()}};
     const auto command = args.front();
+    if (command == "mix")
+        return mixAudio(args);
     if (command == "cast")
         return castScene(args);
     if (command == "inspect-model")

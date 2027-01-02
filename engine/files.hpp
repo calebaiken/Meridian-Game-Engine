@@ -63,24 +63,50 @@ inline std::vector<uint8_t> readBytes(const std::string& name, size_t maxBytes) 
         throw std::runtime_error("Short read: " + name);
     return bytes;
 }
-// Create an exclusive temporary file in the destination directory. A failed
-// encoder or interrupted write never leaves a partial published asset.
-inline void publish(const fs::path& dest, const void* data, size_t size, bool replace = false) {
-    if (size > UINT32_MAX)
-        throw std::runtime_error("Output exceeds the single-file write limit");
-    const auto tmp = dest.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
-                     std::to_wstring(GetCurrentThreadId()) + L".part";
-    auto h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (h == INVALID_HANDLE_VALUE)
-        throw std::runtime_error("Cannot create temporary output");
-    DWORD n = 0;
-    bool ok = WriteFile(h, data, DWORD(size), &n, nullptr) && n == size && FlushFileBuffers(h);
-    CloseHandle(h);
-    if (!ok || !MoveFileExW(tmp.c_str(), dest.c_str(),
-                            MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0))) {
-        DeleteFileW(tmp.c_str());
-        throw std::runtime_error("Unable to publish output. Check the destination and available space.");
+// Write in blocks. A failed encoder or interrupted write never leaves a
+// partial asset at the destination, including when replacement was allowed.
+class AtomicOutput {
+    fs::path destination, temporary;
+    HANDLE file = INVALID_HANDLE_VALUE;
+
+  public:
+    explicit AtomicOutput(const fs::path& dest)
+        : destination(dest), temporary(dest.wstring() + L"." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                                       std::to_wstring(GetCurrentThreadId()) + L".part") {
+        file = CreateFileW(temporary.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+        if (file == INVALID_HANDLE_VALUE)
+            throw std::runtime_error("Cannot create temporary output");
     }
+    AtomicOutput(const AtomicOutput&) = delete;
+    AtomicOutput& operator=(const AtomicOutput&) = delete;
+    ~AtomicOutput() {
+        if (file != INVALID_HANDLE_VALUE)
+            CloseHandle(file);
+        if (!temporary.empty())
+            DeleteFileW(temporary.c_str());
+    }
+    void write(const void* data, size_t size) {
+        DWORD count = 0;
+        if (size > UINT32_MAX || (!data && size) || !WriteFile(file, data, DWORD(size), &count, nullptr) ||
+            count != size)
+            throw std::runtime_error("Cannot write output. Check available space.");
+    }
+    void finish(bool replace = false) {
+        if (!FlushFileBuffers(file))
+            throw std::runtime_error("Cannot flush temporary output");
+        const auto closed = CloseHandle(file);
+        file = INVALID_HANDLE_VALUE;
+        if (!closed || !MoveFileExW(temporary.c_str(), destination.c_str(),
+                                    MOVEFILE_WRITE_THROUGH | (replace ? MOVEFILE_REPLACE_EXISTING : 0)))
+            throw std::runtime_error("Unable to publish output. Check the destination and available space.");
+        temporary.clear();
+    }
+};
+inline void publish(const fs::path& dest, const void* data, size_t size, bool replace = false) {
+    AtomicOutput file(dest);
+    file.write(data, size);
+    file.finish(replace);
 }
 } // namespace meridian
 #endif

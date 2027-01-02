@@ -1213,16 +1213,7 @@ void Studio::timeline() {
                               ink(cut ? rose : gold));
         }
     });
-    for (auto& clip : scene.audio) {
-        if (clip.start >= scene.duration)
-            continue;
-        dl->AddRectFilled({x(clip.start), p.y + 55}, {x(clip.start + clip.duration), p.y + 80},
-                          ink(0x34635e, .82f), 3);
-        dl->PushClipRect({x(clip.start), p.y + 55}, {x(clip.start + clip.duration), p.y + 80}, true);
-        dl->AddText({x(clip.start) + 5, p.y + 60}, ink(cream),
-                    utf8(nativePath(clip.path).filename().native()).c_str());
-        dl->PopClipRect();
-    }
+    soundLane({start, p.y + 55}, len);
     dl->AddLine({x(time), p.y + 15}, {x(time), p.y + 86}, ink(rose), 2);
     I::PopFont();
     I::SetCursorScreenPos({start - 6, p.y});

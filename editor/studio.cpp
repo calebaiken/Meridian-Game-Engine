@@ -862,7 +862,7 @@ void Studio::toggleMovie() {
     try {
         seek(time >= scene.duration - .0001f ? 0 : time);
         if (!scene.audio.empty())
-            audio().play(scene.audio, float(time));
+            audio().play(scene.audio, time, scene.duration);
         playStart = I::GetTime() - time;
         playing = true;
         status = "Playing sequence";

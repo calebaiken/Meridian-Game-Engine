@@ -83,7 +83,9 @@ if(BUILD_TESTING)
                qa-rig-intervals box qa-box rig-color qa-color-tracks qa-color-import curve-detail qa-curve-detail
                linux-files linux-images linux-input linux-launch linux-media qa-physics-storage qa-pose-workspace
                sphere-cast qa-sphere-cast cast-batch qa-cast-batch
-               bevel gravity-scale qa-gravity-scale qa-crossfade qa-transition-shutter)
+               bevel gravity-scale qa-gravity-scale qa-crossfade qa-transition-shutter
+               movie-clock qa-movie-clock
+               audio-envelope qa-audio-envelope)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})

@@ -339,6 +339,8 @@ class Studio {
     void previewLighting();
     void surfaceControls(Entity&);
     void timeline();
+    void soundControls();
+    void soundLane(ImVec2 origin, float length);
     void styleSelector(float width);
     void drawViewport(int w, int h);
     void viewportFailed(const char* reason);
