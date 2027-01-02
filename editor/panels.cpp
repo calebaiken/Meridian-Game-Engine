@@ -503,6 +503,8 @@ void Studio::settings() {
                                 "the camera track.");
             if (pose->shape == Shape::Sprite && pose->spriteClip)
                 spriteTiming(*pose, true);
+            if (pose->shape == Shape::Model && pose->animation.nextClip >= 0)
+                rigControls(*pose);
         }
         auto& a = scene.audio;
         if (!a.empty()) {

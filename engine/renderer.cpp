@@ -102,8 +102,7 @@ struct Animated {
     std::vector<std::array<float, 4>> baseColors;
     uint64_t bytes = 0, lastDraw = 0;
     Vec3 min{}, max{};
-    int clip = -1;
-    float time = 0;
+    detail::PosePhase phase{-1, 0};
     bool uploaded = false, usesBindGeometry = false;
     void releaseStream() {
         std::vector<Part>().swap(parts);
@@ -114,7 +113,7 @@ struct Animated {
 struct Asset {
     Model model;
     ImageView spriteDisplay;
-    using Phase = std::pair<int, float>;
+    using Phase = detail::PosePhase;
     std::map<Phase, size_t> phases;
     std::vector<std::unique_ptr<Animated>> animation;
     std::vector<Part> parts;
@@ -485,8 +484,8 @@ struct Renderer::State : d3d::DeviceContext {
         }
         return it->second;
     }
-    Animated& evaluate(Asset& asset, const Animation& a, double seconds, bool colorOnly, bool& fresh) {
-        auto phase = Asset::Phase{a.clip, detail::poseTime(asset.model, a, seconds)};
+    Animated& evaluate(Asset& asset, const Asset::Phase& phase, const Animation& a, double seconds,
+                       bool colorOnly, bool& fresh) {
         auto [it, added] = asset.phases.try_emplace(phase, asset.phases.size());
         size_t i = it->second;
         if (i == asset.animation.size())
@@ -495,7 +494,7 @@ struct Renderer::State : d3d::DeviceContext {
         if (added) {
             for (auto& part : slot.parts)
                 part.opaque = part.shadow = UINT32_MAX;
-            if (slot.clip != phase.first || slot.time != phase.second) {
+            if (slot.phase != phase) {
                 auto& sampled = colorOnly ? scratchColors : scratchPose;
                 try {
                     if (!detail::sampleRenderPose(asset.model, a, seconds, sampled, poseWorkspace))
@@ -508,8 +507,7 @@ struct Renderer::State : d3d::DeviceContext {
                 }
                 ++stats.posesEvaluated;
                 fresh = true;
-                slot.clip = phase.first;
-                slot.time = phase.second;
+                slot.phase = phase;
                 slot.min = sampled.min;
                 slot.max = sampled.max;
                 slot.usesBindGeometry = colorOnly;
@@ -759,9 +757,23 @@ struct Renderer::State : d3d::DeviceContext {
             Asset* source = nullptr;
             Animated* pose = nullptr;
             bool fresh = false, colorOnly = false;
+            Asset::Phase phase{-1, 0};
             auto sample = [&]() -> Animated* {
                 try {
-                    return &evaluate(*source, e.animation, scene.sampleTime, colorOnly, fresh);
+                    if (phase.clip < 0) {
+                        phase = detail::posePhase(source->model, e.animation, scene.sampleTime);
+                        // A pure color blend keeps bind geometry only if both endpoints do.
+                        Vec3 minimum, maximum;
+                        colorOnly =
+                            detail::colorClipBounds(source->model, phase.clip, minimum, maximum) &&
+                            (phase.nextClip < 0 ||
+                             detail::colorClipBounds(source->model, phase.nextClip, minimum, maximum));
+                        if (colorOnly) {
+                            bounds = meshBounds(minimum, maximum, world);
+                            return nullptr; // Evaluate only after visibility and material checks.
+                        }
+                    }
+                    return &evaluate(*source, phase, e.animation, scene.sampleTime, colorOnly, fresh);
                 } catch (const std::exception& err) {
                     if (warning.empty())
                         warning = e.name + " - " + err.what();
@@ -774,12 +786,9 @@ struct Renderer::State : d3d::DeviceContext {
                     if (warning.empty())
                         warning = source->error;
                 } else {
-                    Vec3 minimum, maximum;
-                    colorOnly = detail::colorClipBounds(source->model, e.animation.clip, minimum, maximum);
-                    if (!colorOnly)
-                        pose = sample();
-                    if (pose || colorOnly)
-                        bounds = meshBounds(pose ? pose->min : minimum, pose ? pose->max : maximum, world);
+                    pose = sample();
+                    if (pose)
+                        bounds = meshBounds(pose->min, pose->max, world);
                 }
             }
             const auto passes = visibility(e, bounds);
@@ -793,7 +802,7 @@ struct Renderer::State : d3d::DeviceContext {
                 // Before reusing scratchPose, stream it once if a later
                 // instance needs this exact phase in any camera or light.
                 if (pose && fresh &&
-                    poseLookup.neededLater(scene, e, source->model, pose->time, [&](const Entity& later) {
+                    poseLookup.neededLater(scene, e, source->model, pose->phase, [&](const Entity& later) {
                         auto box = meshBounds(pose->min, pose->max, meshTransform(later));
                         return visibility(later, box).needed();
                     }))

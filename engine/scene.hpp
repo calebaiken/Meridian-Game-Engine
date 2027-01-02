@@ -43,11 +43,16 @@ struct TransformKey {
     Vec3 position{}, rotation{}, size{1, 1, 1};
     bool cut = false;
 };
+inline constexpr double maxTransitionSeconds = 86400;
 struct Animation {
     int clip = -1; // -1 keeps the imported rest pose.
     float speed = 1, offset = 0;
     bool loop = true;
+    int nextClip = -1; // Only -1 disables the transition.
+    float transitionStart = 0, transitionDuration = .25f, nextOffset = 0;
 };
+// Timing belongs to the scene. Clip speed and loop mode only affect local time.
+[[nodiscard]] float transitionWeight(const Animation&, double seconds);
 struct SpriteFrame {
     int cell = 0, ticks = 1;
     bool operator==(const SpriteFrame&) const = default;

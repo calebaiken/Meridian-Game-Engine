@@ -167,6 +167,13 @@ json schema() {
           {"maximumPixels", maxDetailPixels},
           {"defaultPixels", Entity{}.detailPixels},
           {"levels", curveLevels}}},
+        {"clipTransition",
+         {{"easing", "smoothstep"},
+          {"disabledClip", -1},
+          {"defaultDuration", Animation{}.transitionDuration},
+          {"maximumTime", 86400},
+          {"sourceClock", "scene"},
+          {"targetClock", "relative"}}},
         {"boxTaper",
          {{"faces", {"negativeX", "positiveX", "negativeY", "positiveY", "negativeZ", "positiveZ"}},
           {"minimumScale", minimumBoxScale},
@@ -271,7 +278,14 @@ Scene patchScene(const Scene& scene, const string& source, const string& patch) 
     // Work on the canonical, fully populated document shared with the editor.
     auto document = json::parse(serializeScene(scene));
     const auto bytes = readBytes(patch, 128u << 20);
-    const auto edits = json::parse(bytes);
+    // JSON Patch compares "test" values before scene validation. Check nested
+    // values too, so a large unsigned integer cannot compare equal to -1.
+    const auto edits = json::parse(bytes, [](int, json::parse_event_t event, json& value) {
+        if (event == json::parse_event_t::value && value.is_number_unsigned() &&
+            value.get<uint64_t>() > uint64_t(std::numeric_limits<int64_t>::max()))
+            throw std::runtime_error("Integer outside the supported range in scene patch");
+        return true;
+    });
     if (edits.is_object()) {
         document.merge_patch(edits);
     } else if (edits.is_array()) {

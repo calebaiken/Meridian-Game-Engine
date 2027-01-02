@@ -218,8 +218,11 @@ template <class Input, class Stage> class Assets {
             try {
                 auto& asset = get(path, kind(owner.role));
                 if (owner.role == AssetRole::Model) {
-                    const int clip = source.entities[owner.index].animation.clip;
-                    require(clip < 0 || size_t(clip) < asset.clips, "Animation clip missing in linked GLB");
+                    const auto& animation = source.entities[owner.index].animation;
+                    require(animation.clip < 0 || size_t(animation.clip) < asset.clips,
+                            "Animation clip missing in linked GLB");
+                    require(animation.nextClip < 0 || size_t(animation.nextClip) < asset.clips,
+                            "Next animation clip missing in linked GLB");
                 }
                 path = asset.bundled;
                 ++report_.references;

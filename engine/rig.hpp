@@ -1,6 +1,7 @@
 #pragma once
 #include "engine/assets.hpp"
 #include <array>
+#include <compare>
 #include <cstdint>
 #include <memory>
 #include <span>
@@ -51,7 +52,8 @@ class PoseWorkspace {
 // metadata directly without decoding images or skinning the model.
 std::span<const ClipInfo> animationClips(const Model&) noexcept;
 std::vector<ClipInfo> animationClips(const std::string& path);
-// Returns wrapped/clamped local time. Cache by (rig, clip, clipTime).
+// Returns the source clip's wrapped/clamped local time, including during a fade.
+// Use detail::posePhase for a complete renderer cache key.
 double clipTime(const Model&, const Animation&, double seconds);
 // Returns false for the rest pose. Throws for missing clips or bad inputs.
 // Reuse a Pose to retain vertex capacity. No material or index copies.
@@ -65,6 +67,16 @@ namespace detail {
 inline float poseTime(const Model& model, const Animation& a, double seconds) {
     return float(clipTime(model, a, seconds));
 }
+struct PosePhase {
+    int clip;
+    float time;
+    int nextClip = -1;
+    float nextTime = 0, weight = 0;
+    auto operator<=>(const PosePhase&) const = default;
+};
+// Both endpoints and an overlap of identical clip phases share the ordinary
+// single-clip key. Transition weight is in scene time, before speed scaling.
+[[nodiscard]] PosePhase posePhase(const Model&, const Animation&, double seconds);
 // Pure color clips cannot move geometry. Bounds are available before sampling
 // so hidden instances do not allocate a phase or evaluate a track.
 bool colorClipBounds(const Model&, int clip, Vec3& minimum, Vec3& maximum) noexcept;

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.17.0 LANGUAGES CXX)
+project(Meridian VERSION 0.18.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -85,7 +85,8 @@ if(BUILD_TESTING)
                qa-physics-storage qa-pose-workspace qa-profiler qa-profile-editor
                sphere-cast qa-sphere-cast qa-style-editor qa-contact
                cast-batch qa-cast-batch qa-sun qa-sun-editor
-               bevel qa-bevel qa-bevel-editor gravity-scale qa-gravity-scale)
+               bevel qa-bevel qa-bevel-editor gravity-scale qa-gravity-scale
+               qa-crossfade qa-crossfade-render qa-crossfade-editor qa-transition-shutter)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -140,8 +141,9 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-style-editor PRIVATE editor_core)
   target_link_libraries(test-qa-sun-editor PRIVATE editor_core)
   target_link_libraries(test-qa-bevel-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-crossfade-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor qa-crossfade-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

@@ -162,13 +162,18 @@ struct Track {
 struct Clip {
     std::vector<Track> tracks;
 };
-struct BindBounds {
+using BaseColor = std::array<float, 4>;
+struct ColorBind {
     Vec3 min, max;
+    // The renderer retains the rig after releasing imported CPU materials.
+    std::vector<BaseColor> colors;
 };
 struct PoseState {
     std::vector<TRS> trs;
-    std::vector<float> weights;
+    std::vector<float> weights, incomingWeights;
     enum : uint8_t { transform = 1, morph = 2 };
+    // Bits above the two initialized flags mark the incoming clip's tracks.
+    static uint8_t incoming(cgltf_animation_path_type path) { return uint8_t(2u << unsigned(path)); }
     std::vector<uint8_t> changed;
     std::vector<XMMATRIX> world, palette;
 
@@ -191,7 +196,8 @@ void PoseWorkspace::clear() noexcept {
 uint64_t PoseWorkspace::bytes() const noexcept {
     if (!state)
         return 0;
-    return state->trs.capacity() * sizeof(TRS) + state->weights.capacity() * sizeof(float) +
+    return state->trs.capacity() * sizeof(TRS) +
+           (state->weights.capacity() + state->incomingWeights.capacity()) * sizeof(float) +
            state->changed.capacity() * sizeof(uint8_t) +
            (state->world.capacity() + state->palette.capacity()) * sizeof(XMMATRIX);
 }
@@ -207,7 +213,7 @@ struct Rig {
     std::vector<Part> parts;
     std::vector<Clip> clips;
     std::vector<ClipInfo> info;
-    std::unique_ptr<BindBounds> colorBind;
+    std::unique_ptr<ColorBind> colorBind;
     XMFLOAT4X4 toModel{};
     Budget budget;
 };
@@ -406,6 +412,10 @@ void readParts(Rig& rig, Model& model, const cgltf_data& data, std::span<const d
     require(sources.size() == model.meshes.size(), "GLB rig part mismatch");
     rig.parts.reserve(sources.size());
     rig.budget.reserve(sources.size(), sizeof(Part));
+    if (rig.colorBind) {
+        rig.budget.reserve(sources.size(), sizeof(BaseColor));
+        rig.colorBind->colors.reserve(sources.size());
+    }
     std::map<uint32_t, uint32_t> materialHeads;
     for (size_t i = 0; i < sources.size(); ++i) {
         auto& src = sources[i];
@@ -414,6 +424,10 @@ void readParts(Rig& rig, Model& model, const cgltf_data& data, std::span<const d
         auto& mesh = model.meshes[i];
         auto& part = rig.parts.emplace_back();
         part.node = src.node;
+        if (rig.colorBind) {
+            const auto c = mesh.material.color;
+            rig.colorBind->colors.push_back({c.x, c.y, c.z, mesh.material.opacity});
+        }
         // Link every visible use of a material once, even when several nodes
         // instance the same mesh. Implicit materials have no glTF index.
         if (rig.colorBind && prim.material) {
@@ -502,8 +516,8 @@ void readAnimations(Rig& rig, const cgltf_data& data) {
         auto& clip = rig.clips.emplace_back();
         rig.budget.reserve(info.name.size(), 1);
         if (info.colorChannels && !rig.colorBind) {
-            rig.budget.reserve(1, sizeof(BindBounds));
-            rig.colorBind = std::make_unique<BindBounds>();
+            rig.budget.reserve(1, sizeof(ColorBind));
+            rig.colorBind = std::make_unique<ColorBind>();
         }
         // At most four properties per node plus 4096 color channels bound
         // the temporary reorder list to 2 MiB plus 16 KiB.
@@ -662,7 +676,6 @@ void evaluate(const Track& track, const KeyInterval& keys, float* dst) {
             dst[j] = std::lerp(a[j], b[j], u);
     }
 }
-using BaseColor = std::array<float, 4>;
 // Float times and derivatives multiply exactly in double. Since the times
 // are ordered and nonnegative, FastTwoDiff recovers each product difference's
 // low part. It can matter when very large opposing slopes nearly cancel.
@@ -674,7 +687,7 @@ double colorSlopes(double start, double time, double end, double outgoing, doubl
     return (out - in) + (outLow - inLow);
 }
 void applyColor(const Rig& rig, const Track& track, const KeyInterval& keys, float time,
-                std::span<BaseColor> colors) {
+                std::span<BaseColor> colors, float weight, bool incoming) {
     if (track.target == UINT32_MAX)
         return;
     BaseColor rgba;
@@ -689,11 +702,11 @@ void applyColor(const Rig& rig, const Track& track, const KeyInterval& keys, flo
         const double h0 = (1 + 2 * u) * v * v, h1 = (1 + 2 * v) * u * u;
         const float* a = track.values.data() + 12 * keys.index + 4;
         const float* b = a + 12;
-        const float* outgoing = a + 4;
-        const float* incoming = b - 4;
+        const float* outTangent = a + 4;
+        const float* inTangent = b - 4;
         for (size_t i = 0; i < rgba.size(); ++i) {
             const double endpoints = h0 * a[i] + h1 * b[i];
-            const double slopes = u * v * colorSlopes(start, time, end, outgoing[i], incoming[i]);
+            const double slopes = u * v * colorSlopes(start, time, end, outTangent[i], inTangent[i]);
             const double value = endpoints + slopes;
             require(std::isfinite(value), "Nonfinite GLB color interpolation");
             rgba[i] = float(std::clamp(value, 0., 1.));
@@ -701,31 +714,97 @@ void applyColor(const Rig& rig, const Track& track, const KeyInterval& keys, flo
     } else {
         evaluate(track, keys, rgba.data());
     }
+    if (weight > 0) {
+        const auto& first = colors[track.target];
+        if (incoming) {
+            // The source track, or the original factor seeded for this material.
+            for (size_t i = 0; i < rgba.size(); ++i)
+                rgba[i] = std::lerp(first[i], rgba[i], weight);
+        } else if (first[3] < 0) {
+            const auto& bind = rig.colorBind->colors[track.target];
+            for (size_t i = 0; i < rgba.size(); ++i)
+                rgba[i] = std::lerp(rgba[i], bind[i], weight);
+        }
+    }
     for (uint32_t part = track.target; part != UINT32_MAX; part = rig.parts[part].nextMaterialPart)
         colors[part] = rgba;
 }
-void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state, std::span<BaseColor> colors) {
-    // The previous call may have used a different rig or stopped partway
-    // through a track. Only ranges written in this call are readable.
-    state.changed.assign(rig.nodes.size(), 0);
-    if (clip) {
-        state.trs.resize(rig.nodes.size());
-        state.weights.resize(rig.defaultWeights.size());
+XMFLOAT3 interpolate(const XMFLOAT3& a, const XMFLOAT3& b, float weight) {
+    // A cubic channel can overflow despite finite keys. Check both inputs
+    // before lerp, whose out-of-range protection can mask a NaN operand.
+    require(std::isfinite(a.x) && std::isfinite(a.y) && std::isfinite(a.z) && std::isfinite(b.x) &&
+                std::isfinite(b.y) && std::isfinite(b.z),
+            "Nonfinite GLB transform during clip transition");
+    return {std::lerp(a.x, b.x, weight), std::lerp(a.y, b.y, weight), std::lerp(a.z, b.z, weight)};
+}
+XMFLOAT4 interpolate(const XMFLOAT4& a, const XMFLOAT4& b, float weight) {
+    // XMQuaternionSlerp chooses the nearest antipodal representative.
+    XMFLOAT4 result;
+    XMStoreFloat4(&result, quaternion(XMQuaternionSlerp(XMLoadFloat4(&a), XMLoadFloat4(&b), weight)));
+    return result;
+}
+template <class T> void writeProperty(T& current, T sampled, float weight, bool incoming) {
+    if (weight == 0)
+        current = sampled;
+    else
+        current = incoming ? interpolate(current, sampled, weight) : interpolate(sampled, current, weight);
+}
+void applyWeights(const Rig& rig, const Track& track, const KeyInterval& keys, PoseState& state, float weight,
+                  bool incoming) {
+    const auto offset = rig.nodes[track.target].weightOffset;
+    auto* dst = state.weights.data() + offset;
+    if (weight == 0) {
+        evaluate(track, keys, dst);
+        return;
+    }
+    const float* other = rig.defaultWeights.data() + offset;
+    auto* sampled = dst;
+    if (incoming && (state.changed[track.target] & PoseState::morph)) {
+        // Only a pair of tracks on the same node needs a second range.
+        // Reuse the largest overlapping channel (at most 1024 floats).
+        if (state.incomingWeights.size() < track.width)
+            state.incomingWeights.resize(track.width);
+        other = dst;
+        sampled = state.incomingWeights.data();
+    }
+    evaluate(track, keys, sampled);
+    for (uint32_t i = 0; i < track.width; ++i) {
+        require(std::isfinite(sampled[i]) && std::isfinite(other[i]), "Nonfinite animated morph weight");
+        dst[i] = incoming ? std::lerp(other[i], sampled[i], weight) : std::lerp(sampled[i], other[i], weight);
+    }
+}
+// A pure material sample needs only the output colors. For all other samples
+// state holds one set of local channels, even when both clips are active.
+void sampleChannels(const Rig& rig, const detail::PosePhase& phase, PoseState* state,
+                    std::span<BaseColor> colors) {
+    if (phase.nextClip >= 0) {
+        // Mark the destination properties before the source pass. An outgoing
+        // property absent there blends directly back to its authored value.
+        // Linked material heads use nonnegative alpha as their presence flag.
+        for (const auto& track : rig.clips[phase.nextClip].tracks) {
+            if (track.path == cgltf_animation_path_type_pointer) {
+                if (track.target != UINT32_MAX)
+                    colors[track.target] = rig.colorBind->colors[track.target];
+            } else
+                state->changed[track.target] |= PoseState::incoming(track.path);
+        }
+    }
+    auto sample = [&](int clip, float time, bool incoming) {
         IntervalCursor cursor;
-        for (const auto& track : clip->tracks) {
+        for (const auto& track : rig.clips[clip].tracks) {
             const auto& keys = cursor.get(track, time);
             if (track.path == cgltf_animation_path_type_pointer) {
-                applyColor(rig, track, keys, time, colors);
+                applyColor(rig, track, keys, time, colors, phase.weight, incoming);
                 continue;
             }
-            auto& changed = state.changed[track.target];
+            auto& changed = state->changed[track.target];
+            const float weight = !incoming && (changed & PoseState::incoming(track.path)) ? 0 : phase.weight;
             if (track.path == cgltf_animation_path_type_weights) {
-                // A weights channel always writes every target of the node.
-                evaluate(track, keys, state.weights.data() + rig.nodes[track.target].weightOffset);
+                applyWeights(rig, track, keys, *state, weight, incoming);
                 changed |= PoseState::morph;
                 continue;
             }
-            auto& t = state.trs[track.target];
+            auto& t = state->trs[track.target];
             if (!(changed & PoseState::transform)) {
                 t = rig.rest[track.target];
                 changed |= PoseState::transform;
@@ -733,12 +812,26 @@ void worldPose(const Rig& rig, const Clip* clip, float time, PoseState& state, s
             float v[4]{};
             evaluate(track, keys, v);
             if (track.path == cgltf_animation_path_type_translation)
-                t.translation = {v[0], v[1], v[2]};
-            if (track.path == cgltf_animation_path_type_rotation)
-                t.rotation = {v[0], v[1], v[2], v[3]};
-            if (track.path == cgltf_animation_path_type_scale)
-                t.scale = {v[0], v[1], v[2]};
+                writeProperty(t.translation, {v[0], v[1], v[2]}, weight, incoming);
+            else if (track.path == cgltf_animation_path_type_rotation)
+                writeProperty(t.rotation, {v[0], v[1], v[2], v[3]}, weight, incoming);
+            else
+                writeProperty(t.scale, {v[0], v[1], v[2]}, weight, incoming);
         }
+    };
+    sample(phase.clip, phase.time, false);
+    if (phase.nextClip >= 0)
+        sample(phase.nextClip, phase.nextTime, true);
+}
+void worldPose(const Rig& rig, const detail::PosePhase& phase, PoseState& state,
+               std::span<BaseColor> colors) {
+    // The previous call may have used a different rig or stopped partway
+    // through a track. Only ranges written in this call are readable.
+    state.changed.assign(rig.nodes.size(), 0);
+    if (phase.clip >= 0) {
+        state.trs.resize(rig.nodes.size());
+        state.weights.resize(rig.defaultWeights.size());
+        sampleChannels(rig, phase, &state, colors);
     }
     state.world.resize(rig.nodes.size());
     for (uint32_t i : rig.order) {
@@ -851,9 +944,9 @@ void geometryNormals(const Part& part, std::vector<Vertex>& dst, float sign) {
         v.tangent = vec(tangent(xyz(v.tangent), n));
     }
 }
-void deform(const Rig& rig, const Clip* clip, float t, Pose& out, PoseState& state,
+void deform(const Rig& rig, const detail::PosePhase& phase, Pose& out, PoseState& state,
             Model* imported = nullptr) {
-    worldPose(rig, clip, t, state, out.baseColors);
+    worldPose(rig, phase, state, out.baseColors);
     out.vertices.resize(rig.parts.size());
     XMVECTOR minimum = XMVectorReplicate(std::numeric_limits<float>::max());
     XMVECTOR maximum = -minimum;
@@ -903,39 +996,70 @@ void deform(const Rig& rig, const Clip* clip, float t, Pose& out, PoseState& sta
 }
 bool sample(const Model& model, const Animation& a, double seconds, Pose& out, bool render,
             PoseWorkspace* workspace = nullptr) {
-    if (a.clip == -1)
+    const auto phase = detail::posePhase(model, a, seconds);
+    if (phase.clip == -1)
         return false;
-    const float t = detail::poseTime(model, a, seconds);
     const auto& rig = *model.rig;
-    const auto& clip = rig.clips[a.clip];
-    const auto count = rig.info[a.clip].colorChannels;
-    if (count) {
+    const auto count = rig.info[phase.clip].colorChannels;
+    const auto next = phase.nextClip < 0 ? 0u : rig.info[phase.nextClip].colorChannels;
+    if (count || next) {
         out.baseColors.assign(rig.parts.size(), BaseColor{0, 0, 0, -1});
-        if (render && count == clip.tracks.size()) {
+        if (render && count && count == rig.clips[phase.clip].tracks.size() &&
+            (phase.nextClip < 0 || (next && next == rig.clips[phase.nextClip].tracks.size()))) {
             // The renderer already owns the static vertex and index buffers.
             // Neither local geometry nor joint matrices need to be touched.
             out.vertices.clear();
             out.min = rig.colorBind->min;
             out.max = rig.colorBind->max;
-            IntervalCursor cursor;
-            for (const auto& track : clip.tracks)
-                applyColor(rig, track, cursor.get(track, t), t, out.baseColors);
+            sampleChannels(rig, phase, nullptr, out.baseColors);
             return true;
         }
     } else {
         out.baseColors.clear();
     }
     if (workspace)
-        deform(rig, &clip, t, out, PoseState::acquire(*workspace));
+        deform(rig, phase, out, PoseState::acquire(*workspace));
     else {
         PoseState local;
-        deform(rig, &clip, t, out, local);
+        deform(rig, phase, out, local);
     }
     return true;
 }
 } // namespace animation_detail
 
 namespace detail {
+PosePhase posePhase(const Model& model, const Animation& a, double seconds) {
+    if (a.nextClip == -1) {
+        constexpr Animation defaults{};
+        require(a.transitionStart == defaults.transitionStart &&
+                    a.transitionDuration == defaults.transitionDuration &&
+                    a.nextOffset == defaults.nextOffset,
+                "Unconfigured transition requires default timing");
+        return {a.clip, poseTime(model, a, seconds)};
+    }
+    // Validate both IDs even when the shutter lies entirely before or after
+    // the overlap. A missing clip must not appear only when playback reaches it.
+    const auto clips = animationClips(model);
+    require(a.clip >= 0 && size_t(a.clip) < clips.size(), "Animation clip missing in linked GLB");
+    require(a.nextClip >= 0 && size_t(a.nextClip) < clips.size(),
+            "Next animation clip missing in linked GLB");
+    require(std::isfinite(seconds) && std::isfinite(a.offset) && std::isfinite(a.speed) &&
+                std::abs(a.nextOffset) <= maxTransitionSeconds && a.transitionStart >= 0 &&
+                a.transitionStart <= maxTransitionSeconds && a.transitionDuration >= 0 &&
+                a.transitionDuration <= maxTransitionSeconds,
+            "Invalid GLB clip transition timing");
+    const float weight = transitionWeight(a, seconds);
+    if (weight == 0)
+        return {a.clip, poseTime(model, a, seconds)};
+    const Animation target{a.nextClip, a.speed, a.nextOffset, a.loop};
+    const float next = poseTime(model, target, seconds - double(a.transitionStart));
+    if (weight == 1)
+        return {a.nextClip, next};
+    const float time = poseTime(model, a, seconds);
+    if (a.clip == a.nextClip && time == next)
+        return {a.clip, time};
+    return {a.clip, time, a.nextClip, next, weight};
+}
 bool colorClipBounds(const Model& model, int clip, Vec3& minimum, Vec3& maximum) noexcept {
     const auto* rig = model.rig.get();
     if (!rig || !rig->colorBind || size_t(clip) >= rig->clips.size() || !rig->info[clip].colorChannels ||
@@ -978,7 +1102,7 @@ void buildRig(Model& model, const cgltf_data& data, std::span<const RigSource> s
     Pose rest;
     {
         PoseState local;
-        deform(*rig, nullptr, 0, rest, local, &model);
+        deform(*rig, {-1, 0}, rest, local, &model);
     }
     Vec3 midpoint;
     for (int k = 0; k < 3; ++k) {

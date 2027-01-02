@@ -116,6 +116,74 @@ void transitions() {
     four(plan.at(.875), .875, 1.25);
 }
 
+void animationCuts() {
+    // The schedule depends only on authored metadata. No model needs to
+    // be loaded to test an instantaneous clip switch.
+    Scene s;
+    s.duration = 2;
+    auto& e = s.entities.emplace_back();
+    e.id = 1;
+    e.locked = true;
+    e.shape = Shape::Model;
+    auto& a = e.animation;
+    a.clip = 2;
+    a.transitionStart = 1;
+    a.transitionDuration = 0;
+    a.offset = 7;
+    a.nextOffset = -3;
+    const auto frame = [&] { return ShutterPlan(s, 1, {4, 360}).at(1); };
+    four(frame(), .5, 1.5); // nextClip defaults to -1.
+    a.nextClip = 2;         // A switch may restart the same clip at a different phase.
+    four(frame(), 1, 1.5);
+    a.nextClip = 3;
+    a.transitionDuration = .25f;
+    four(frame(), .5, 1.5);
+    a.transitionDuration = 0;
+    e.enabled = false;
+    four(frame(), .5, 1.5);
+    e.enabled = true;
+    e.light.kind = LightKind::Point;
+    e.light.hideMesh = true;
+    four(frame(), .5, 1.5);
+    e.keys = {key(0, 1), key(.875f, 2)};
+    four(frame(), .875, 1.5); // Hidden mesh, visible moving light.
+    e.keys.clear();
+    e.light.hideMesh = false;
+    four(frame(), 1, 1.5);
+    e.light = {};
+
+    // Adjacent doubles around a non-dyadic decimal frame distinguish
+    // the exact promoted float cut from rounding the clock to float.
+    a.transitionStart = .1f;
+    const double cut = a.transitionStart;
+    for (float speed : {-3.f, 0.f, 2.f}) {
+        a.speed = speed;
+        const ShutterPlan plan(s, 1, {32, 360});
+        for (double t : {.1, std::nextafter(cut, 0.), cut, std::nextafter(cut, 1.)}) {
+            const auto exposure = plan.at(t);
+            check(exposure.count == 32, "unexpected animation exposure count");
+            for (int i = 0; i < exposure.count; ++i)
+                check((exposure.times[i] < cut) == (t < cut), "exposure crossed an animation switch");
+        }
+    }
+    a.transitionStart = std::nextafter(.1f, 1.f);
+    e.keys = {key(0, 1), key(.1f, 2)};
+    const auto narrow = ShutterPlan(s, 1, {4, 360}).at(cut);
+    four(narrow, cut, a.transitionStart);
+    e.keys.clear();
+    a.transitionStart = s.duration;
+    instant(ShutterPlan(s, 1, {4, 360}).at(2), 2);
+    a.transitionStart = 3;
+    four(ShutterPlan(s, 1, {4, 360}).at(2), 1.5, 2);
+    a.transitionStart = 0;
+    four(ShutterPlan(s, 1, {4, 360}).at(0), 0, .5);
+    for (float start :
+         {-1.f, std::numeric_limits<float>::infinity(), std::numeric_limits<float>::quiet_NaN()}) {
+        a.transitionStart = start;
+        reject(frame, "invalid animation cut time");
+    }
+}
+
 void precision() {
     Scene s;
     s.duration = 1;
@@ -187,6 +255,7 @@ int main() {
     try {
         timing();
         transitions();
+        animationCuts();
         precision();
         invalid();
         std::cout << checks << " shutter checks passed\n";

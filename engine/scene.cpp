@@ -51,7 +51,8 @@ static void from_json(const json& j, Vec3& v) {
     v = {j.at(0).get<float>(), j.at(1).get<float>(), j.at(2).get<float>()};
 }
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(TransformKey, time, position, rotation, size, cut)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Animation, clip, speed, offset, loop)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Animation, clip, speed, offset, loop, nextClip,
+                                                transitionStart, transitionDuration, nextOffset)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Light, kind, color, intensity, range, radius, inner, outer,
                                                 shadows, hideMesh)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SurfaceMaterial, id, name, albedo, normal, orm, emissive,
@@ -231,6 +232,29 @@ static void check(const Camera& c) {
 static bool label(const std::string& t) {
     return !t.empty() && t.size() <= 160 && t.find('\0') == t.npos;
 }
+float transitionWeight(const Animation& a, double seconds) {
+    if (a.nextClip < 0 || seconds < a.transitionStart)
+        return 0;
+    const double time = seconds - a.transitionStart;
+    if (time >= a.transitionDuration)
+        return 1;
+    const double u = time / a.transitionDuration;
+    return float(u * u * (3 - 2 * u));
+}
+
+static void checkTransition(int clip, int target, double start, double duration, double offset) {
+    constexpr Animation defaults{};
+    if (target == -1) {
+        require(start == defaults.transitionStart && duration == defaults.transitionDuration &&
+                    offset == defaults.nextOffset,
+                "transition timing without a destination clip");
+        return;
+    }
+    require(clip >= 0 && target >= 0 && target < 4096, "source and destination clips");
+    auto seconds = [](double t) { return t >= 0 && t <= maxTransitionSeconds && (t == 0 || float(t) > 0); };
+    require(seconds(start) && seconds(duration) && seconds(std::abs(offset)), "model transition timing");
+}
+
 float bevelRadius(const Entity& e) {
     return std::min(e.bevel.radius, maxBevelFraction * std::min({e.size.x, e.size.y, e.size.z}));
 }
@@ -307,6 +331,8 @@ void validate(const Scene& s) {
         if (e.enabled && l.kind != LightKind::Off)
             require(++activeLights <= 128, "more than 128 local lights");
         const auto& anim = e.animation;
+        checkTransition(anim.clip, anim.nextClip, anim.transitionStart, anim.transitionDuration,
+                        anim.nextOffset);
         require(anim.clip >= -1 && anim.clip < 4096 && range(anim.speed, -100, 100) &&
                     range(anim.offset, -86400, 86400) && (anim.clip < 0 || e.shape == Shape::Model),
                 "model animation");
@@ -354,10 +380,14 @@ static void fields(const json& j, const json& defaults) {
             if (k == "environment")
                 checkSunDiameter(v.value("sunDiameter", 0.));
         }
-        if (d.is_number_integer())
-            require(v.is_number_integer() && v >= std::min(0, d.get<int>()) && v <= 0x7fffffff,
-                    "integer field");
-        else if (d.is_number())
+        if (d.is_number_integer()) {
+            // A mixed signed/unsigned JSON comparison can alias UINT64_MAX to -1.
+            if (v.is_number_unsigned())
+                require(v.get<json::number_unsigned_t>() <= 0x7fffffff, "integer field");
+            else
+                require(v.is_number_integer() && v >= std::min(0, d.get<int>()) && v <= 0x7fffffff,
+                        "integer field");
+        } else if (d.is_number())
             require(v.is_number(), "numeric field");
         else
             require(d.type() == v.type(), "field type");
@@ -389,6 +419,13 @@ Scene parseScene(const std::string& text) {
     size_t responseCount = 0;
     for (auto& v : j.at("entities")) {
         fields(v, e);
+        if (auto it = v.find("animation"); it != v.end()) {
+            constexpr Animation d{};
+            checkTransition(it->value("clip", d.clip), it->value("nextClip", d.nextClip),
+                            it->value("transitionStart", double(d.transitionStart)),
+                            it->value("transitionDuration", double(d.transitionDuration)),
+                            it->value("nextOffset", double(d.nextOffset)));
+        }
         // Check the JSON numbers before binary32 conversion can round an
         // out-of-range value onto a limit or erase a nonzero setting.
         if (v.contains("bevel")) {
@@ -553,6 +590,11 @@ std::string sceneDocument(Scene&& scene, size_t byteBudget) {
     for (const auto& object : objects) {
         json entry = object;
         omitDefaults(entry, defaults);
+        // Retain the original four-field animation record for single clips.
+        if (auto it = entry.find("animation"); it != entry.end() && object.animation.nextClip == -1) {
+            for (const char* field : {"nextClip", "transitionStart", "transitionDuration", "nextOffset"})
+                it->erase(field);
+        }
         if (auto i = entry.find("keys"); i != entry.end())
             for (auto& key : *i)
                 omitDefaults(key, keyDefaults);

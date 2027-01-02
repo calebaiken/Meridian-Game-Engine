@@ -1,5 +1,6 @@
 #include "engine/shutter.hpp"
 #include "engine/camera.hpp"
+#include "engine/pose_lookup.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -38,9 +39,23 @@ ShutterPlan::ShutterPlan(const Scene& scene, int fps, Shutter shutter)
     };
     collect(scene.keys,
             [](const Keyframe& a, const Keyframe& b) { return b.cut || a.camera.view != b.camera.view; });
-    for (const auto& entity : scene.entities)
-        if (entity.enabled)
-            collect(entity.keys, [](const TransformKey&, const TransformKey& b) { return b.cut; });
+    for (const auto& entity : scene.entities) {
+        if (!entity.enabled)
+            continue;
+        collect(entity.keys, [](const TransformKey&, const TransformKey& b) { return b.cut; });
+        // The switch is on the scene clock even when either local clip
+        // runs backwards or stands still. Hidden meshes do not switch
+        // visibly, but their lights can still have transform cuts above.
+        const auto& a = entity.animation;
+        if (entity.shape != Shape::Model || a.nextClip < 0 || a.clip < 0 || a.transitionDuration != 0 ||
+            !detail::drawsMesh(entity))
+            continue;
+        const float start = a.transitionStart;
+        if (!std::isfinite(start) || start < 0)
+            throw std::invalid_argument("Invalid shutter animation transition time");
+        if (halfWidth_ > 0 && start > 0 && start <= duration_)
+            cuts_.push_back(start);
+    }
 
     std::sort(cuts_.begin(), cuts_.end());
     cuts_.erase(std::unique(cuts_.begin(), cuts_.end()), cuts_.end());
