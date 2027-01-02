@@ -1294,13 +1294,17 @@ void Studio::footer(float w, float controlWidth) {
 
     // Allocate the remaining row by measured text width. Keep the status readable
     // even for long scene names and expose the full strings on hover.
-    const float room = std::max(0.f, right - x - 40);
-    const float name = std::min(I::CalcTextSize(scene.name.c_str()).x,
-                                std::max(room * .48f, room - I::CalcTextSize(status.c_str()).x));
+    // A routine numeric edit already reads "Modified" at the left of this row.
+    const bool message = !status.empty() && status != state;
+    const float room = std::max(0.f, right - x - (message ? 40.f : 22.f));
+    const float name = message ? std::min(I::CalcTextSize(scene.name.c_str()).x,
+                                          std::max(room * .48f, room - I::CalcTextSize(status.c_str()).x))
+                               : room;
     bool shortened = fittedText({x, y}, name, cream, scene.name);
-    shortened |= fittedText({x + name + 18, y}, room - name, muted, status);
+    if (message)
+        shortened |= fittedText({x + name + 18, y}, room - name, muted, status);
     if (shortened && I::IsMouseHoveringRect({x, y}, {right - 12, y + 17}))
-        I::SetTooltip("%s\n%s", scene.name.c_str(), status.c_str());
+        I::SetTooltip("%s%s%s", scene.name.c_str(), message ? "\n" : "", message ? status.c_str() : "");
     I::PopFont();
 }
 

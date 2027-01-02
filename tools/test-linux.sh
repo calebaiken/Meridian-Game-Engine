@@ -58,6 +58,10 @@ timeout 60s /usr/bin/python3 -B tests/cast-cli.py "$package/meridian-cli" \
     2>&1 | tee "$results/cast-cli.log" || failed=1
 timeout 90s /usr/bin/python3 -B tests/cast-batch-cli.py "$package/meridian-cli" \
     2>&1 | tee "$results/cast-batch-cli.log" || failed=1
+timeout 60s /usr/bin/python3 -B tests/bevel-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/bevel-cli.log" || failed=1
+timeout 60s /usr/bin/python3 -B tests/gravity-scale-cli.py "$package/meridian-cli" \
+    2>&1 | tee "$results/gravity-scale-cli.log" || failed=1
 timeout 90s "${display[@]}" /usr/bin/python3 -B tools/check-lens.py "$package/meridian-cli" \
     "$results/optics" 2>&1 | tee "$results/optics.log" || failed=1
 if ((failed)); then echo 'Native validation failed. No release published.' >&2; exit 1; fi

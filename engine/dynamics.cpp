@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <span>
 #include <utility>
 
 namespace meridian {
@@ -42,6 +43,14 @@ struct Constraint {
     size_t first = 0;
     V n, u, v, center, ra, rb;
     double depth = 0, initial = 0, mu = 0, target = 0, normalMass = 0;
+};
+// Tick-local access through stable scene indices. Do not enlarge each
+// collision State or retain a scene reference in the reusable workspace.
+struct Gravity {
+    std::span<const Entity> entities;
+    V acceleration;
+    bool positive = false, negative = false, neutral = false;
+    double scale(const State& a) const { return a.invMass ? entities[a.index].gravityScale : 0.; }
 };
 V relative(const State& a, const State& b, V ra, V rb) {
     return b.speedAt(rb) - a.speedAt(ra);
@@ -126,7 +135,7 @@ struct Physics::Workspace {
     std::vector<Support> supports;
     std::vector<size_t> parent;
     int dim = 3, sweep = 0;
-    V gravity;
+    V orderGravity;
     double tick = 0;
 
     // Sweep sorted intervals along the widest center spread. A stationary
@@ -151,7 +160,7 @@ struct Physics::Workspace {
                 return x.left < y.left;
             auto& a = bodies[x.index];
             auto& b = bodies[y.index];
-            double h1 = dot(a.position, gravity), h2 = dot(b.position, gravity);
+            double h1 = dot(a.position, orderGravity), h2 = dot(b.position, orderGravity);
             if (h1 != h2)
                 return h1 > h2;
             return a.id < b.id;
@@ -198,7 +207,7 @@ struct Physics::Workspace {
         }
     }
 
-    void prepare(uint32_t i, uint32_t j, const Patch& patch) {
+    void prepare(uint32_t i, uint32_t j, const Patch& patch, const Gravity& gravity) {
         const State& a = bodies[i];
         const State& b = bodies[j];
         auto& c = contacts.emplace_back();
@@ -219,7 +228,12 @@ struct Physics::Workspace {
         c.mu = std::sqrt(std::max(0., a.friction * b.friction));
         c.normalMass = 1 / dot(c.n, response(a, b, c.ra, c.rb, c.n));
         const double rebound = std::clamp(std::max(a.restitution, b.restitution), 0., 1.);
-        const double threshold = std::max(1e-5, 1.5 * tick * std::abs(dot(gravity, c.n)));
+        // Match the locked solver. Bound both an individual gravity kick
+        // against a support and the relative kick for opposing weights.
+        const double sa = gravity.scale(a), sb = gravity.scale(b);
+        const double scale = std::max({std::abs(sa), std::abs(sb), std::abs(sa - sb)});
+        const double threshold =
+            std::max(1e-5, 1.5 * tick * std::abs(dot(gravity.acceleration, c.n)) * scale);
         for (int k = 0; k < c.count; ++k) {
             Point& p = points.emplace_back();
             p.armA = patch.points[k] - a.position;
@@ -301,14 +315,11 @@ struct Physics::Workspace {
         }
         return false;
     }
-    void seedSupports() {
+    void seedSupports(const Gravity& gravity, V down, int direction) {
         // Select supporting patches bottom-up. Transfer the load and its
         // first moment down the tree, so a shifted box or a tile boundary
         // does not invent a torque just because its patch centroid moves.
-        if (contacts.size() < 2 || norm2(gravity) < 1e-18)
-            return;
-        V down = unit(gravity);
-        double threshold = 1.5 * tick * length(gravity);
+        const double threshold = 1.5 * tick * length(gravity.acceleration);
         std::array<double, 8> weights;
         supports.clear();
         for (size_t k = 0; k < contacts.size(); ++k) {
@@ -319,7 +330,9 @@ struct Physics::Workspace {
             uint32_t top = alignment > 0 ? c.a : c.b, base = alignment > 0 ? c.b : c.a;
             auto& body = bodies[top];
             auto& below = bodies[base];
-            if (!body.invMass || !pressure(c, body.position, weights))
+            // A neutral body may pass a load through without adding its
+            // own. Opposing weights use the iterative contact response.
+            if (!body.invMass || direction * gravity.scale(body) < 0 || !pressure(c, body.position, weights))
                 continue;
             if (norm2(body.omega) > 1e-10 || norm2(below.omega) > 1e-10)
                 continue;
@@ -344,7 +357,7 @@ struct Physics::Workspace {
                 continue;
             p.speed = b.invMass ? supports[parent[p.base]].speed : dot(b.velocity, down);
             double closing = dot(a.velocity, down) - p.speed;
-            if (closing < -1e-9 || closing > threshold)
+            if (closing < -1e-9 || closing > threshold * std::abs(gravity.scale(a)))
                 continue;
             parent[p.top] = k;
             p.load = std::max(0., closing) / a.invMass;
@@ -370,7 +383,9 @@ struct Physics::Workspace {
             V ra, rb;
             for (int i = 0; i < c.count; ++i) {
                 auto& point = points[c.first + i];
-                point.normalImpulse = p.load * weights[i];
+                // A neutral interface can be reached by both directional
+                // estimates. Keep its impulse consistent with both kicks.
+                point.normalImpulse += p.load * weights[i];
                 ra += point.armA * weights[i];
                 rb += point.armB * weights[i];
             }
@@ -378,7 +393,7 @@ struct Physics::Workspace {
         }
     }
 
-    void solve(std::vector<Contact>& result, int passes) {
+    void solve(std::vector<Contact>& result, int passes, const Gravity& gravity) {
         contacts.clear();
         points.clear();
         pairs(0, [&](uint32_t i, uint32_t j) {
@@ -389,11 +404,17 @@ struct Physics::Workspace {
             }
             Patch patch;
             if (manifold(bodies[i], bodies[j], dim, patch))
-                prepare(i, j, patch);
+                prepare(i, j, patch, gravity);
         });
         if (contacts.empty())
             return;
-        seedSupports();
+        if (contacts.size() >= 2 && norm2(gravity.acceleration) >= 1e-18) {
+            const V down = unit(gravity.acceleration);
+            if (gravity.positive)
+                seedSupports(gravity, down, 1);
+            if (gravity.negative)
+                seedSupports(gravity, -down, -1);
+        }
         for (int pass = 0; pass < passes; ++pass) {
             for (auto& c : contacts) {
                 auto& a = bodies[c.a];
@@ -424,11 +445,12 @@ struct Physics::Workspace {
             a.driftSpin(dt, dim);
         }
     }
-    bool continuousStep(std::vector<Contact>& result, int passes, double dt, PhysicsStats& stats) {
+    bool continuousStep(std::vector<Contact>& result, int passes, double dt, PhysicsStats& stats,
+                        const Gravity& gravity) {
         // First resolve touching contacts. Advance both translation and spin
         // to each candidate time, then re-test at the advanced orientation.
         // Only the remaining interval uses the new post-contact velocities.
-        solve(result, passes);
+        solve(result, passes, gravity);
         double remaining = dt;
         while (remaining > 0) {
             double earliest = miss, solidLimit = miss, sensorLimit = miss;
@@ -481,7 +503,7 @@ struct Physics::Workspace {
                 return false;
             drift(travel);
             remaining -= travel;
-            solve(result, passes);
+            solve(result, passes, gravity);
             if (hold)
                 return false;
             if (earliest != miss)
@@ -524,7 +546,7 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
     w.bodies.clear();
     w.dim = dim;
     w.tick = dt;
-    w.gravity = xyz(settings.gravity, dim);
+    Gravity gravity{scene.entities, xyz(settings.gravity, dim)};
     const double drag = std::exp(-std::max(0.f, settings.damping) * dt);
     const double spinDrag = std::exp(-std::max(0.f, settings.angularDamping) * dt);
     const int limit = std::clamp(settings.maxSubsteps, 1, 128);
@@ -538,11 +560,16 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
             continue;
         State& a = w.bodies.emplace_back(e, idx, dim);
         if (a.invMass) {
-            a.velocity = (a.velocity + w.gravity * dt) * drag;
+            a.velocity = (a.velocity + gravity.acceleration * e.gravityScale * dt) * drag;
             a.omega = a.omega * spinDrag;
         }
         if (a.sensor)
             continue; // Independent motion must not drive solid integration.
+        if (a.invMass) {
+            gravity.positive |= e.gravityScale > 0;
+            gravity.negative |= e.gravityScale < 0;
+            gravity.neutral |= e.gravityScale == 0;
+        }
         if (!haveSolid) {
             lo = hi = a.position;
             haveSolid = true;
@@ -569,6 +596,13 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
                 std::max(increments, angle * std::max(5., length(a.half) / std::max(shortest * .75, 1e-9)));
         }
     }
+    // Preserve the reference order for a uniform reversal or a wholly
+    // weightless world. Mixed signs use the authored axis as a tie break.
+    w.orderGravity = gravity.acceleration;
+    if (!gravity.positive && gravity.negative)
+        w.orderGravity = -w.orderGravity;
+    else if (!gravity.positive && gravity.neutral)
+        w.orderGravity = {};
     w.sweep = 0;
     for (int i = 1; i < dim; ++i)
         if (hi[i] - lo[i] > hi[w.sweep] - lo[w.sweep])
@@ -578,11 +612,11 @@ void Physics::rigidStep(Scene& scene, int dim, double dt) {
     double interval = dt / stats.substeps;
     for (uint32_t i = 0; i < stats.substeps; ++i) {
         if (settings.continuous) {
-            if (!w.continuousStep(contacts, passes, interval, stats))
+            if (!w.continuousStep(contacts, passes, interval, stats, gravity))
                 break;
         } else {
             w.drift(interval);
-            w.solve(contacts, passes);
+            w.solve(contacts, passes, gravity);
         }
     }
     for (const auto& a : w.bodies) {

@@ -82,13 +82,14 @@ if(BUILD_TESTING)
                responses qa-responses input-trace qa-input-trace qa-camera shutter qa-shutter lens qa-lens qa-lens-camera
                qa-rig-intervals box qa-box rig-color qa-color-tracks qa-color-import curve-detail qa-curve-detail
                linux-files linux-images linux-input linux-launch linux-media qa-physics-storage qa-pose-workspace
-               sphere-cast qa-sphere-cast cast-batch qa-cast-batch)
+               sphere-cast qa-sphere-cast cast-batch qa-cast-batch
+               bevel gravity-scale qa-gravity-scale)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
     set_tests_properties(${test} PROPERTIES TIMEOUT 45)
   endforeach()
-  foreach(test qa-lens-poses qa-lens-render qa-profiler qa-contact qa-sun)
+  foreach(test qa-lens-poses qa-lens-render qa-profiler qa-contact qa-sun qa-bevel)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian SDL2::SDL2)
     add_test(NAME ${test} COMMAND xvfb-run -a -s "-screen 0 1600x1000x24 -nolisten tcp"

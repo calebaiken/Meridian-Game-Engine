@@ -62,12 +62,14 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(SpriteClip, id, name, columns, r
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Action, id, name, bindings)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Response, action, kind, vector)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoxTaper, face, scale)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(BoxBevel, radius, segments)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Entity, id, name, path, shape, position, rotation, size,
                                                 velocity, color, roughness, metallic, emission, body,
                                                 collider, mass, friction, restitution, rotateBody,
                                                 angularVelocity, enabled, locked, segments, keys, animation,
                                                 light, material, castShadow, category, mask, sensor,
-                                                spriteClip, flipX, flipY, responses, taper, detailPixels)
+                                                spriteClip, flipX, flipY, responses, taper, detailPixels,
+                                                bevel, gravityScale)
 static void to_json(json& j, CameraView v) {
     j = std::string(viewName(v));
 }
@@ -229,6 +231,10 @@ static void check(const Camera& c) {
 static bool label(const std::string& t) {
     return !t.empty() && t.size() <= 160 && t.find('\0') == t.npos;
 }
+float bevelRadius(const Entity& e) {
+    return std::min(e.bevel.radius, maxBevelFraction * std::min({e.size.x, e.size.y, e.size.z}));
+}
+
 void validate(const Scene& s) {
     require(label(s.name) && s.entities.size() <= 100000, "scene name or object count");
     validateFields(s.fields, s.dimension);
@@ -288,6 +294,9 @@ void validate(const Scene& s) {
                 "automatic mesh detail requires a sphere or cylinder");
         require(validBoxTaper(e.taper), "box taper face or scale (0.05 to 1)");
         require(e.shape == Shape::Box || e.taper == BoxTaper{}, "taper on a non-box shape");
+        require(validBoxBevel(e.bevel), "box bevel radius (0 to 49000 m) or segments (1 to 8)");
+        require(e.shape == Shape::Box || e.bevel == BoxBevel{}, "bevel on a non-box shape");
+        require(range(e.gravityScale, -maxGravityScale, maxGravityScale), "gravityScale (-10 to 10)");
         require(e.category > 0 && e.category <= 0x7fffffffu && e.mask <= 0x7fffffffu, "collision filters");
         require(!e.material || materialIds.contains(e.material), "unknown material ID");
         const auto& l = e.light;
@@ -380,6 +389,19 @@ Scene parseScene(const std::string& text) {
     size_t responseCount = 0;
     for (auto& v : j.at("entities")) {
         fields(v, e);
+        // Check the JSON numbers before binary32 conversion can round an
+        // out-of-range value onto a limit or erase a nonzero setting.
+        if (v.contains("bevel")) {
+            const double radius = v.at("bevel").value("radius", 0.);
+            require(radius >= 0 && radius <= maxBevelRadius && (radius == 0 || float(radius) > 0),
+                    "box bevel radius (0 to 49000 m)");
+        }
+        if (v.contains("gravityScale")) {
+            const double scale = v.at("gravityScale");
+            require(scale >= -maxGravityScale && scale <= maxGravityScale &&
+                        (scale == 0 || float(scale) != 0),
+                    "gravityScale (-10 to 10)");
+        }
         if (v.contains("responses")) {
             const auto& responses = v.at("responses");
             responseCount += responses.size();

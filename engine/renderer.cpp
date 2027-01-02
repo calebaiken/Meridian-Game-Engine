@@ -1,5 +1,6 @@
 #include "engine/renderer.hpp"
 #include "engine/assets.hpp"
+#include "engine/bevel.hpp"
 #include "engine/box.hpp"
 #include "engine/camera.hpp"
 #include "engine/curve_detail.hpp"
@@ -436,8 +437,16 @@ struct Renderer::State : d3d::DeviceContext {
             // the original box, even when the artist has chosen a different face.
             if (!validBoxTaper(taper))
                 throw std::invalid_argument("Invalid box taper");
+            if (!validBoxBevel(e.bevel))
+                throw std::invalid_argument("Invalid box bevel");
+            // Radii and animated dimensions live in the existing instance record.
+            // A chart template only depends on tessellation and taper scale.
+            if (e.bevel.radius > 0)
+                key.detail = e.bevel.segments;
             if (taper.scale < 1)
                 key.taper = taper;
+            if (key.detail)
+                key.taper.face = BoxFace::PositiveY;
         }
         auto it = assets.find(key);
         if (it == assets.end()) {
@@ -449,6 +458,9 @@ struct Renderer::State : d3d::DeviceContext {
                     created = uploadModel(loadModel(e.path));
                 } else if (e.shape == Shape::Sprite) {
                     created = uploadSprite(e.path);
+                } else if (key.shape == Shape::Box && key.detail) {
+                    created.parts.push_back(
+                        uploadMesh(bevelTemplate(key.taper, key.detail), uploaded, created.bytes));
                 } else if (key.taper.scale < 1) {
                     created.parts.push_back(uploadMesh(taperedBox(key.taper), uploaded, created.bytes));
                 } else {
@@ -810,6 +822,11 @@ struct Renderer::State : d3d::DeviceContext {
             }
             object.invSizeSq = {1 / (s.x * s.x), 1 / (s.y * s.y), 1 / (s.z * s.z)};
             XMStoreFloat3x4(&object.world, world);
+            if (e.shape == Shape::Box && e.bevel.radius > 0) {
+                const auto face = (preview ? *preview : e.taper).face;
+                object.flags = 16u | (uint32_t(face) << 5);
+                object.tile = std::bit_cast<uint32_t>(bevelRadius(e));
+            }
             // An animated mesh can travel far from its bind-space origin.
             float z = XMVectorGetX(XMVector3Dot(bounds.r[3] - eye, look));
             const auto* shared = e.material && asset.error.empty()

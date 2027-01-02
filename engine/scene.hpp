@@ -104,7 +104,12 @@ struct Entity {
     std::vector<Response> responses;
     BoxTaper taper;         // Local visual geometry. Primitive colliders keep the object's full size.
     float detailPixels = 0; // Zero preserves the authored sphere or cylinder segment count.
+    BoxBevel bevel;
+    float gravityScale = 1; // Uniform gravity only. Independent of fields and inertial mass.
 };
+inline constexpr float maxGravityScale = 10.f;
+// Retain a flat patch on each face. Animated sizing leaves the authored value intact.
+[[nodiscard]] float bevelRadius(const Entity&);
 inline constexpr float minDetailPixels = .125f, maxDetailPixels = 16.f;
 enum class CameraView { Free, Isometric, TopDown };
 struct Camera {

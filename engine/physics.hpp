@@ -113,6 +113,9 @@ class Physics {
         Vec3 half, previous;
         float inverseMass;
         bool fixed, rotatingSensor;
+        // Per-axis motion from a gravity kick or its transmitted load,
+        // tracked only for locked worlds with custom body gravity.
+        uint8_t gravityMotion = 0;
         float left = 0, right = 0;
         // One-based contact indices survive both broad phase reordering
         // and growth of the contacts vector. Zero means unsupported.

@@ -135,42 +135,78 @@ bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, boo
         return false;
     }
 
+    const auto surface = [&](Vec3 offset, Surface& contact) {
+        if (ea.collider == Collider::Sphere && eb.collider == Collider::Sphere)
+            return radial(offset, a.half.x + b.half.x, contact);
+        if (ea.collider == Collider::Sphere) {
+            if (!boxSphere(scaled(offset, -1), b.half, a.half.x, dim, contact))
+                return false;
+            contact.normal = scaled(contact.normal, -1);
+            return true;
+        }
+        if (eb.collider == Collider::Sphere)
+            return boxSphere(offset, a.half, b.half.x, dim, contact);
+        return boxes(offset, difference(b.previous, a.previous), a.half, b.half, dim, contact);
+    };
     Surface hit;
-    if (ea.collider == Collider::Sphere && eb.collider == Collider::Sphere) {
-        if (!radial(delta, a.half.x + b.half.x, hit))
-            return false;
-    } else if (ea.collider == Collider::Sphere) {
-        if (!boxSphere(scaled(delta, -1), b.half, a.half.x, dim, hit))
-            return false;
-        hit.normal = scaled(hit.normal, -1);
-    } else if (eb.collider == Collider::Sphere) {
-        if (!boxSphere(delta, a.half, b.half.x, dim, hit))
-            return false;
-    } else if (!boxes(delta, difference(b.previous, a.previous), a.half, b.half, dim, hit)) {
+    if (!surface(delta, hit))
         return false;
-    }
 
     const Vec3 n = hit.normal;
     const Vec3 va = a.fixed ? Vec3{} : ea.velocity;
     const Vec3 vb = b.fixed ? Vec3{} : eb.velocity;
     const Vec3 relative = plane(difference(vb, va), dim);
     const float closing = -dot(relative, n);
-    const float restitution = closing > 1.5f * std::abs(dot(gravity, n)) * dt
-                                  ? std::clamp(std::max(ea.restitution, eb.restitution), 0.0f, 1.0f)
-                                  : 0.0f;
+    // A resting contact can see either body's gravity kick against a
+    // support, or both kicks closing the gap under opposed accelerations.
+    const float sa = a.inverseMass ? ea.gravityScale : 0.f;
+    const float sb = b.inverseMass ? eb.gravityScale : 0.f;
+    const float scale = std::max({std::abs(sa), std::abs(sb), std::abs(sa - sb)});
+    float restitution = closing > 1.5f * std::abs(dot(gravity, n)) * scale * dt
+                            ? std::clamp(std::max(ea.restitution, eb.restitution), 0.0f, 1.0f)
+                            : 0.0f;
     float invA = a.inverseMass, invB = b.inverseMass;
     // Hold an anchored body fixed in the normal direction. Its reaction
     // impulse belongs to its supporting contact, even though its velocity
     // does not change. Tangential friction still uses the original masses.
     std::size_t* anchor = nullptr;
     std::size_t below = 0;
+    uint8_t pressure = 0;
     for (int i = 0; i < dim; ++i) {
         if (std::abs(n[i]) != 1 || gravity[i] == 0)
             continue;
-        const bool above = gravity[i] * n[i] > 0;
+        // The sweep can visit an upper layer before its support. A heavy
+        // layer's gravity kick can exceed the local cutoff of a light or
+        // weightless layer. Pass it on only through an existing interface
+        // whose normal motion came entirely from this tick's gravity.
+        const auto bit = uint8_t(1u << i);
+        Surface previous;
+        if (closing > epsilon && ((a.gravityMotion | b.gravityMotion) & bit) &&
+            (va[i] == 0 || (a.gravityMotion & bit)) && (vb[i] == 0 || (b.gravityMotion & bit)) &&
+            surface(plane(difference(b.previous, a.previous), dim), previous) && previous.normal[i] == n[i]) {
+            pressure = bit;
+            restitution = 0;
+        }
+        // With opposing weights neither body is a guaranteed base. Let
+        // the ordinary two-mass solve decide whether the pair lifts off.
+        if ((sa < 0 && sb > 0) || (sa > 0 && sb < 0))
+            break;
+        bool above = gravity[i] * n[i] > 0;
+        if (sa < 0 || sb < 0)
+            above = !above;
+        else if (!sa && !sb)
+            above = !b.inverseMass || b.support[i];
         Proxy& top = above ? a : b;
         const Proxy& bottom = above ? b : a;
         if (top.inverseMass && (!bottom.inverseMass || bottom.support[i])) {
+            // A neutral body can transmit load to either side, but its
+            // existing contact can carry only compression, never tension.
+            if (bottom.inverseMass && !bottom.entity->gravityScale) {
+                const Contact& support = contacts[bottom.support[i] - 1];
+                float towardBase = support.a == bottom.entity->id ? support.normal[i] : -support.normal[i];
+                if (towardBase != (above ? n[i] : -n[i]))
+                    break;
+            }
             (above ? invB : invA) = 0;
             below = bottom.support[i];
             if (!top.support[i] && !restitution && closing >= -epsilon)
@@ -224,6 +260,18 @@ bool Physics::solvePair(Proxy& a, Proxy& b, int dim, Vec3 gravity, float dt, boo
         const float factor = std::min(mu * impulse / speed, 1 / (a.inverseMass + b.inverseMass));
         add(ea.velocity, tangent, factor * a.inverseMass);
         add(eb.velocity, tangent, -factor * b.inverseMass);
+    }
+    // Only a resting normal load can pass this mark on. An independent
+    // impact or friction changing another component clears that axis.
+    if (a.gravityMotion || b.gravityMotion) {
+        for (int i = 0; i < dim; ++i) {
+            const auto bit = uint8_t(1u << i);
+            const auto carry = pressure & bit;
+            if (a.inverseMass && va[i] != ea.velocity[i])
+                a.gravityMotion = uint8_t((a.gravityMotion & ~bit) | carry);
+            if (b.inverseMass && vb[i] != eb.velocity[i])
+                b.gravityMotion = uint8_t((b.gravityMotion & ~bit) | carry);
+        }
     }
     return true;
 }
@@ -319,7 +367,7 @@ void Physics::step(Scene& scene) {
     // the proxies doesn't need a second scan of the entire entity array.
     std::array<Entity*, 64> sparse;
     std::size_t activeCount = 0;
-    bool rigid = scene.physics.continuous, mobile = false;
+    bool rigid = scene.physics.continuous, mobile = false, customGravity = false;
     for (auto& e : scene.entities) {
         if (!active(e))
             continue;
@@ -327,6 +375,7 @@ void Physics::step(Scene& scene) {
             sparse[activeCount] = &e;
         ++activeCount;
         mobile |= e.body != Body::Static;
+        customGravity |= e.body == Body::Dynamic && !e.sensor && e.gravityScale != 1;
         rigid |= e.rotateBody && !e.sensor;
         if (rigid && mobile)
             break;
@@ -357,13 +406,14 @@ void Physics::step(Scene& scene) {
     const float drag = std::exp(-std::max(0.0f, scene.physics.damping) * dt);
     Vec3 lo{}, hi{};
     int substeps = 1;
-    bool haveSolid = false;
+    bool haveSolid = false, hasWeight = false;
     const auto prepare = [&](Entity& e) {
         const Vec3 half = halfSize(e, dim);
         const bool dynamic = e.body == Body::Dynamic;
         // Sensors follow the solid world's time partition. Moving one
         // must not change the broad-phase axis or substep count.
         if (!e.sensor) {
+            hasWeight |= dynamic && e.gravityScale != 0;
             if (!haveSolid) {
                 lo = hi = e.position;
                 haveSolid = true;
@@ -378,8 +428,12 @@ void Physics::step(Scene& scene) {
         if (e.body == Body::Static)
             return;
         for (int i = 0; i < dim; ++i) {
-            if (dynamic)
-                e.velocity[i] = (e.velocity[i] + scene.physics.gravity[i] * dt) * drag;
+            if (dynamic) {
+                if (customGravity && e.velocity[i] == 0 && e.gravityScale != 0 &&
+                    scene.physics.gravity[i] != 0)
+                    proxies_.back().gravityMotion |= uint8_t(1u << i);
+                e.velocity[i] = (e.velocity[i] + scene.physics.gravity[i] * e.gravityScale * dt) * drag;
+            }
             if (e.sensor)
                 continue;
             const float travel = std::abs(e.velocity[i]) * dt / std::max(0.9f * half[i], epsilon);
@@ -400,6 +454,9 @@ void Physics::step(Scene& scene) {
         if (hi[i] - lo[i] > hi[axis] - lo[axis])
             axis = i;
     stats.substeps = substeps;
+    PhysicsSettings contactSettings = scene.physics;
+    if (!hasWeight)
+        contactSettings.gravity = {}; // A fully neutral world has no preferred support axis.
     for (int s = 0; s < substeps; ++s) {
         for (auto& p : proxies_) {
             if (p.fixed && s)
@@ -422,7 +479,7 @@ void Physics::step(Scene& scene) {
             }
             p.updateBounds(axis);
         }
-        solve(scene.physics, dim, axis, dt);
+        solve(contactSettings, dim, axis, dt);
     }
     proxies_.clear();
     finishContacts();

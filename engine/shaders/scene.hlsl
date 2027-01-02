@@ -63,20 +63,22 @@ Fullscreen fullscreenVS(uint index:SV_VertexID) {
     v.position=float4(v.uv*float2(2,-2)+float2(-1,1),1,1);
     return v;
 }
+#include "bevel.hlsli"
 Surface meshVS(Vertex v, Instance data) {
     Surface o;
     float4 p=float4(v.position,1);
+    float3 n=v.normal.xyz*data.invSq;
+    float3 t=v.tangent.xyz;
+    o.uv=v.uv;
+    [branch] if(data.options.x&16u) bevelVertex(v,data,p.xyz,n,t,o.uv);
     o.wp=float3(dot(p,data.a),dot(p,data.b),dot(p,data.c));
     o.position=mul(float4(o.wp,1),vp);
     // Parallel lens rays intersect on the focus plane. Keeping the offset
     // out of the world-space translation preserves tiny pupils at distance.
     o.position.xy+=pupil.xy*(o.position.w-pupil.z);
-    float3 n=v.normal.xyz*data.invSq;
-    float3 t=v.tangent.xyz;
     o.tangent=float4(dot(t,data.a.xyz),dot(t,data.b.xyz),dot(t,data.c.xyz),v.tangent.w);
     o.color=v.color;
     o.normal=float3(dot(n,data.a.xyz),dot(n,data.b.xyz),dot(n,data.c.xyz));
-    o.uv=v.uv;
     // Only sprites set the flip bits, even when a model has animated alpha.
     if (data.options.x&1) o.uv.x=1-o.uv.x;
     if (data.options.x&2) o.uv.y=1-o.uv.y;

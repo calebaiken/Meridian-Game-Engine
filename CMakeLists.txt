@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.16.0 LANGUAGES CXX)
+project(Meridian VERSION 0.17.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -7,7 +7,7 @@ set(IM vendor/imgui)
 set(ui_sources ${IM}/imgui.cpp ${IM}/imgui_widgets.cpp ${IM}/imgui_tables.cpp
   ${IM}/imgui_draw.cpp ${IM}/backends/imgui_impl_dx11.cpp)
 set(engine_sources engine/scene.cpp engine/runtime.cpp engine/physics.cpp engine/dynamics.cpp engine/renderer.cpp
-  engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/curve_detail.cpp engine/rig.cpp engine/color_target.cpp
+  engine/assets.cpp engine/geometry.cpp engine/box.cpp engine/bevel.cpp engine/curve_detail.cpp engine/rig.cpp engine/color_target.cpp
   engine/d3d11/materials.cpp engine/d3d11/sky.cpp engine/d3d11/lights.cpp engine/d3d11/profile.cpp
   engine/radiance.cpp engine/prefilter.cpp engine/fields.cpp engine/sprites.cpp
   engine/playback.cpp engine/input_map.cpp engine/button_devices.cpp
@@ -84,7 +84,8 @@ if(BUILD_TESTING)
                lens qa-lens qa-lens-camera qa-lens-render qa-lens-poses qa-lens-editor
                qa-physics-storage qa-pose-workspace qa-profiler qa-profile-editor
                sphere-cast qa-sphere-cast qa-style-editor qa-contact
-               cast-batch qa-cast-batch qa-sun qa-sun-editor)
+               cast-batch qa-cast-batch qa-sun qa-sun-editor
+               bevel qa-bevel qa-bevel-editor gravity-scale qa-gravity-scale)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -138,8 +139,9 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-profile-editor PRIVATE editor_core)
   target_link_libraries(test-qa-style-editor PRIVATE editor_core)
   target_link_libraries(test-qa-sun-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-bevel-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

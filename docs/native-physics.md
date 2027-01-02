@@ -26,6 +26,7 @@ By default, boxes are axis-aligned and angular motion is locked. In the inspecto
 | `entity.rotateBody` | false | Use the rotated collision box or allow disk and sphere spin |
 | `entity.angularVelocity` | [0, 0, 0] | World degrees per second, using only Z in planar modes |
 | `entity.mass` | 1 | Dynamic mass, from 0.0001 to 1,000,000 |
+| `entity.gravityScale` | 1 | Multiplier for uniform gravity, from −10 to 10 |
 | `entity.friction` | 0.5 | Coulomb coefficient, from 0 to 10 |
 | `entity.restitution` | 0.15 | Normal rebound ratio, from 0 to 1 |
 | `entity.category` | 1 | One or more membership bits in the range 1 to 2,147,483,647 |
@@ -33,6 +34,10 @@ By default, boxes are axis-aligned and angular motion is locked. In the inspecto
 | `entity.sensor` | false | Report overlaps without separating bodies or applying collision impulses |
 
 Body `none` and disabled entities are excluded. A `static` body stays fixed and its stored velocities are ignored. A `kinematic` body moves at its prescribed velocity and can push dynamic bodies. It retains its path even against static geometry. Only a `dynamic` body responds to gravity, damping and impulses.
+
+Set `gravityScale` on an entity to multiply the scene's uniform gravity on its active axes. With `physics.gravity` set to `[0, -8, 0]`, a dynamic body at scale `0.5` accelerates downward at 4 m/s² and one at `-1` accelerates upward at 8 m/s². At zero the body keeps its inertia. [Local fields](fields.md), damping and contact impulses still apply. Dynamic sensors follow the same gravity rule.
+
+`meridian-cli schema` reports the bounds and default under `gravityScale`. Inspect and patch expand an omitted value to 1, so a guarded patch can replace `/entities/0/gravityScale` on an older scene. Compact saves omit 1 and retain other values even if the body is currently static or disabled.
 
 Enable **Continuous collision** under Physics for fast translation or rotation. For a quickly rotating long, thin object raise **Substeps** and **Tick rate** as needed. The inspector reports substep and swept-impact counts while simulating.
 
@@ -137,15 +142,17 @@ These calls update velocities immediately. An omitted application point acts at 
 
 ## Method and limits
 
-For tick length Δt, dynamic velocity updates to (v + g Δt) exp(−damping Δt). The solver uses this velocity for the position update. Discrete motion aims for travel below 45% of each active diameter or extent. Angular subdivision also bounds the corner arc length and aims for at most 0.2 rad per increment. The broad phase sorts bounding intervals on the axis of greatest center spread and skips static-static comparisons.
+For tick length Δt, dynamic velocity updates to (v + s g Δt) exp(−damping Δt), where s is the body's gravity scale, g is uniform gravity and v includes any local field impulse. The solver uses this velocity for the position update. Discrete motion aims for travel below 45% of each active diameter or extent. Angular subdivision also bounds the corner arc length and aims for at most 0.2 rad per increment. The broad phase sorts bounding intervals on the axis of greatest center spread and skips static-static comparisons.
 
-The original axis-aligned solver remains the default when all active solid bodies have rotation locked and continuous collision is off. A rotated sensor can use its own orientation in either solver. Both solvers use geometric mean friction and the higher restitution. Rebound is suppressed for closing speeds up to 1.5 times the tick's normal gravitational speed change. Rigid support propagation reduces stack drift.
+The original axis-aligned solver remains the default when all active solid bodies have rotation locked and continuous collision is off. A rotated sensor can use its own orientation in either solver. Both solvers use geometric mean friction and the higher restitution.
+
+**Rebound.** To keep resting contacts from bouncing, both solvers suppress rebound for closing speeds up to `1.5 Δt |g·n| max(|sA|, |sB|, |sA − sB|)`. Here n is the contact normal. Each static or kinematic participant contributes a scale of zero. The difference term accounts for bodies accelerating toward each other under opposite gravity. The rigid solver uses a minimum threshold of 0.00001 m/s.
 
 **Rigid contact geometry.** Box pairs use separating axes from face normals plus the nine possible edge cross products in 3D. Clipping the incident face against the reference face produces up to two distinct points in 2D or eight in 3D. Edge contacts use closest points on supporting segments. Disk and sphere tests use distance to the nearest feature. An embedded ball escapes through the nearest box face.
 
 **Impulse resolution.** Point velocity includes the angular term ω × r. The normal and tangent effective masses include world inverse inertia at each lever arm. Iterative impulses project onto the nonnegative normal half-line and a Coulomb friction interval or disk. In 3D, both tangent axes share a step size equal to the reciprocal largest eigenvalue of the tangent velocity response to impulse. At convergence this makes sliding friction oppose the local slip direction. Fewer iterations can leave a residual slip or torque. Separate positional corrections prevent penetration correction from directly adding kinetic energy.
 
-**Support loads.** The axis-aligned solver tracks which contact anchors each box along each gravity component. After resolving a stack it adds the reactions transmitted through these links to the reported normal impulses. This path uses each local normal impulse for friction. Use the rigid solver for coupled angular and friction response. In the rigid solver a near-rest stack aligned with gravity can transfer both its load and its moment down to a fixed or kinematic support. A weighted combination of contact vertices places the resultant through the projected center of pressure. If the required center lies beyond a patch edge, the ordinary contact solver handles that patch and the object can tip. The initial load estimate uses one supporting patch per body, so load sharing between several supports is approximate.
+**Support loads.** The axis-aligned solver tracks which contact anchors each box along each gravity component. After resolving a stack it adds the reactions transmitted through these links to the reported normal impulses. This path uses each local normal impulse for friction. Use the rigid solver for coupled angular and friction response. In the rigid solver a near-rest stack aligned with gravity can transfer both its load and its moment to a fixed or kinematic support, including a ceiling under reversed gravity. A zero-scale body can transmit load. Pairs with opposing gravity rely on iterative contact resolution. A weighted combination of contact vertices places the resultant through the projected center of pressure. If the required center lies beyond a patch edge, the ordinary contact solver handles that patch and the object can tip. The initial load estimate uses one supporting patch per body, so load sharing between several supports is approximate.
 
 **Rotation.** Uniform solid inertia for a box uses Iₓₓ = m (sizeY² + sizeZ²) / 12 and cyclic permutations. A solid disk uses mR² / 2 and a solid sphere uses 2mR² / 5. The free asymmetric box uses an implicit midpoint solve in the principal frame with a matching Cayley rotation. Principal-axis, spherical and planar rotation use the angular exponential directly. The rigid solver works in double precision during a tick, then stores float transforms and velocities. Rotating physics poses wrap angles beyond one turn to keep precision. Authored animation keys retain their winding.
 

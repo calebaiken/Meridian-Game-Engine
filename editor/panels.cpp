@@ -682,6 +682,51 @@ void Studio::groupInspector() {
     if (button("Delete", half, 1))
         remove();
 }
+namespace {
+void inspectorHint(const char* text) {
+    if (I::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled) ||
+        (I::IsItemFocused() && I::GetIO().NavVisible))
+        I::SetTooltip("%s", text);
+}
+// Share the Size caption row without moving the XYZ fields or the folded
+// Face taper and Surface controls. Expansion belongs to this inspector only.
+bool bevelButton(ImFont* font, const Entity& box, bool tapering, bool& reveal) {
+    const auto key = I::GetID("###boxBevel");
+    auto* state = I::GetStateStorage();
+    bool open = state->GetBool(key);
+    const bool on = box.bevel.radius > 0;
+    const auto start = I::GetCursorScreenPos();
+    const float right = start.x + width();
+    I::PushFont(font, 16);
+    I::PushStyleVar(ImGuiStyleVar_FramePadding, {4, 0});
+    const float span = std::max(110.f, I::CalcTextSize("    Bevel   Off").x + 24);
+    I::SetCursorScreenPos({right - span, start.y - 3});
+    if (button(on ? "    Bevel   On###boxBevel" : "    Bevel   Off###boxBevel", span, on || open ? 1 : 3,
+               25)) {
+        open = !open;
+        state->SetBool(key, open);
+        reveal = open;
+    }
+    auto p = I::GetItemRectMin();
+    p.x += 13;
+    p.y += 12;
+    auto* dl = I::GetWindowDrawList();
+    const auto arrow = I::GetColorU32(ImGuiCol_Text);
+    if (open)
+        dl->AddTriangleFilled({p.x - 4, p.y - 2}, {p.x + 4, p.y - 2}, {p.x, p.y + 3}, arrow);
+    else
+        dl->AddTriangleFilled({p.x - 2, p.y - 4}, {p.x - 2, p.y + 4}, {p.x + 3, p.y}, arrow);
+    I::PopStyleVar();
+    I::PopFont();
+    inspectorHint(tapering     ? "Apply or cancel Face taper before editing the bevel."
+                  : box.locked ? "Unlock this box to edit its bevel."
+                  : !box.enabled
+                      ? "Show this box to edit its bevel."
+                      : "Round the edges before Face taper. The physics collider stays unchanged.");
+    I::SetCursorScreenPos(start);
+    return open;
+}
+} // namespace
 void Studio::inspector() {
     I::PushFont(bold, 19);
     I::AlignTextToFramePadding();
@@ -752,7 +797,67 @@ void Studio::inspector() {
             section("Transform");
             changed(vec("Position   (m)", e->position));
             changed(vec("Rotation   (°)", e->rotation, .35f));
+            const bool blocked = !e->enabled || drag.mode || viewMoved || taperEdit.entity;
+            bool bevelOpen = false, reveal = false;
+            if (e->shape == Shape::Box) {
+                I::BeginDisabled(blocked);
+                bevelOpen = bevelButton(ui, *e, taperEdit.entity != 0, reveal);
+                I::EndDisabled();
+            }
             changed(vec("Size   (m)", e->size, .01f, .001f, 100000));
+            if (bevelOpen) {
+                I::PushID("Bevel");
+                I::BeginDisabled(blocked);
+                auto& bevel = e->bevel;
+                int axis = e->size.y < e->size.x ? 1 : 0;
+                if (e->size.z < e->size[axis])
+                    axis = 2;
+                const float speed = std::max(.000001f, .0025f * e->size[axis]);
+                changed(number("Radius (m)", bevel.radius, speed, 0, maxBevelRadius, "%.5g"));
+                inspectorHint("Requested radius before Face taper. Zero keeps sharp edges.\n"
+                              "Ctrl + click to type metres. The shortest side includes Z in 2D and 2.5D.");
+                changed(integer("Steps / half arc", bevel.segments, 1, maxBevelSegments));
+                inspectorHint("1 to 8 steps per half arc. More steps make smoother edges and add triangles.");
+
+                const float effective = bevelRadius(*e);
+                const bool limited = effective < bevel.radius;
+                char summary[64];
+                if (limited)
+                    std::snprintf(summary, sizeof(summary), "Limited by %c to %.5g m", 'X' + axis, effective);
+                else if (effective > 0)
+                    std::snprintf(summary, sizeof(summary), "Effective  %.5g m", effective);
+                else
+                    std::snprintf(summary, sizeof(summary), "Sharp edges");
+                const float resetWidth = std::max(62.f, I::CalcTextSize("Reset").x + 16);
+                const float right = I::GetCursorPosX() + width();
+                I::PushFont(ui, 16);
+                I::AlignTextToFramePadding();
+                txt(limited ? gold : muted, summary);
+                I::PopFont();
+                if (I::GetItemRectMax().x + I::GetStyle().ItemSpacing.x <=
+                    I::GetWindowPos().x + right - resetWidth)
+                    I::SameLine(right - resetWidth);
+                I::BeginDisabled(bevel.radius == 0 && bevel.segments == BoxBevel{}.segments);
+                if (button("Reset", resetWidth, 3)) {
+                    bevel = {};
+                    commit("Bevel reset");
+                }
+                I::EndDisabled();
+                inspectorHint("Restore sharp edges and 3 steps per half arc.");
+                if (limited)
+                    note("49% of the shortest side. The requested radius is kept.");
+                if (bevel.radius > 0 && e->taper.scale != 1)
+                    note("Bevel is applied before taper.");
+                if (bevel.radius > 0 && e->body != Body::None)
+                    note(e->collider == Collider::Box ? "The box collider stays sharp."
+                                                      : "The sphere collider is unchanged.");
+                // Scroll once on expansion. Leave room for limit feedback without
+                // moving a field under the pointer during a drag.
+                if (reveal && I::GetCursorScreenPos().y > I::GetWindowPos().y + I::GetWindowHeight() - 12)
+                    I::SetScrollHereY(.65f);
+                I::EndDisabled();
+                I::PopID();
+            }
             taperControls(*e);
             section("Surface");
             if (e->shape == Shape::Cylinder || e->shape == Shape::Sphere) {
@@ -818,8 +923,12 @@ void Studio::inspector() {
         }
         if (e->body != Body::Static)
             changed(vec("Velocity   (m/s)", e->velocity));
-        if (e->body == Body::Dynamic)
+        if (e->body == Body::Dynamic) {
             changed(number("Mass (kg)", e->mass, .025f, .001f, 1e6f));
+            changed(number("Gravity scale", e->gravityScale, .01f, -10, 10, "%.2f×"));
+            inspectorHint("1× uses world gravity. 0× cancels it and negative values reverse it.\n"
+                          "Force fields and applied forces are unchanged.");
+        }
         changed(number("Friction", e->friction, .005f, 0, 10));
         changed(number("Bounce", e->restitution, .005f, 0, 1));
         dynamics(e);
