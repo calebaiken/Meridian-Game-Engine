@@ -1,0 +1,320 @@
+{
+  "actionCount": 0,
+  "adapter": "AMD Radeon(TM) Graphics",
+  "audioClips": 0,
+  "backend": "Direct3D 11",
+  "cameraKeys": 0,
+  "entityCount": 32,
+  "fieldCount": 0,
+  "fps": 24,
+  "frames": 24,
+  "gpuStates": {
+    "busy": 0,
+    "disjoint": 0,
+    "pending": 0,
+    "ready": 24,
+    "unavailable": 0
+  },
+  "height": 720,
+  "lightCount": 1,
+  "materialCount": 0,
+  "name": "Studio neutral references",
+  "ok": true,
+  "responseCount": 0,
+  "software": false,
+  "spriteClipCount": 0,
+  "summary": {
+    "cpuMs": {
+      "count": 24,
+      "max": 1.0492,
+      "median": 0.6609,
+      "min": 0.2592,
+      "p95": 0.9315
+    },
+    "gpuMs": {
+      "count": 24,
+      "max": 31.99076,
+      "median": 24.48202,
+      "min": 19.57272,
+      "p95": 31.38632
+    },
+    "prepareMs": {
+      "count": 24,
+      "max": 1.0061,
+      "median": 0.6267499999999999,
+      "min": 0.2458,
+      "p95": 0.8692
+    }
+  },
+  "time": 0.0,
+  "view": null,
+  "warmup": 3,
+  "width": 1280,
+  "sharedStats": {
+    "accumulationBytes": 0,
+    "animatedBytes": 0,
+    "assetBytes": 312120,
+    "assetLoads": 0,
+    "bloomBytes": 0,
+    "bloomPasses": 0,
+    "culled": 0,
+    "culledLights": 0,
+    "curves": {
+      "clipped": 0,
+      "maxSegments": 0,
+      "meshes": 0,
+      "minSegments": 0,
+      "saturated": 0
+    },
+    "draws": 3,
+    "exposureAnimatedBytes": 0,
+    "exposurePoses": 0,
+    "exposureSamples": 1,
+    "exposureViews": 1,
+    "instances": 31,
+    "internalHeight": 1080,
+    "internalWidth": 1920,
+    "lensSamples": 1,
+    "lightGridBytes": 130560,
+    "lightTileReferences": 8160,
+    "localLights": 1,
+    "mapLoads": 0,
+    "materialUpdates": 0,
+    "poseScratchBytes": 0,
+    "posesEvaluated": 0,
+    "rigBytes": 0,
+    "shadowAtlasBytes": 0,
+    "shadowDraws": 3,
+    "shadowFaceDraws": 0,
+    "shadowFaces": 0,
+    "shadowInstances": 21,
+    "shadowSize": 3072,
+    "skyBytes": 0,
+    "skyLoads": 0,
+    "targetBytes": 74612736,
+    "triangles": 101504,
+    "unshadowedByBudget": 0,
+    "uploadBytes": 4992,
+    "visible": 31
+  },
+  "timings": [
+    {
+      "cpuMs": 0.5475,
+      "gpuMs": 24.1886,
+      "gpuState": "ready",
+      "prepareMs": 0.4849,
+      "serial": 1,
+      "time": 0.0,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.2592,
+      "gpuMs": 21.3098,
+      "gpuState": "ready",
+      "prepareMs": 0.2458,
+      "serial": 2,
+      "time": 0.041666666666666664,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.5076,
+      "gpuMs": 20.83668,
+      "gpuState": "ready",
+      "prepareMs": 0.4816,
+      "serial": 3,
+      "time": 0.08333333333333333,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.5977,
+      "gpuMs": 25.06072,
+      "gpuState": "ready",
+      "prepareMs": 0.5708,
+      "serial": 4,
+      "time": 0.125,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.6883,
+      "gpuMs": 20.89272,
+      "gpuState": "ready",
+      "prepareMs": 0.6526,
+      "serial": 5,
+      "time": 0.16666666666666666,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.567,
+      "gpuMs": 19.57272,
+      "gpuState": "ready",
+      "prepareMs": 0.5397,
+      "serial": 6,
+      "time": 0.20833333333333334,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.7538,
+      "gpuMs": 24.51052,
+      "gpuState": "ready",
+      "prepareMs": 0.7287,
+      "serial": 7,
+      "time": 0.25,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.6606,
+      "gpuMs": 21.21616,
+      "gpuState": "ready",
+      "prepareMs": 0.6271,
+      "serial": 8,
+      "time": 0.2916666666666667,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.7491,
+      "gpuMs": 21.04604,
+      "gpuState": "ready",
+      "prepareMs": 0.7111,
+      "serial": 9,
+      "time": 0.3333333333333333,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.694,
+      "gpuMs": 22.56112,
+      "gpuState": "ready",
+      "prepareMs": 0.6529,
+      "serial": 10,
+      "time": 0.375,
+      "view": "free"
+    },
+    {
+      "cpuMs": 1.0492,
+      "gpuMs": 26.24768,
+      "gpuState": "ready",
+      "prepareMs": 1.0061,
+      "serial": 11,
+      "time": 0.4166666666666667,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.8471,
+      "gpuMs": 24.464,
+      "gpuState": "ready",
+      "prepareMs": 0.8158,
+      "serial": 12,
+      "time": 0.4583333333333333,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.6527,
+      "gpuMs": 24.50004,
+      "gpuState": "ready",
+      "prepareMs": 0.5995,
+      "serial": 13,
+      "time": 0.5,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.5032,
+      "gpuMs": 27.52492,
+      "gpuState": "ready",
+      "prepareMs": 0.4804,
+      "serial": 14,
+      "time": 0.5416666666666666,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.4278,
+      "gpuMs": 25.94276,
+      "gpuState": "ready",
+      "prepareMs": 0.4105,
+      "serial": 15,
+      "time": 0.5833333333333334,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.5572,
+      "gpuMs": 27.56204,
+      "gpuState": "ready",
+      "prepareMs": 0.5268,
+      "serial": 16,
+      "time": 0.625,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.7271,
+      "gpuMs": 31.38632,
+      "gpuState": "ready",
+      "prepareMs": 0.6899,
+      "serial": 17,
+      "time": 0.6666666666666666,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.7114,
+      "gpuMs": 28.49816,
+      "gpuState": "ready",
+      "prepareMs": 0.6707,
+      "serial": 18,
+      "time": 0.7083333333333334,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.6612,
+      "gpuMs": 31.99076,
+      "gpuState": "ready",
+      "prepareMs": 0.6264,
+      "serial": 19,
+      "time": 0.75,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.6173,
+      "gpuMs": 28.26756,
+      "gpuState": "ready",
+      "prepareMs": 0.5934,
+      "serial": 20,
+      "time": 0.7916666666666666,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.5457,
+      "gpuMs": 27.72268,
+      "gpuState": "ready",
+      "prepareMs": 0.5157,
+      "serial": 21,
+      "time": 0.8333333333333334,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.8438,
+      "gpuMs": 23.83644,
+      "gpuState": "ready",
+      "prepareMs": 0.8003,
+      "serial": 22,
+      "time": 0.875,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.9315,
+      "gpuMs": 22.51192,
+      "gpuState": "ready",
+      "prepareMs": 0.8692,
+      "serial": 23,
+      "time": 0.9166666666666666,
+      "view": "free"
+    },
+    {
+      "cpuMs": 0.6882,
+      "gpuMs": 21.60468,
+      "gpuState": "ready",
+      "prepareMs": 0.6507,
+      "serial": 24,
+      "time": 0.9583333333333334,
+      "view": "free"
+    }
+  ],
+  "source": "docs/checks/studio.meridian",
+  "note": "One offscreen sequence on a shared Windows host. Each row has the same workload. No presentation or pacing."
+}

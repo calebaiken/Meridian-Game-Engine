@@ -1,0 +1,225 @@
+{
+  "engine": "ac6850a29c9cd425f010fe02a22dc43f295de46b81f2498292a2e789ca021494",
+  "scene": "a69de1e7821ba80d871942ce9894d8efb463f3ca2a9ab545a258660e554ca227",
+  "width": 1280,
+  "height": 720,
+  "renders": {
+    "authored-hardware": {
+      "adapter": "AMD Radeon(TM) Graphics",
+      "sha256": "f3c16693be1ab8463b98080fc62dcb9da3d839f9b3d5a327d5685273b1f36eac",
+      "triangles": 24300,
+      "draws": 13,
+      "shadowDraws": 13,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 516752,
+      "targetBytes": 74612736
+    },
+    "authored-warp": {
+      "adapter": "Microsoft Basic Render Driver",
+      "sha256": "fd82312fd27101dd6ea4715f7d53659d03f0673fa89d220e14f5e34a129d54fa",
+      "triangles": 24300,
+      "draws": 13,
+      "shadowDraws": 13,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 516752,
+      "targetBytes": 74612736
+    },
+    "zero-hardware": {
+      "adapter": "AMD Radeon(TM) Graphics",
+      "sha256": "7be602e69146645a69b976d456ae4d3802a1995fc910ce9a4ec03ddf01c18d04",
+      "triangles": 24300,
+      "draws": 13,
+      "shadowDraws": 13,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 516752,
+      "targetBytes": 74612736
+    },
+    "zero-warp": {
+      "adapter": "Microsoft Basic Render Driver",
+      "sha256": "c8c918d70fb1c16c48f51881b53013520312ca3e4aaaefb3e7f2acd9cd7f7ef4",
+      "triangles": 24300,
+      "draws": 13,
+      "shadowDraws": 13,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 516752,
+      "targetBytes": 74612736
+    },
+    "wide-hardware": {
+      "adapter": "AMD Radeon(TM) Graphics",
+      "sha256": "e37a614e9ff85a0f7017bd366d5fd704da78f2c75c541bb7be07e8a2dce62d39",
+      "triangles": 24300,
+      "draws": 13,
+      "shadowDraws": 13,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 516752,
+      "targetBytes": 74612736
+    },
+    "wide-warp": {
+      "adapter": "Microsoft Basic Render Driver",
+      "sha256": "24df6e27c61ceaf6e23f376b48fe5b13e1819d050b081b46025ec462f5637591",
+      "triangles": 24300,
+      "draws": 13,
+      "shadowDraws": 13,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 516752,
+      "targetBytes": 74612736
+    },
+    "sharp-hardware": {
+      "adapter": "AMD Radeon(TM) Graphics",
+      "sha256": "cf03645c04869a0863cc408f4793b6657a93a3a02d782623ccfca29faf72852f",
+      "triangles": 8076,
+      "draws": 9,
+      "shadowDraws": 9,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 147504,
+      "targetBytes": 74612736
+    },
+    "sharp-warp": {
+      "adapter": "Microsoft Basic Render Driver",
+      "sha256": "7f0df02f34caeb7dd0e12c0eeb3e1f63cf684a10bb887e9c89f5b39f886451aa",
+      "triangles": 8076,
+      "draws": 9,
+      "shadowDraws": 9,
+      "visible": 50,
+      "uploadBytes": 7488,
+      "assetBytes": 147504,
+      "targetBytes": 74612736
+    }
+  },
+  "pixelDeltas": {
+    "hardware zero / sharp": {
+      "changed": 188100,
+      "overTwoCodes": 154647,
+      "peak": 232,
+      "meanMaxChannelError": 8.6006152
+    },
+    "hardware authored / zero": {
+      "changed": 2403,
+      "overTwoCodes": 1144,
+      "peak": 20,
+      "meanMaxChannelError": 0.0115039
+    },
+    "hardware wide / zero": {
+      "changed": 8785,
+      "overTwoCodes": 3619,
+      "peak": 38,
+      "meanMaxChannelError": 0.0575857
+    },
+    "warp zero / sharp": {
+      "changed": 187632,
+      "overTwoCodes": 154459,
+      "peak": 232,
+      "meanMaxChannelError": 8.6033322
+    },
+    "warp authored / zero": {
+      "changed": 2391,
+      "overTwoCodes": 1143,
+      "peak": 20,
+      "meanMaxChannelError": 0.0114963
+    },
+    "warp wide / zero": {
+      "changed": 8794,
+      "overTwoCodes": 3572,
+      "peak": 38,
+      "meanMaxChannelError": 0.057474
+    },
+    "hardware / warp authored": {
+      "changed": 208269,
+      "overTwoCodes": 49,
+      "peak": 93,
+      "meanMaxChannelError": 0.2268576
+    },
+    "hardware / warp zero": {
+      "changed": 208303,
+      "overTwoCodes": 49,
+      "peak": 93,
+      "meanMaxChannelError": 0.2268934
+    },
+    "hardware / warp sharp": {
+      "changed": 203795,
+      "overTwoCodes": 79,
+      "peak": 93,
+      "meanMaxChannelError": 0.2221593
+    },
+    "hardware / warp wide": {
+      "changed": 208079,
+      "overTwoCodes": 49,
+      "peak": 93,
+      "meanMaxChannelError": 0.2266504
+    }
+  },
+  "edgeCheck": {
+    "pixelsOverTwoCodes": 49,
+    "peakDifferenceAndLocation": [
+      93,
+      547,
+      177
+    ],
+    "minimumNeighborhoodContrast": 24,
+    "exceedingLocalContrast": 0,
+    "metric": "Local contrast is the largest channel span in either device's 3 by 3 neighborhood. Coordinates start at the top left."
+  },
+  "legend": {
+    "authored": "2.1 degrees, 9 bevels",
+    "zero": "0 degrees, same bevels",
+    "wide": "5 degrees, same bevels",
+    "sharp": "0 degrees, all bevels removed",
+    "pixelDeltas": "Maximum absolute RGB code difference per pixel over the complete 1280 by 720 image. Counts quantify changes, not quality."
+  },
+  "calibration": {
+    "hardware": {
+      "barrel.png": "077791e42bc3c8f76a9c55c5d5e977ffcc299fb2d79a8a7dda14ad5e3708d63b",
+      "coarse.png": "2a93f9014a94055d8e3599ac9670dbd939fa95d9aa66d169271fa37d8e357de6",
+      "fine.png": "75846e001d00d4035df47537c107120bdf7e754bc864b12938f5c266489e571b",
+      "flat.png": "75846e001d00d4035df47537c107120bdf7e754bc864b12938f5c266489e571b",
+      "layered.png": "a840b61eb39bbec011487e019a10f22f353636ef8e460a217b6c139b17ccc123",
+      "material-beveled.png": "6f47722f0d6b17e51f65bd014472a26b124cb6bd15a07a2e7d562b8e6131e55a",
+      "material-sharp.png": "9d218aeba293875ae3979a1ba5eb8a75099dbf2faea3c9b2b0b4f6a2fe5a03cd",
+      "overhead.png": "b2d0d17b0d6fc5af973917607440c8f70bf56f85782c5b69c3a309ec7cc74bc3",
+      "posed-average.png": "a3ee8312d05bf8bcd364f63ec3fc5db9454bb2a93396e974e0ec5a9c7aeb069e",
+      "rotated-taper.png": "3b8498135cb8058df65079b522514670354d2b18f207303c8dfd9cc228d3a302",
+      "shadow-round.png": "0a36a4911a0f11e936e06e27ca05ae241128aee059acd3730745e7b47a25999f",
+      "shadow-sharp.png": "a4dd479748f92a98e5162722bd6fb823733b066dd30d9a4adbeea42c623695ef",
+      "shadow-taper.png": "8331e5c397d03f709d90614d0dabde5d74434eb0059d325eaa3b9a474cd5fde5",
+      "sharp.png": "a21763146bfd52553f08df056469327fd112d4a96eebb708071638737608a406",
+      "side.png": "2a9bb72bb9d471558adc36350b001c40f9451c0c09dfa54b1c612df82d16c293",
+      "tangent.png": "7ba0ad1aa763465837d51efc0a767dd021a41265598cdaeafe9edd5740722bc9",
+      "tapered-barrel.png": "0779a22cde90492eaf1c2d6f80e3bdda9a67645f3cd9749e35f685fae82557bf",
+      "uv.png": "8ca320151b4f6ea7537f36272d734201083a9a54c93febea4622d765c28e254e"
+    },
+    "warp": {
+      "barrel.png": "077791e42bc3c8f76a9c55c5d5e977ffcc299fb2d79a8a7dda14ad5e3708d63b",
+      "coarse.png": "2a93f9014a94055d8e3599ac9670dbd939fa95d9aa66d169271fa37d8e357de6",
+      "fine.png": "75846e001d00d4035df47537c107120bdf7e754bc864b12938f5c266489e571b",
+      "flat.png": "75846e001d00d4035df47537c107120bdf7e754bc864b12938f5c266489e571b",
+      "layered.png": "a840b61eb39bbec011487e019a10f22f353636ef8e460a217b6c139b17ccc123",
+      "material-beveled.png": "52cf6b967926c25e2f54c2041ec5002aef9ae526e30d01063e8f518d238aeca5",
+      "material-sharp.png": "4a928d5936a47e9405c79ef78f4e3f87e87d5718b68e527ce58e7521fdcab58c",
+      "overhead.png": "7c6f5a6baaa25f68f3fc40071b7ba4fdb76e412ec9349772035299c9ee6f6f2b",
+      "posed-average.png": "a3ee8312d05bf8bcd364f63ec3fc5db9454bb2a93396e974e0ec5a9c7aeb069e",
+      "rotated-taper.png": "3b8498135cb8058df65079b522514670354d2b18f207303c8dfd9cc228d3a302",
+      "shadow-round.png": "2c922d9c581891b0c0cc428d34e49315cc553e73111c43608c6a2c9db4d0d2e4",
+      "shadow-sharp.png": "0e9ffb7b7e44dcbfd1d1dcdfac6f5feadd673ef528868712579f74cca1e3b56d",
+      "shadow-taper.png": "a6212128c855de364aaa5f929cd94afb6ea8a96352e117c0adf181aa731d0169",
+      "sharp.png": "a21763146bfd52553f08df056469327fd112d4a96eebb708071638737608a406",
+      "side.png": "84e28354184595c6911dd912ebff007faa0c93bba37453f500ebbc2bf22c05de",
+      "tangent.png": "18bdc0fb072acd162be9c7d39170d343443f6439170d7e75e90b9d6ebb922a2d",
+      "tapered-barrel.png": "0779a22cde90492eaf1c2d6f80e3bdda9a67645f3cd9749e35f685fae82557bf",
+      "uv.png": "76cad152908be2bf4d6cb1824df96ef05c34d964bda3d4764eaae4d6dfe94848"
+    }
+  },
+  "physics": {
+    "traceBytes": 44877744,
+    "sha256": "484a7d8410f7e43a109008511888b6ad2ab4515b98566d0dc4f25da38b0aae17",
+    "referenceExecutableSHA256": "438fb48df9ffb0b57d8f610899ce7995d65179892996f074da198a90fc28e6aa",
+    "candidateExecutableSHA256": "6f93e389a668a03c8e12bd86f9837bce042ab1b6b3117835d26f8bfcc008ca25",
+    "ticks": 3888
+  }
+}
