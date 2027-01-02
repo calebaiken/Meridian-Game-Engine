@@ -7,8 +7,8 @@ cbuffer Frame : register(b0) {
     float4 sunlight, fog; // sunlight.w maps sun depth differences to penumbra radii in UV
     float4 post; // bloom intensity, threshold, shutter weight, nearest caster depth
     float4 cameraAxis; // world forward, w=1 for fixed orthographic 3D and 2.5D
-    float4 pupil; // NDC shift XY, focus depth, reserved
-    float4 eyeOffset; // world-space displacement relative to the central eye
+    float4 pupil; // lens shear XY, focus depth, raster shift X in NDC
+    float4 eyeOffset; // world-space pupil XYZ, raster shift Y in NDC
     float4 sunBounds; // conservative light-space XY bounds, including the filter
     uint dimension, style, selected, flags;
 };
@@ -76,6 +76,7 @@ Surface meshVS(Vertex v, Instance data) {
     // Parallel lens rays intersect on the focus plane. Keeping the offset
     // out of the world-space translation preserves tiny pupils at distance.
     o.position.xy+=pupil.xy*(o.position.w-pupil.z);
+    o.position.xy+=float2(pupil.w,eyeOffset.w)*o.position.w;
     o.tangent=float4(dot(t,data.a.xyz),dot(t,data.b.xyz),dot(t,data.c.xyz),v.tangent.w);
     o.color=v.color;
     o.normal=float3(dot(n,data.a.xyz),dot(n,data.b.xyz),dot(n,data.c.xyz));
@@ -300,6 +301,7 @@ float lattice(float2 p,float2 footprint,float spacing) {
 }
 float4 backdropPS(Fullscreen input):SV_Target {
     float2 ndc=input.uv*float2(2,-2)+float2(-1,1);
+    ndc-=float2(pupil.w,eyeOffset.w);
     float3 bg=backgroundAmbient.rgb;
     bg=bg*(1.03+.16*ndc.y-.08*dot(ndc,ndc))+float3(.013,.01,.022)*(1-saturate(length(ndc)));
     if(!(flags&65))return float4(displayLinearToScene(fromDisplay(bg)),1);
@@ -363,7 +365,8 @@ float3 sampleOffset(int2 p,int2 offset,float centerZ,float2 pixelSize,float2 ray
 // when estimating the tangent plane and attenuate occlusion in world units.
 float occlusion(int2 p,float centerZ) {
     float2 pixelSize=float2(2,-2)/(resolution.xy*projection.xy);
-    float2 ray=fixedView()?0:(p+.5)*pixelSize+(float2(-1,1)-pupil.xy)/projection.xy;
+    float2 ray=fixedView()?0:(p+.5)*pixelSize+
+        (float2(-1,1)-pupil.xy-float2(pupil.w,eyeOffset.w))/projection.xy;
     float3 l=-sampleOffset(p,int2(-1,0),centerZ,pixelSize,ray);
     float3 r=sampleOffset(p,int2(1,0),centerZ,pixelSize,ray);
     float3 b=-sampleOffset(p,int2(0,-1),centerZ,pixelSize,ray);

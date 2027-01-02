@@ -1,4 +1,5 @@
 #include "engine/shutter.hpp"
+#include "engine/subpixel.hpp"
 #include "engine/camera.hpp"
 #include "engine/pose_lookup.hpp"
 #include <algorithm>
@@ -7,13 +8,16 @@
 
 namespace meridian {
 ShutterPlan::ShutterPlan(const Scene& scene, int fps, Shutter shutter)
-    : duration_(scene.duration), samples_(shutter.samples), lensSamples_(shutter.lensSamples) {
+    : duration_(scene.duration), samples_(shutter.samples), lensSamples_(shutter.lensSamples),
+      spatialSamples_(shutter.spatialSamples) {
     if (fps < 1 || fps > 240)
         throw std::invalid_argument("Shutter frame rate must be 1 to 240 fps");
     if (samples_ < 1 || samples_ > 32)
         throw std::invalid_argument("Shutter samples must be 1 to 32");
     if (lensSamples_ < minLensSamples || lensSamples_ > maxLensSamples)
         throw std::invalid_argument("Lens samples must be 2 to 64");
+    if (!validSubpixelCount(spatialSamples_))
+        throw std::invalid_argument("Spatial samples must be 1, 4, 8 or 16");
     if (!(shutter.degrees >= 0 && shutter.degrees <= 360))
         throw std::invalid_argument("Shutter angle must be 0 to 360 degrees");
     if (!(duration_ >= .25 && duration_ <= 3600))
@@ -23,8 +27,9 @@ ShutterPlan::ShutterPlan(const Scene& scene, int fps, Shutter shutter)
     // Preflight the whole shot. A collapsed shutter still samples the pupil
     // once at the requested time. Sharp or orthographic times need one view.
     const int times = halfWidth_ == 0 ? 1 : samples_;
-    if (times * lensSamples_ > maxExposureViews && hasAperture(scene))
-        throw std::invalid_argument("Shutter times and lens samples exceed the 256-view exposure limit");
+    const int views = times * spatialSamples_;
+    if (views > maxExposureViews || (views * lensSamples_ > maxExposureViews && hasAperture(scene)))
+        throw std::invalid_argument("Shutter, spatial and lens samples exceed the 256-view exposure limit");
 
     // Before a track's first key the sampler already holds its first pose.
     // A cut therefore needs two keys, even if the first key has a cut flag.
@@ -69,6 +74,7 @@ Exposure ShutterPlan::at(double seconds) const {
     Exposure result;
     result.times[0] = seconds;
     result.lensSamples = lensSamples_;
+    result.spatialSamples = spatialSamples_;
     if (halfWidth_ == 0)
         return result;
 

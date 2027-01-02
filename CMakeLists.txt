@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(Meridian VERSION 0.19.0 LANGUAGES CXX)
+project(Meridian VERSION 0.20.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/out")
@@ -89,7 +89,8 @@ if(BUILD_TESTING)
                qa-crossfade qa-crossfade-render qa-crossfade-editor qa-transition-shutter
                qa-aac-preroll
                movie-clock qa-movie-clock
-               audio-envelope qa-audio-envelope qa-audio-editor)
+               audio-envelope qa-audio-envelope qa-audio-editor
+               subpixel qa-subpixel qa-spatial-render qa-spatial-editor)
     add_executable(test-${test} tests/${test}.cpp)
     target_link_libraries(test-${test} PRIVATE meridian)
     add_test(NAME ${test} COMMAND test-${test})
@@ -146,8 +147,9 @@ if(BUILD_TESTING)
   target_link_libraries(test-qa-bevel-editor PRIVATE editor_core)
   target_link_libraries(test-qa-crossfade-editor PRIVATE editor_core)
   target_link_libraries(test-qa-audio-editor PRIVATE editor_core)
+  target_link_libraries(test-qa-spatial-editor PRIVATE editor_core)
   add_test(NAME qa-dynamics-accuracy COMMAND test-qa-dynamics --accuracy)
-  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor qa-crossfade-editor qa-audio-editor
+  set_tests_properties(editor qa-workbench qa-camera-editor qa-shutter-editor qa-pivots qa-taper-editor qa-color-editor qa-detail-editor qa-lens-editor qa-profile-editor qa-style-editor qa-sun-editor qa-bevel-editor qa-crossfade-editor qa-audio-editor qa-spatial-editor
     PROPERTIES FAIL_REGULAR_EXPRESSION "imgui-error")
 endif()
 install(TARGETS MeridianStudio MeridianPlayer meridian-cli RUNTIME DESTINATION .)

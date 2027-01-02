@@ -50,6 +50,7 @@ struct RenderStats {
     // color passes, pose evaluations and animated bytes for the entire image.
     uint32_t exposureSamples = 1;
     uint32_t lensSamples = 1, exposureViews = 1;
+    uint32_t spatialSamples = 1; // Per internal pixel, independent of lens and shutter counts.
     uint64_t exposurePoses = 0, exposureAnimatedBytes = 0;
     uint64_t accumulationBytes = 0;
 };
@@ -98,7 +99,8 @@ class Renderer {
     // and invalidates the unfinished image. Multi-tap images have no pick ID.
     void drawExposure(Scene& scratch, int width, int height, const Exposure&);
     // Current pose, including unkeyed edits. No sampling of recorded tracks.
-    void drawStill(const Scene&, int width, int height, int lensSamples = defaultLensSamples);
+    void drawStill(const Scene&, int width, int height, int lensSamples = defaultLensSamples,
+                   int spatialSamples = 1);
     ID3D11ShaderResourceView* view() const;
     // Explicitly load a sheet outside the viewport, reusing a resident asset.
     // Throws on failure. Leaves the latest draw and its statistics untouched.

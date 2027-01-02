@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "name": "Subpixel strips | 640 x 360",
+  "dimension": "3D",
+  "style": "realistic",
+  "duration": 1,
+  "renderScale": 1,
+  "camera": {
+    "position": [
+      0,
+      0,
+      -12
+    ],
+    "target": [
+      0,
+      0,
+      0
+    ],
+    "view": "topDown",
+    "span": 3.6,
+    "apertureMm": 0
+  },
+  "environment": {
+    "ambient": 0,
+    "exposure": 1,
+    "bloom": 0,
+    "fog": 0,
+    "sun": [
+      0,
+      0.8,
+      -0.6
+    ],
+    "sunColor": [
+      1,
+      1,
+      1
+    ],
+    "intensity": 0.026,
+    "shadows": false
+  },
+  "materials": [
+    {
+      "id": 1,
+      "name": "Printed surface",
+      "unlit": true
+    }
+  ],
+  "entities": [
+    {"id": 1, "name": "Indigo backplate", "shape": "box", "position": [0.0, -0.08, 0.0], "size": [8, 0.08, 5], "color": [0.09411765, 0.13333333, 0.16862745], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 2, "name": "Clear reference", "shape": "box", "position": [-2.96, 0.02, 1.58], "size": [0.16, 0.02, 0.08], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 3, "name": "Fixed +7 | 0.5 px", "shape": "box", "position": [-2.12, 0.02, 1.2075], "size": [1.48, 0.02, 0.005], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 7, 0]},
+    {"id": 4, "name": "Fixed +7 | 0.875 px", "shape": "box", "position": [-2.12, 0.02, 1.1175], "size": [1.48, 0.02, 0.00875], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 7, 0]},
+    {"id": 5, "name": "Fixed +7 | 1.5 px", "shape": "box", "position": [-2.12, 0.02, 1.0275], "size": [1.48, 0.02, 0.015], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 7, 0]},
+    {"id": 6, "name": "Fixed +7 | guard", "shape": "box", "position": [-1.7475, 0.065, 1.0517628], "size": [0.0625, 0.034, 0.38], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 7, "name": "Fixed -17 | 0.5 px", "shape": "box", "position": [0.0, 0.02, 1.2075], "size": [1.48, 0.02, 0.005], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, -17, 0]},
+    {"id": 8, "name": "Fixed -17 | 0.875 px", "shape": "box", "position": [0.0, 0.02, 1.1175], "size": [1.48, 0.02, 0.00875], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, -17, 0]},
+    {"id": 9, "name": "Fixed -17 | 1.5 px", "shape": "box", "position": [0.0, 0.02, 1.0275], "size": [1.48, 0.02, 0.015], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, -17, 0]},
+    {"id": 10, "name": "Fixed -17 | guard", "shape": "box", "position": [0.3725, 0.065, 1.2113847], "size": [0.0625, 0.034, 0.38], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 11, "name": "Fixed +36 | 0.5 px", "shape": "box", "position": [2.12, 0.02, 1.2075], "size": [1.48, 0.02, 0.005], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 36, 0]},
+    {"id": 12, "name": "Fixed +36 | 0.875 px", "shape": "box", "position": [2.12, 0.02, 1.1175], "size": [1.48, 0.02, 0.00875], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 36, 0]},
+    {"id": 13, "name": "Fixed +36 | 1.5 px", "shape": "box", "position": [2.12, 0.02, 1.0275], "size": [1.48, 0.02, 0.015], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 36, 0]},
+    {"id": 14, "name": "Fixed +36 | guard", "shape": "box", "position": [2.4925, 0.065, 0.8268629], "size": [0.0625, 0.034, 0.38], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 15, "name": "Travel +7 | 0.5 px", "shape": "box", "position": [-2.12, 0.02, -0.1125], "size": [1.48, 0.02, 0.005], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 7, 0], "keys": [{"time": 0, "position": [-2.12, 0.02, -0.1125], "size": [1.48, 0.02, 0.005], "rotation": [0, 7, 0]}, {"time": 1, "position": [-2.12, 0.02, -0.1525], "size": [1.48, 0.02, 0.005], "rotation": [0, 7, 0]}]},
+    {"id": 16, "name": "Travel +7 | 0.875 px", "shape": "box", "position": [-2.12, 0.02, -0.2025], "size": [1.48, 0.02, 0.00875], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 7, 0], "keys": [{"time": 0, "position": [-2.12, 0.02, -0.2025], "size": [1.48, 0.02, 0.00875], "rotation": [0, 7, 0]}, {"time": 1, "position": [-2.12, 0.02, -0.2425], "size": [1.48, 0.02, 0.00875], "rotation": [0, 7, 0]}]},
+    {"id": 17, "name": "Travel +7 | 1.5 px", "shape": "box", "position": [-2.12, 0.02, -0.2925], "size": [1.48, 0.02, 0.015], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 7, 0], "keys": [{"time": 0, "position": [-2.12, 0.02, -0.2925], "size": [1.48, 0.02, 0.015], "rotation": [0, 7, 0]}, {"time": 1, "position": [-2.12, 0.02, -0.3325], "size": [1.48, 0.02, 0.015], "rotation": [0, 7, 0]}]},
+    {"id": 18, "name": "Travel +7 | guard", "shape": "box", "position": [-1.7475, 0.065, -0.2682372], "size": [0.0625, 0.034, 0.38], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 19, "name": "Travel -17 | 0.5 px", "shape": "box", "position": [0.0, 0.02, -0.1125], "size": [1.48, 0.02, 0.005], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, -17, 0], "keys": [{"time": 0, "position": [0.0, 0.02, -0.1125], "size": [1.48, 0.02, 0.005], "rotation": [0, -17, 0]}, {"time": 1, "position": [0.0, 0.02, -0.1525], "size": [1.48, 0.02, 0.005], "rotation": [0, -17, 0]}]},
+    {"id": 20, "name": "Travel -17 | 0.875 px", "shape": "box", "position": [0.0, 0.02, -0.2025], "size": [1.48, 0.02, 0.00875], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, -17, 0], "keys": [{"time": 0, "position": [0.0, 0.02, -0.2025], "size": [1.48, 0.02, 0.00875], "rotation": [0, -17, 0]}, {"time": 1, "position": [0.0, 0.02, -0.2425], "size": [1.48, 0.02, 0.00875], "rotation": [0, -17, 0]}]},
+    {"id": 21, "name": "Travel -17 | 1.5 px", "shape": "box", "position": [0.0, 0.02, -0.2925], "size": [1.48, 0.02, 0.015], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, -17, 0], "keys": [{"time": 0, "position": [0.0, 0.02, -0.2925], "size": [1.48, 0.02, 0.015], "rotation": [0, -17, 0]}, {"time": 1, "position": [0.0, 0.02, -0.3325], "size": [1.48, 0.02, 0.015], "rotation": [0, -17, 0]}]},
+    {"id": 22, "name": "Travel -17 | guard", "shape": "box", "position": [0.3725, 0.065, -0.1086153], "size": [0.0625, 0.034, 0.38], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 23, "name": "Travel +36 | 0.5 px", "shape": "box", "position": [2.12, 0.02, -0.1125], "size": [1.48, 0.02, 0.005], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 36, 0], "keys": [{"time": 0, "position": [2.12, 0.02, -0.1125], "size": [1.48, 0.02, 0.005], "rotation": [0, 36, 0]}, {"time": 1, "position": [2.12, 0.02, -0.1525], "size": [1.48, 0.02, 0.005], "rotation": [0, 36, 0]}]},
+    {"id": 24, "name": "Travel +36 | 0.875 px", "shape": "box", "position": [2.12, 0.02, -0.2025], "size": [1.48, 0.02, 0.00875], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 36, 0], "keys": [{"time": 0, "position": [2.12, 0.02, -0.2025], "size": [1.48, 0.02, 0.00875], "rotation": [0, 36, 0]}, {"time": 1, "position": [2.12, 0.02, -0.2425], "size": [1.48, 0.02, 0.00875], "rotation": [0, 36, 0]}]},
+    {"id": 25, "name": "Travel +36 | 1.5 px", "shape": "box", "position": [2.12, 0.02, -0.2925], "size": [1.48, 0.02, 0.015], "color": [0.89019608, 0.85882353, 0.76470588], "castShadow": false, "material": 1, "metallic": 0, "rotation": [0, 36, 0], "keys": [{"time": 0, "position": [2.12, 0.02, -0.2925], "size": [1.48, 0.02, 0.015], "rotation": [0, 36, 0]}, {"time": 1, "position": [2.12, 0.02, -0.3325], "size": [1.48, 0.02, 0.015], "rotation": [0, 36, 0]}]},
+    {"id": 26, "name": "Travel +36 | guard", "shape": "box", "position": [2.4925, 0.065, -0.4931371], "size": [0.0625, 0.034, 0.38], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 27, "name": "Fixed | steel roller", "shape": "cylinder", "position": [-1.58, 0.14, -1.2225], "size": [0.27, 2.42, 0.27], "color": [0.84, 0.84, 0.84], "castShadow": false, "segments": 128, "metallic": 1, "roughness": 0.2, "emission": 0.067, "rotation": [0, 0, -90]},
+    {"id": 28, "name": "Fixed | roller guard", "shape": "box", "position": [-1.2175, 0.31, -1.2425], "size": [0.0825, 0.03, 0.5], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0},
+    {"id": 29, "name": "Travel | steel roller", "shape": "cylinder", "position": [1.58, 0.14, -1.2225], "size": [0.27, 2.42, 0.27], "color": [0.84, 0.84, 0.84], "castShadow": false, "segments": 128, "metallic": 1, "roughness": 0.2, "emission": 0.067, "rotation": [0, 0, -90], "keys": [{"time": 0, "position": [1.58, 0.14, -1.2225], "size": [0.27, 2.42, 0.27], "rotation": [0, 0, -90]}, {"time": 1, "position": [1.58, 0.14, -1.2625], "size": [0.27, 2.42, 0.27], "rotation": [0, 0, -90]}]},
+    {"id": 30, "name": "Travel | roller guard", "shape": "box", "position": [1.9425, 0.31, -1.2425], "size": [0.0825, 0.03, 0.5], "color": [0.85882353, 0.34901961, 0.20784314], "castShadow": false, "material": 1, "metallic": 0}
+  ]
+}

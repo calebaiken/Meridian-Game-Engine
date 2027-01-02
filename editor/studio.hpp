@@ -144,14 +144,17 @@ class Studio {
         int samples = 8;
         float angle = 180;
         int lensSamples = defaultLensSamples;
-        Shutter settings() const noexcept { return {enabled ? samples : 1, angle, lensSamples}; }
+        int spatialSamples = 1;
+        Shutter settings() const noexcept {
+            return {enabled ? samples : 1, angle, lensSamples, spatialSamples};
+        }
         int draws() const noexcept { return enabled && angle > 0 ? samples : 1; }
     } movieShutter, frameShutter;
     ShutterPlan moviePlan;
     bool recordedFrame = false, movieUsesLens = false;
     struct ShotSampling {
         double time = 0;
-        int samples = 1, fps = 0, lensSamples = 1;
+        int samples = 1, fps = 0, lensSamples = 1, spatialSamples = 1;
         float angle = 0, apertureMm = 0, focusMeters = 0;
         bool recorded = false;
         bool operator==(const ShotSampling&) const = default;

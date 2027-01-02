@@ -1,4 +1,5 @@
 #include "engine/renderer.hpp"
+#include "engine/subpixel.hpp"
 #include "engine/assets.hpp"
 #include "engine/bevel.hpp"
 #include "engine/box.hpp"
@@ -388,7 +389,13 @@ struct Renderer::State : d3d::DeviceContext {
         bytes += packed.size() * sizeof(GpuVertex);
         part.count = uint32_t(mesh.indices.size());
         if (mesh.vertices.size() <= 65536) {
-            std::vector<uint16_t> compact(mesh.indices.begin(), mesh.indices.end());
+            std::vector<uint16_t> compact;
+            compact.reserve(mesh.indices.size());
+            for (uint32_t index : mesh.indices) {
+                if (index >= mesh.vertices.size())
+                    throw std::runtime_error("Mesh index outside vertex buffer");
+                compact.push_back(static_cast<uint16_t>(index));
+            }
             part.indices = buffer(D3D11_BIND_INDEX_BUFFER, compact.size() * 2, compact.data());
             part.indexFormat = DXGI_FORMAT_R16_UINT;
             bytes += compact.size() * 2;
@@ -582,17 +589,17 @@ struct Renderer::State : d3d::DeviceContext {
         }
         D3D11_MAPPED_SUBRESOURCE mapped{};
         check(dc->Map(instanceBuffer.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped), "instance upload");
-        auto* output = static_cast<Instance*>(mapped.pData);
+        auto* instances = static_cast<Instance*>(mapped.pData);
         for (const auto& p : packets) {
             if (p.surface != UINT32_MAX)
-                output[surfaces[p.surface].cursor++] = p.data;
+                instances[surfaces[p.surface].cursor++] = p.data;
             if (p.caster != UINT32_MAX)
-                output[casters[p.caster].cursor++] = p.data;
+                instances[casters[p.caster].cursor++] = p.data;
             if (p.local != UINT32_MAX)
-                output[localCasters[p.local].cursor++] = p.data;
+                instances[localCasters[p.local].cursor++] = p.data;
         }
         for (const auto& item : transparent)
-            output[surfaces[item.surface].cursor++] = packets[item.packet].data;
+            instances[surfaces[item.surface].cursor++] = packets[item.packet].data;
         dc->Unmap(instanceBuffer.Get(), 0);
     }
     int chooseSegments(const Entity& entity, FXMMATRIX world, const Frame& frame, bool visible, bool caster,
@@ -1300,7 +1307,7 @@ struct Renderer::State : d3d::DeviceContext {
     Frame drawSample(const Scene& scene, Style style, bool grid, uint32_t selected,
                      const std::unordered_set<uint32_t>* group, bool exporting, float weight,
                      const BoxTaper* selectedTaper = nullptr, int lenses = 1, int timeIndex = 0,
-                     int timeCount = 1) {
+                     int timeCount = 1, int spatialSamples = 1) {
         const bool flat = scene.dimension == Dimension::Flat;
         const bool wantShadows = scene.environment.shadows && !flat && !scene.entities.empty();
         Frame frame = constants(scene, style, grid, selected, wantShadows);
@@ -1348,10 +1355,24 @@ struct Renderer::State : d3d::DeviceContext {
             drawMeshes(casters, true);
         }
         drawLocalShadows(frame);
+        // Displace the raster grid only. All coverage taps within a lens view
+        // use the same eye, frustum, light lists, shadow maps and vertex streams.
+        const auto gridTaps = sampleSubpixels(spatialSamples);
+        auto drawPupil = [&](bool finalPupil) {
+            for (const auto& tap : gridTaps) {
+                if (spatialSamples > 1) {
+                    frame.pupil.w = -2 * tap.x / float(color.width);
+                    frame.eyeOffset.w = 2 * tap.y / float(color.height);
+                }
+                if (spatialSamples > 1 || !lens.samples.empty())
+                    upload(frameBuffer.Get(), frame);
+                drawView(frame, shadows, flat);
+                if (weight > 0)
+                    accumulate(finalPupil && &tap == &gridTaps.back());
+            }
+        };
         if (lens.samples.empty()) {
-            drawView(frame, shadows, flat);
-            if (weight > 0)
-                accumulate(true);
+            drawPupil(true);
         } else {
             // The first two VP columns encode the orthonormal right and up
             // axes scaled by perspective. Avoid re-deriving the near-pole basis.
@@ -1361,9 +1382,7 @@ struct Renderer::State : d3d::DeviceContext {
             for (const auto& tap : lens.samples) {
                 frame.pupil = {float(tap.shiftX), float(tap.shiftY), lens.focus, 0};
                 XMStoreFloat4(&frame.eyeOffset, right * float(tap.x) + up * float(tap.y));
-                upload(frameBuffer.Get(), frame);
-                drawView(frame, shadows, flat);
-                accumulate(&tap == &lens.samples.back());
+                drawPupil(&tap == &lens.samples.back());
             }
         }
         return frame;
@@ -1472,7 +1491,7 @@ struct Renderer::State : d3d::DeviceContext {
         accumulation = {};
         ready = false;
         stats = {};
-        stats.exposureSamples = stats.lensSamples = stats.exposureViews = 0;
+        stats.exposureSamples = stats.lensSamples = stats.spatialSamples = stats.exposureViews = 0;
     }
     // For a recorded exposure scratch aliases scene. A still uses the current
     // immutable scene, including edits which have not been keyed.
@@ -1482,6 +1501,8 @@ struct Renderer::State : d3d::DeviceContext {
             throw std::runtime_error("Shutter sample count must be between 1 and 32.");
         if (exposure.lensSamples < minLensSamples || exposure.lensSamples > maxLensSamples)
             throw std::invalid_argument("Lens samples must be between 2 and 64.");
+        if (!validSubpixelCount(exposure.spatialSamples))
+            throw std::invalid_argument("Spatial samples must be 1, 4, 8 or 16.");
         // Check every time before changing any transforms or discarding a good image.
         constexpr auto capacity = Exposure{}.times.size();
         std::array<Camera, capacity> cameras;
@@ -1497,7 +1518,7 @@ struct Renderer::State : d3d::DeviceContext {
                 throw std::invalid_argument("Invalid aperture or focus distance.");
             counts[i] = usesAperture(scene.dimension, c) ? exposure.lensSamples : 1;
             peak = std::max(peak, counts[i]);
-            totalViews += counts[i];
+            totalViews += counts[i] * exposure.spatialSamples;
         }
         if (totalViews > maxExposureViews)
             throw std::invalid_argument("Exposure exceeds the 256-view limit.");
@@ -1512,9 +1533,10 @@ struct Renderer::State : d3d::DeviceContext {
                     sampleTransforms(*scratch, exposure.times[i]);
                 }
                 // Equal time weights even when the iris closes during a shot.
-                const float weight = multiple ? 1.f / (exposure.count * counts[i]) : 0.f;
+                const float weight =
+                    multiple ? 1.f / (exposure.count * counts[i] * exposure.spatialSamples) : 0.f;
                 frame = drawSample(scene, scene.style, false, 0, nullptr, true, weight, nullptr, counts[i], i,
-                                   exposure.count);
+                                   exposure.count, exposure.spatialSamples);
                 if (!warning.empty()) {
                     abandonExposure();
                     return;
@@ -1524,6 +1546,7 @@ struct Renderer::State : d3d::DeviceContext {
             }
             stats.exposureSamples = uint32_t(exposure.count);
             stats.lensSamples = uint32_t(peak);
+            stats.spatialSamples = uint32_t(exposure.spatialSamples);
             stats.exposureViews = uint32_t(totalViews);
             stats.exposurePoses = poses;
             stats.exposureAnimatedBytes = animatedBytes;
@@ -1612,11 +1635,12 @@ void Renderer::drawExposure(Scene& scratch, int width, int height, const Exposur
         throw std::runtime_error("Renderer::init must be called before drawing");
     state->expose(scratch, &scratch, width, height, exposure);
 }
-void Renderer::drawStill(const Scene& scene, int width, int height, int lensSamples) {
+void Renderer::drawStill(const Scene& scene, int width, int height, int lensSamples, int spatialSamples) {
     if (!state)
         throw std::runtime_error("Renderer::init must be called before drawing");
     Exposure exposure;
     exposure.lensSamples = lensSamples;
+    exposure.spatialSamples = spatialSamples;
     state->expose(scene, nullptr, width, height, exposure);
 }
 ID3D11ShaderResourceView* Renderer::view() const {

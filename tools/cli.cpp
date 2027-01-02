@@ -5,6 +5,7 @@
 #include "engine/fields.hpp"
 #include "engine/renderer.hpp"
 #include "engine/shutter.hpp"
+#include "engine/subpixel.hpp"
 #include "engine/assets.hpp"
 #include "engine/rig.hpp"
 #include "engine/media.hpp"
@@ -64,10 +65,10 @@ json usage() {
             "[--width W --height H --time seconds --fps rate --frames N --warmup N --warp]",
             "meridian-cli render scene-file [--view free|isometric|topDown] "
             "[--width W --height H --time seconds --warp] [--samples N --shutter degrees --fps rate] "
-            "[--lens-samples N] --out new.png",
+            "[--lens-samples N] [--spatial-samples 1|4|8|16] --out new.png",
             "meridian-cli movie scene-file [--view free|isometric|topDown] "
             "[--width W --height H --fps rate --warp] [--samples N --shutter degrees] "
-            "[--lens-samples N] --out new.mp4"};
+            "[--lens-samples N] [--spatial-samples 1|4|8|16] --out new.mp4"};
 }
 
 json schema() {
@@ -112,6 +113,11 @@ json schema() {
         {"required", {"version", "entities"}},
         {"dimensions", {"2D", "2.5D", "3D"}},
         {"views", views},
+        {"spatialSamples",
+         {{"default", Shutter{}.spatialSamples},
+          {"choices", {1, 4, 8, 16}},
+          {"maxExposureViews", maxExposureViews},
+          {"units", "internal pixel"}}},
         {"audioEnvelope",
          {{"sampleRate", 48000}, {"curve", "linear"}, {"overlap", "minimum"}, {"balance", {-1, 1}}}},
         {"sunDiameter",
@@ -686,6 +692,7 @@ json frameStatistics(const RenderStats& stats) {
     return {{"draws", stats.draws},
             {"exposureSamples", stats.exposureSamples},
             {"lensSamples", stats.lensSamples},
+            {"spatialSamples", stats.spatialSamples},
             {"exposureViews", stats.exposureViews},
             {"exposurePoses", stats.exposurePoses},
             {"exposureAnimatedBytes", stats.exposureAnimatedBytes},
@@ -847,7 +854,7 @@ json renderCommand(const std::vector<string>& args) {
         throw std::runtime_error(profile ? "Profile requires an input scene"
                                          : "An input scene and a new --out file are required");
     auto s = loadScene(args[1]);
-    std::optional<int> width, height, rate, samples, lensSamples, measured, warmup;
+    std::optional<int> width, height, rate, samples, lensSamples, spatialSamples, measured, warmup;
     std::optional<double> timestamp, degrees;
     std::optional<CameraView> view;
     bool warp = false;
@@ -876,7 +883,11 @@ json renderCommand(const std::vector<string>& args) {
             samples = number(value, 1, 32);
         else if (!profile && option == "--lens-samples" && !lensSamples)
             lensSamples = number(value, minLensSamples, maxLensSamples);
-        else if (!profile && option == "--shutter" && !degrees)
+        else if (!profile && option == "--spatial-samples" && !spatialSamples) {
+            spatialSamples = number(value, 1, 16);
+            if (!validSubpixelCount(*spatialSamples))
+                throw std::runtime_error("Spatial samples must be 1, 4, 8 or 16");
+        } else if (!profile && option == "--shutter" && !degrees)
             degrees = number(value, 0., 360.);
         else if (!movie && option == "--time" && !timestamp) {
             const double time = number(value, 0.0, 3600.0);
@@ -907,7 +918,8 @@ json renderCommand(const std::vector<string>& args) {
     if (profile)
         return profileScene(s, w, h, time, fps, measured.value_or(1), warmup.value_or(0), view, warp);
     const Shutter shutter{samples.value_or(Shutter{}.samples), degrees.value_or(Shutter{}.degrees),
-                          lensSamples.value_or(Shutter{}.lensSamples)};
+                          lensSamples.value_or(Shutter{}.lensSamples),
+                          spatialSamples.value_or(Shutter{}.spatialSamples)};
     const ShutterPlan plan(s, fps, shutter);
     auto dest = localFile(output);
     if (fs::exists(dest))
@@ -952,6 +964,7 @@ json renderCommand(const std::vector<string>& args) {
     result["bytes"] = fs::file_size(dest);
     result["samples"] = shutter.samples;
     result["lensSamples"] = shutter.lensSamples;
+    result["spatialSamples"] = shutter.spatialSamples;
     result["shutter"] = shutter.degrees;
     result["sampleFrames"] = sampleFrames;
     result["renderedViews"] = renderedViews;

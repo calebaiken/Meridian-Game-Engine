@@ -923,7 +923,8 @@ void Studio::exportPNG() {
         if (recorded)
             drawRecordedFrame(stillWidth, stillHeight);
         else
-            renderer.drawStill(source, stillWidth, stillHeight, frameShutter.lensSamples);
+            renderer.drawStill(source, stillWidth, stillHeight, frameShutter.lensSamples,
+                               frameShutter.spatialSamples);
         if (!renderer.warning().empty())
             throw std::runtime_error(renderer.warning());
         savePNG({stillWidth, stillHeight, renderer.pixels()}, dest, true);
